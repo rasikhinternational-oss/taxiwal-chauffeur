@@ -566,6 +566,28 @@ const LIB_CANAL_AVANCE_FR = { virement: "virement", en_ligne: "payé en ligne", 
 function libellePayeEnLigne(p) { return p && p.avance ? "Déjà payée (" + p.canal + ")" : "Payé en ligne par Bancontact"; }
 // Véhicules sans taximètre (location avec chauffeur) : plaque commençant par « TL » (ex. T-LAN-480)
 function plaqueSansTaximetre(p) { return String(p || "").replace(/[\s-]/g, "").toUpperCase().startsWith("TL"); }
+// v56 — RÈGLE BMW : une feuille « sans taximètre » (BMW T-LAN-…) peut rester ouverte EN MÊME TEMPS qu'une
+// feuille d'une autre voiture. La voiture du jour (attribution) suit alors la voiture AVEC taximètre :
+// ouvrir la feuille BMW ne la remplace pas (les courses de chauffeur.html vont sur la feuille de cette voiture).
+function plaqueVehiculeId(id) {
+  if (!id) return null;
+  try {
+    const v = (vehiculesActifsCache || []).find(x => x.id === id);
+    if (v) return v.plaque;
+    if (vehiculeDuJour && vehiculeDuJour.vehicule_id === id) return vehiculeDuJour.plaque;
+  } catch (e) {}
+  return null;
+}
+function vehiculeSansTaximetre(v) { return !!v && plaqueSansTaximetre(v.plaque || plaqueVehiculeId(v.id || v.vehicule_id)); }
+// Une autre feuille ouverte (non signée) d'une voiture AVEC taximètre existe-t-elle (jour / nuit en cours) ?
+function feuilleOuverteAvecTaximetre(saufId) {
+  try {
+    return (toutesLesFeuillesDuJour || []).concat(feuilleActuelle ? [feuilleActuelle] : []).some(f => f && f.id !== saufId
+      && !f.verrouillee && !f.signee && !f.verifiee_admin && f.vehicule_id && !plaqueSansTaximetre(plaqueVehiculeId(f.vehicule_id)));
+  } catch (e) { return false; }
+}
+// La voiture choisie ne doit PAS devenir la voiture du jour : BMW ouverte en plus d'une feuille Toyota/autre
+function garderVoitureDuJourPourBMW(v, saufId) { return vehiculeSansTaximetre(v) && feuilleOuverteAvecTaximetre(saufId); }
 function feuilleSansTaximetre(f) {
   f = f || feuilleActuelle;
   if (!f) return false;
@@ -2818,7 +2840,7 @@ async function changerVoitureDeLaFeuille(vImpose) {
     if (v.id === feuilleActuelle.vehicule_id) return false;
     const ancienne = feuilleActuelle.vehicule_id || null;
     // La voiture du jour suit seulement si c'est la feuille du service en cours (pas une vieille feuille corrigée)
-    const suitVoitureDuJour = feuilleDuServiceEnCours(feuilleActuelle)
+    const suitVoitureDuJour = feuilleDuServiceEnCours(feuilleActuelle) && !garderVoitureDuJourPourBMW(v, feuilleActuelle.id)
       && (!vehiculeDuJour || !vehiculeDuJour.vehicule_id || vehiculeDuJour.vehicule_id === ancienne);
     if (suitVoitureDuJour) {
       if (!TWHL.horsLigne()) {
@@ -2880,7 +2902,8 @@ function messageVoitureDejaChoisie(v) {
   try {
     if (!v) return;
     const txt = "Tu roules aujourd'hui avec la " + nomVoitureMessage(v.nom) + (v.plaque ? " (" + v.plaque + ")" : "")
-      + ". Pour changer de voiture, clôture d'abord ta feuille de route.";
+      + ". Pour changer de voiture, clôture d'abord ta feuille de route"
+      + (vehiculeSansTaximetre(v) ? " (ou ouvre une autre voiture avec « ➕ Autre voiture » : la BMW peut rester ouverte)." : " (la BMW, elle, peut s'ouvrir en plus avec « ➕ Autre voiture »).");
     messageAccueilTexte(txt);
   } catch (e) {}
 }
@@ -3517,7 +3540,15 @@ const APRES_DECONNEXION_COMPTE_ADMIN = () => { location.href = "chauffeur.html";
     if (plaqueDemandeeAccueil && !idDepuisUrl && feuilleActuelle && !feuilleActuelle.verrouillee && !feuilleActuelle.signee) {
       const vF = (vehiculesActifsCache || []).find(x => x.id === feuilleActuelle.vehicule_id)
         || (vehiculeDuJour && vehiculeDuJour.vehicule_id === feuilleActuelle.vehicule_id ? { nom: vehiculeDuJour.nom, plaque: vehiculeDuJour.plaque } : null);
-      if (vF && normaliserPlaque(vF.plaque) !== plaqueDemandeeAccueil) messageVoitureDejaChoisie(vF);
+      if (vF && normaliserPlaque(vF.plaque) !== plaqueDemandeeAccueil) {
+        // v56 : BMW (sans taximètre) d'un côté ou de l'autre → on PROPOSE d'ouvrir sa feuille en plus (confirmation)
+        const vTap = trouverVehiculeParPlaque(vehiculesActifsCache, plaqueDemandeeAccueil);
+        const dejaFeuille = vTap && (toutesLesFeuillesDuJour || []).some(f => f.vehicule_id === vTap.id && !f.verrouillee);
+        if (vTap && (plaqueSansTaximetre(vTap.plaque) || plaqueSansTaximetre(vF.plaque))) {
+          if (dejaFeuille) { const fx = toutesLesFeuillesDuJour.find(f => f.vehicule_id === vTap.id && !f.verrouillee); basculerVersFeuille(fx.id); }
+          else { plaqueDemandeeAccueil = null; ouvrirChangementVehicule(vTap); }
+        } else messageVoitureDejaChoisie(vF);
+      }
     }
   } catch (e) {}
   plaqueDemandeeAccueil = null;
@@ -3749,7 +3780,8 @@ async function ouvrirChangementVehicule(vehiculeImpose) {
   if (!(await confirmerDansPage((actuelleOuverte ? "La feuille de la voiture actuelle reste ouverte : tu pourras la compléter et la signer plus tard.\n\n" : "") +
       `Ouvrir une nouvelle feuille avec « ${vehiculeChoisi.nom}${vehiculeChoisi.plaque ? " · " + vehiculeChoisi.plaque : ""} » à partir de ${heureMaintenant} ?`, "🚗 Oui, nouvelle feuille", "Annuler"))) return;
   // La voiture choisie devient la voiture du jour (l'ancienne est libérée pour les autres chauffeurs)
-  const dejaVoitureDuJour = !!(vehiculeImpose && vehiculeDuJour && vehiculeDuJour.vehicule_id === vehiculeChoisi.id);
+  const dejaVoitureDuJour = !!(vehiculeImpose && vehiculeDuJour && vehiculeDuJour.vehicule_id === vehiculeChoisi.id)
+    || garderVoitureDuJourPourBMW(vehiculeChoisi);   // BMW en plus : la voiture du jour ne change pas
   if (!dejaVoitureDuJour && !TWHL.horsLigne()) {
     const r = await enregistrerChoixVehicule(vehiculeChoisi);
     if (!r.ok && !r.reseau) { alert("⛔ " + r.message + (r.pris ? "\n\nChoisis une autre voiture." : "")); return; }
@@ -3884,7 +3916,9 @@ async function ouvrirNouvelleFeuille() {
   const { liste: listeNf, enLigne: enLigneNf } = await listeVehiculesPourChoix();
   const vehicule = await choisirVehicule("➕ Nouvelle feuille de route — avec quelle voiture ?", { liste: listeNf, note: enLigneNf ? "" : "📴 Hors ligne : toutes les voitures sont affichées." });
   if (!vehicule) return;
-  if (enLigneNf) {
+  if (garderVoitureDuJourPourBMW(vehicule)) {
+    // BMW en plus : la voiture du jour reste celle de la feuille Toyota/autre (rien à enregistrer)
+  } else if (enLigneNf) {
     // La voiture choisie remplace la voiture du jour (même si la feuille actuelle reste ouverte)
     const r = await enregistrerChoixVehicule(vehicule);
     if (!r.ok && !r.reseau) { alert("⛔ " + r.message + (r.pris ? "\n\nChoisis une autre voiture." : "")); return; }
