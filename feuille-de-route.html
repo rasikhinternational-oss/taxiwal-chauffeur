@@ -558,8 +558,12 @@ function paiementEnLigneLigne(l) {
   if (!c || !(montant > 0)) return null;
   const total = Math.round(((Number(c.prix) || 0) + (Number(c.surprime) || 0)) * 100) / 100;
   const reste = Math.max(0, Math.round((c.reste_a_payer != null ? Number(c.reste_a_payer) : total - montant) * 100) / 100);
-  return { montant, total, reste, tout: reste <= 0 };
+  const avance = Number(c.paye_avance_montant) > 0;
+  return { montant, total, reste, tout: reste <= 0, avance, canal: avance ? (LIB_CANAL_AVANCE_FR[c.paye_avance_mode] || "virement") : null, motif: c.paye_avance_motif || null };
 }
+// Course « déjà payée » encodée par la centrale (courses.paye_avance_mode)
+const LIB_CANAL_AVANCE_FR = { virement: "virement", en_ligne: "payé en ligne", payconiq: "Payconiq / QR", autre: "autre" };
+function libellePayeEnLigne(p) { return p && p.avance ? "Déjà payée (" + p.canal + ")" : "Payé en ligne par Bancontact"; }
 // Véhicules sans taximètre (location avec chauffeur) : plaque commençant par « TL » (ex. T-LAN-480)
 function plaqueSansTaximetre(p) { return String(p || "").replace(/[\s-]/g, "").toUpperCase().startsWith("TL"); }
 function feuilleSansTaximetre(f) {
@@ -2314,6 +2318,23 @@ function esc(valeur) {
     .replace(/"/g, "&quot;")
     .replace(/'/g, "&#39;");
 }
+// 📝 Remarque de l'exploitant (écrite par l'admin, lecture seule pour le chauffeur) — imprimée pour les contrôleurs.
+// Noir / gris uniquement. Texte échappé, retours à la ligne conservés.
+function htmlRemarqueExploitant(f, pourImpression) {
+  const texte = f && f.note_exploitant ? String(f.note_exploitant).trim() : "";
+  if (!texte) return "";
+  const d = f.note_exploitant_at ? new Date(f.note_exploitant_at) : null;
+  const deux = n => String(n).padStart(2, "0");
+  const quand = d && !isNaN(d) ? `Ajoutée le ${deux(d.getDate())}/${deux(d.getMonth() + 1)}/${d.getFullYear()} à ${deux(d.getHours())}:${deux(d.getMinutes())}` : "";
+  const style = pourImpression
+    ? "border:1px solid #000; padding:4px 6px; margin:6px 0 4px; font-size:8pt; break-inside:avoid; page-break-inside:avoid;"
+    : "border:1px solid #9a9a98; background:#f2f2f0; color:#222; border-radius:10px; padding:10px 12px; margin-top:10px; font-size:.9rem;";
+  return `<div class="remarque-exploitant" style="${style}">
+    <div style="font-weight:bold;">Remarque de l'exploitant</div>
+    <div style="white-space:pre-wrap; word-break:break-word; margin-top:2px;">${esc(texte)}</div>
+    ${quand ? `<div style="font-size:${pourImpression ? "7pt" : ".75rem"}; color:#555; margin-top:3px;">${quand}</div>` : ""}
+  </div>`;
+}
 
 
 // ================== HEURES SIMPLIFIÉES ==================
@@ -2969,6 +2990,7 @@ async function verifierVehiculeDuJour(force) {
     // BMW attribuée à 19:07) → la feuille de cette voiture s'ouvre toute seule : onglets [Toyota ✅] [BMW 📝]
     if (feuilleActuelle.verrouillee && feuilleActuelle.date_service === dateLocaleISO()
         && !toutesLesFeuillesDuJour.some(f => !f.verrouillee && !f.signee)
+        && !feuillesAnciennesOuvertesAvecCourses.length   // v48 : jamais si une ancienne feuille avec courses est ouverte
         && !toutesLesFeuillesDuJour.some(f => f.date_service === dateLocaleISO() && f.vehicule_id === vdj.vehicule_id)) {
       const nf = await creerFeuilleVoitureAttribuee(uidFeuille, vdj);
       if (nf) {
@@ -3107,11 +3129,13 @@ function majEnteteFeuilleVehicule() {
   const signee = !!(f.verrouillee || f.signee);
   const txt = `${emojiVehicule(v && v.nom)} ${nomV} — ${jjmm(f.date_service)}${chauf && chauf !== "—" ? " — " + chauf : ""}`;
   const badge = signee ? "✅ signée" : "📝 à compléter";
-  if (ent.dataset.txt === txt + badge) return;
-  ent.dataset.txt = txt + badge;
+  const cle = txt + badge + (f.note_exploitant || "") + (f.note_exploitant_at || "");
+  if (ent.dataset.txt === cle) return;
+  ent.dataset.txt = cle;
   ent.innerHTML = `<div style="font-size:1.12rem; font-weight:800; line-height:1.25;">${esc(txt)}</div>`
     + `<span id="badge-statut-feuille-vehicule" style="display:inline-block; margin-top:6px; padding:3px 10px; border-radius:999px; font-weight:800; font-size:.9rem; background:${signee ? "#d8f0e0" : "#ffe1a8"}; color:${signee ? "#1f6b3f" : "#7a4a00"};">${badge}</span>`
-    + `<span style="font-size:.8rem; opacity:.85; margin-left:8px;">Tout ce qui est affiché ici concerne uniquement cette voiture.</span>`;
+    + `<span style="font-size:.8rem; opacity:.85; margin-left:8px;">Tout ce qui est affiché ici concerne uniquement cette voiture.</span>`
+    + htmlRemarqueExploitant(f, false);
 }
 function majControleVoitureFeuille() {
   try { majEnteteFeuilleVehicule(); } catch (e) {}
@@ -3228,6 +3252,55 @@ async function verifierCompteChauffeur(user) {
   if (role === "admin") { afficherBlocageCompteAdmin(user); return false; }
   return true;
 }
+// Feuilles d'un jour précédent jamais signées AVEC du travail (courses ou heure de début) :
+// jamais de nouvelle feuille automatique tant qu'elles existent → le chauffeur choisit (v48).
+let feuillesAnciennesOuvertesAvecCourses = [];
+function nbLignesFeuille(f) { return (f && f.lignes_feuille_route && f.lignes_feuille_route[0] && f.lignes_feuille_route[0].count) || 0; }
+function choisirFeuilleAncienneOuNouvelle(liste) {
+  return new Promise(resolve => {
+    const fond = document.createElement("div");
+    fond.id = "choix-feuille-ouverte";
+    fond.style.cssText = "position:fixed;inset:0;z-index:100000;background:rgba(0,0,0,.55);display:flex;align-items:center;justify-content:center;padding:16px;";
+    const boite = document.createElement("div");
+    boite.style.cssText = "background:#fff;color:#111;max-width:460px;width:100%;border-radius:16px;padding:18px;font:16px/1.4 -apple-system,Arial,sans-serif;max-height:90vh;overflow:auto;";
+    const titre = document.createElement("div");
+    titre.style.cssText = "font-weight:800;font-size:1.1rem;margin-bottom:12px;";
+    titre.textContent = liste.length > 1 ? "⚠️ Tu as des feuilles pas encore signées :" : "⚠️ Ta feuille n'est pas encore signée :";
+    boite.appendChild(titre);
+    liste.forEach(f => {
+      const b = document.createElement("button");
+      b.type = "button"; b.className = "btn-continuer-feuille"; b.dataset.id = f.id;
+      const n = nbLignesFeuille(f);
+      b.textContent = "▶️ Continuer ma feuille du " + jjmm(f.date_service) + " (" + n + " course" + (n > 1 ? "s" : "") + ")";
+      b.style.cssText = "display:block;width:100%;padding:20px;margin-bottom:12px;border:none;border-radius:14px;background:#1f8a4c;color:#fff;font-weight:800;font-size:1.15rem;";
+      b.onclick = () => { location.href = "feuille-de-route.html?feuille=" + encodeURIComponent(f.id); };
+      boite.appendChild(b);
+    });
+    const nouv = document.createElement("button");
+    nouv.type = "button"; nouv.id = "btn-nouvelle-feuille-aujourdhui";
+    nouv.textContent = "➕ Ouvrir une NOUVELLE feuille pour aujourd'hui";
+    nouv.style.cssText = "display:block;width:100%;padding:13px;margin-top:8px;border:none;border-radius:12px;background:#e5e5e5;color:#111;font-weight:700;font-size:.95rem;";
+    nouv.onclick = () => {
+      const d = jjmm(liste[0].date_service);
+      const fc = document.createElement("div");
+      fc.id = "confirm-nouvelle-feuille";
+      fc.style.cssText = "position:fixed;inset:0;z-index:100002;background:rgba(0,0,0,.55);display:flex;align-items:center;justify-content:center;padding:16px;";
+      fc.innerHTML = '<div style="background:#fff;color:#111;max-width:440px;width:100%;border-radius:16px;padding:18px;font:16px/1.4 -apple-system,Arial,sans-serif;">'
+        + '<label style="display:flex;gap:12px;align-items:flex-start;font-weight:700;"><input type="checkbox" id="chk-confirm-nouvelle" style="width:28px;height:28px;flex:none;">'
+        + '<span>Je confirme : ma feuille du ' + esc(d) + ' est terminée et j\'ouvre une nouvelle feuille</span></label>'
+        + '<button type="button" id="btn-confirm-nouvelle" disabled style="margin-top:14px;width:100%;padding:16px;border:none;border-radius:12px;background:#1f8a4c;color:#fff;font-weight:800;font-size:1.05rem;opacity:.45;">➕ Ouvrir la nouvelle feuille</button>'
+        + '<button type="button" id="btn-annuler-nouvelle" style="margin-top:10px;width:100%;padding:14px;border:none;border-radius:12px;background:#e5e5e5;color:#111;font-weight:700;">Annuler</button></div>';
+      document.body.appendChild(fc);
+      const chk = fc.querySelector("#chk-confirm-nouvelle"), ok = fc.querySelector("#btn-confirm-nouvelle");
+      chk.onchange = () => { ok.disabled = !chk.checked; ok.style.opacity = chk.checked ? "1" : ".45"; };
+      ok.onclick = () => { if (!chk.checked) return; fc.remove(); fond.remove(); resolve("nouvelle"); };
+      fc.querySelector("#btn-annuler-nouvelle").onclick = () => fc.remove();
+    };
+    boite.appendChild(nouv);
+    fond.appendChild(boite);
+    document.body.appendChild(fond);
+  });
+}
 // Après déconnexion : écran de connexion de l'app chauffeur
 const APRES_DECONNEXION_COMPTE_ADMIN = () => { location.href = "chauffeur.html"; };
 
@@ -3294,6 +3367,10 @@ const APRES_DECONNEXION_COMPTE_ADMIN = () => { location.href = "chauffeur.html";
   const feuillesOubliees = (feuillesNonCloturees || []).filter(f =>
     !f.verifiee_admin && aTravaille(f) && !idsNuit.has(f.id) && !idsRecentes.has(f.id));
 
+  // v48 : toute feuille d'un jour précédent, pas signée, avec du travail (la plus récente d'abord)
+  feuillesAnciennesOuvertesAvecCourses = (feuillesNonCloturees || [])
+    .filter(f => !f.verifiee_admin && !f.signee && !f.verrouillee && aTravaille(f))
+    .sort((x, y) => String(y.date_service).localeCompare(String(x.date_service)) || String(y.created_at || "").localeCompare(String(x.created_at || "")));
   const bandeau = document.getElementById("bandeau-feuille-oubliee");
   bandeau.style.display = "none";
   window.noteFeuillesAnciennesNuit = "";
@@ -3380,12 +3457,18 @@ const APRES_DECONNEXION_COMPTE_ADMIN = () => { location.href = "chauffeur.html";
     // sa feuille est ouverte → onglets [Toyota ✅] [BMW 📝] [➕ Autre voiture]
     if (!ouvertes.length && feuilles.length > 0 && !nuitRows.some(f => !f.verrouillee)) {
       const vdjA = await chargerVehiculeDuJour(user.id);
-      if (vdjA && vdjA.vehicule_id && vdjA.choisi_par === "admin" && !feuilles.some(f => f.vehicule_id === vdjA.vehicule_id)) {
+      if (vdjA && vdjA.vehicule_id && vdjA.choisi_par === "admin" && !feuillesAnciennesOuvertesAvecCourses.length && !feuilles.some(f => f.vehicule_id === vdjA.vehicule_id)) {
         const nfA = await creerFeuilleVoitureAttribuee(user.id, vdjA);
         if (nfA) { feuilles.push(nfA); ouvertes.push(nfA); }
       }
     }
     if (!ouvertes.length && feuilles.length === 0) {
+      // v48 : feuille d'un jour précédent pas signée avec des courses → jamais de nouvelle feuille
+      // automatique : le chauffeur choisit (continuer, ou nouvelle feuille après confirmation cochée)
+      if (feuillesAnciennesOuvertesAvecCourses.length) {
+        const choix = await choisirFeuilleAncienneOuNouvelle(feuillesAnciennesOuvertesAvecCourses);
+        if (choix !== "nouvelle") return;
+      }
       // Voiture du jour : attribuée par la centrale → directement ; sinon choix parmi toutes les voitures
       const { data: vehsInit } = await supabase.from("vehicules").select("*").eq("actif", true);
       vehiculesActifsCache = vehsInit || vehiculesActifsCache;
@@ -4462,7 +4545,7 @@ document.addEventListener("visibilitychange", () => { if (!document.hidden) affi
 async function chargerLignes() {
   const { data, error } = await supabase
     .from("lignes_feuille_route")
-    .select("*, courses(statut, notes, numero_reservation, date_heure, prix, surprime, paye_en_ligne_montant, reste_a_payer, acompte_paye, acompte_montant, paiement_choisi)")
+    .select("*, courses(statut, notes, numero_reservation, date_heure, prix, surprime, paye_en_ligne_montant, paye_avance_montant, paye_avance_mode, paye_avance_motif, reste_a_payer, acompte_paye, acompte_montant, paiement_choisi)")
     .eq("feuille_route_id", feuilleActuelle.id)
     .order("n_ordre", { ascending: true });
 
@@ -4704,7 +4787,7 @@ function construireLigneHtml(ligne, numeroAffiche) {
   else if (ligne.type_course === "uber" || ligne.mode_paiement === "uber") badge += " · 🚕 Uber";
   else if (estBolt(ligne)) badge += " · 🟢 Bolt";
   const _enLigneBadge = paiementEnLigneLigne(ligne);
-  if (_enLigneBadge && _enLigneBadge.tout) badge += " · ✅ payé par Bancontact";
+  if (_enLigneBadge && _enLigneBadge.tout) badge += _enLigneBadge.avance ? " · ✅ " + libellePayeEnLigne(_enLigneBadge) : " · ✅ payé par Bancontact";
   else if (_enLigneBadge) badge += " · 💳 acompte payé en ligne";
   else if (ligne.mode_paiement === "qr") badge += " · 📱 QR";
   if (ligne.mode_paiement === "annulee") badge += " · ❌ annulée";
@@ -5262,18 +5345,24 @@ function construireLigneHtml(ligne, numeroAffiche) {
   mentionEnLigne.className = "mention-uber";
   mentionEnLigne.style.cssText = "background:#e7f5ec; color:#1f6b3f; border:2px solid #1f8a4c; font-weight:700; font-size:.92rem;";
   if (payeEnLigne && payeEnLigne.tout) {
-    mentionEnLigne.textContent = "✅ Payé en ligne par Bancontact (" + formatEuro(payeEnLigne.montant) + ") — rien à encaisser.";
+    mentionEnLigne.textContent = "✅ " + libellePayeEnLigne(payeEnLigne) + " (" + formatEuro(payeEnLigne.montant) + ") — rien à encaisser."
+      + (payeEnLigne.avance ? " Forfait, prix et paiement déjà remplis : complète seulement les index et les heures." : "");
   } else if (payeEnLigne) {
-    mentionEnLigne.textContent = "💳 Dont " + formatEuro(payeEnLigne.montant) + " déjà payés en ligne par Bancontact — à encaisser : " + formatEuro(payeEnLigne.reste)
+    mentionEnLigne.textContent = "💳 Dont " + formatEuro(payeEnLigne.montant) + (payeEnLigne.avance ? " déjà payés (" + payeEnLigne.canal + ")" : " déjà payés en ligne par Bancontact") + " — à encaisser : " + formatEuro(payeEnLigne.reste)
       + ". Dans « Sommes perçues », mets le TOTAL de la course (" + formatEuro(payeEnLigne.total) + " = en ligne + encaissé) et le mode = ce que tu as encaissé.";
   }
   if (payeEnLigne) corps.insertBefore(mentionEnLigne, wrapsParChamp["mode_paiement"]);
   // Tout payé en ligne : sommes perçues et mode remplis d'office (si vides)
-  if (payeEnLigne && payeEnLigne.tout && !ligneVerrouillee && (ligne.sommes_percues == null || !ligne.mode_paiement)) (() => {
+  if (payeEnLigne && payeEnLigne.tout && !ligneVerrouillee && (ligne.sommes_percues == null || !ligne.mode_paiement
+      || (payeEnLigne.avance && (!ligne.type_course || ligne.prix_taximetre == null || (ligne.type_course === "forfait" && !ligne.motif_forfait))))) (() => {
     const majEnLigne = {};
     // (avec une surprime, la synchro ligne → course réécrirait le prix : on laisse alors le serveur remplir)
     if (ligne.sommes_percues == null && !(Number(ligne.courses?.surprime) > 0)) majEnLigne.sommes_percues = payeEnLigne.total || payeEnLigne.montant;
     if (!ligne.mode_paiement) majEnLigne.mode_paiement = "qr";
+    // Payée d'avance (centrale) : forfait + motif + prix (le serveur le fait aussi à la création de la ligne)
+    if (payeEnLigne.avance && !ligne.type_course) majEnLigne.type_course = "forfait";
+    if (payeEnLigne.avance && !ligne.motif_forfait && payeEnLigne.motif && (majEnLigne.type_course || ligne.type_course) === "forfait") majEnLigne.motif_forfait = payeEnLigne.motif;
+    if (payeEnLigne.avance && ligne.prix_taximetre == null && Number(ligne.courses?.prix) > 0) majEnLigne.prix_taximetre = Number(ligne.courses.prix);
     if (!Object.keys(majEnLigne).length) return;
     supabase.from("lignes_feuille_route").update(majEnLigne).eq("id", ligne.id).select("*").maybeSingle().then(({ data: lsrv, error }) => {
       if (error || !lsrv) return;
@@ -6870,7 +6959,7 @@ document.getElementById("btn-imprimer-fr").addEventListener("click", async () =>
       : { data: null };
     const { data: lignesF } = f.id === feuilleActuelle.id
       ? { data: lignesActuelles }
-      : await supabase.from("lignes_feuille_route").select("*, courses(statut, date_heure, prix, surprime, paye_en_ligne_montant, reste_a_payer, acompte_paye, acompte_montant, paiement_choisi)").eq("feuille_route_id", f.id).order("n_ordre")
+      : await supabase.from("lignes_feuille_route").select("*, courses(statut, date_heure, prix, surprime, paye_en_ligne_montant, paye_avance_montant, paye_avance_mode, paye_avance_motif, reste_a_payer, acompte_paye, acompte_montant, paiement_choisi)").eq("feuille_route_id", f.id).order("n_ordre")
           .then(r => ({ data: trierLignesChrono(r.data || [], f) }));
 
     const numsImp = numerosCourses(lignesF || []);
@@ -6984,6 +7073,7 @@ document.getElementById("btn-imprimer-fr").addEventListener("click", async () =>
         ${(() => { const v = totauxVueGlobale(lignesF); return `<tr><td>Uber (en ligne + cash) : <b>${esc(formatEuro(v.uber))}</b> — hors recette${v.nbBolt ? "<br>Bolt (en ligne + cash) : <b>" + esc(formatEuro(v.bolt)) + "</b> — hors recette" : ""}</td>
             <td>Recette (cash + carte) : <b>${esc(formatEuro(v.recette))}</b> <small>(${esc(texteAPartVueGlobale(v))})</small></td></tr>`; })()}
       </table>
+      ${htmlRemarqueExploitant(f, true)}
     `);
   }
 

@@ -2386,8 +2386,8 @@ function notifierNouvelleCourse(course) {
         const enc = montantAEncaisser(course);
         if (!enc || !(enc.enLigne > 0)) return "";
         return enc.payeEnLigneTout
-          ? `\n✅ DÉJÀ PAYÉ PAR BANCONTACT (${eurosChauffeur(enc.enLigne)}) — rien à encaisser`
-          : `\n💳 Acompte ${eurosChauffeur(enc.enLigne)} payé par Bancontact — à encaisser : ${eurosChauffeur(Math.max(enc.reste, 0))}`;
+          ? "\n" + texteDejaPayeChauffeur(enc) + (enc.avance ? "" : " — rien à encaisser")
+          : "\n" + texteAcomptePayeChauffeur(enc);
       })(),
       tag: "course-" + course.id,
       requireInteraction: true
@@ -2894,19 +2894,32 @@ function montantAEncaisser(c) {
   reste = Math.round(reste * 100) / 100;
   if (!(total > 0) && c.reste_a_payer == null && !(enLigne > 0)) return null;
   const deja = Math.round((total - reste) * 100) / 100;
-  return { total, reste, deja, enLigne, toutPaye: reste <= 0 && deja > 0, payeEnLigneTout: enLigne > 0 && reste <= 0 };
+  const avance = Number(c.paye_avance_montant) > 0;
+  return { total, reste, deja, enLigne, toutPaye: reste <= 0 && deja > 0, payeEnLigneTout: enLigne > 0 && reste <= 0,
+           avance, canal: avance ? (LIB_CANAL_AVANCE_CH[c.paye_avance_mode] || "virement") : null };
+}
+// Course « déjà payée » encodée par la centrale (virement, en ligne, Payconiq…) : libellés selon le canal
+const LIB_CANAL_AVANCE_CH = { virement: "virement", en_ligne: "payé en ligne", payconiq: "Payconiq / QR", autre: "autre" };
+function texteDejaPayeChauffeur(enc) {
+  return enc.avance
+    ? "✅ DÉJÀ PAYÉE — " + eurosChauffeur(enc.enLigne) + " (" + enc.canal + ") — ne rien encaisser"
+    : "✅ DÉJÀ PAYÉ PAR BANCONTACT (" + eurosChauffeur(enc.enLigne) + ")";
+}
+function texteAcomptePayeChauffeur(enc) {
+  return (enc.avance ? "💳 " + eurosChauffeur(enc.enLigne) + " déjà payés (" + enc.canal + ")" : "💳 Acompte " + eurosChauffeur(enc.enLigne) + " déjà payé par Bancontact")
+    + " — à encaisser : " + eurosChauffeur(Math.max(enc.reste, 0));
 }
 // Bandeau « payé par Bancontact » (gros et vert) pour la carte de course
 function blocPayeEnLigneChauffeur(enc) {
   if (!enc || !(enc.enLigne > 0)) return "";
   if (enc.payeEnLigneTout) return `
     <div class="bloc-paye-en-ligne" style="margin:8px 0; padding:12px 14px; border-radius:12px; background:#1f8a4c; color:#fff; border:3px solid #136b37;">
-      <div style="font-size:1.25rem; font-weight:900; line-height:1.25;">✅ DÉJÀ PAYÉ PAR BANCONTACT (${esc(eurosChauffeur(enc.enLigne))})</div>
-      <div style="font-size:1rem; font-weight:700; margin-top:4px;">Ne rien encaisser — termine la course tranquillement.</div>
+      <div style="font-size:1.25rem; font-weight:900; line-height:1.25;">${esc(texteDejaPayeChauffeur(enc))}</div>
+      <div style="font-size:1rem; font-weight:700; margin-top:4px;">${enc.avance ? "Termine la course tranquillement (rien à demander au client)." : "Ne rien encaisser — termine la course tranquillement."}</div>
     </div>`;
   return `
     <div class="bloc-paye-en-ligne" style="margin:8px 0; padding:10px 12px; border-radius:10px; background:#e7f5ec; color:#111; border:2px solid #1f8a4c;">
-      <div style="font-size:1.05rem; font-weight:800;">💳 Acompte ${esc(eurosChauffeur(enc.enLigne))} déjà payé par Bancontact — à encaisser : ${esc(eurosChauffeur(Math.max(enc.reste, 0)))}</div>
+      <div style="font-size:1.05rem; font-weight:800;">${esc(texteAcomptePayeChauffeur(enc))}</div>
     </div>`;
 }
 
@@ -3423,7 +3436,7 @@ function preparerModalePaiement(enc) {
   mp$("mp-recu").value = ""; mp$("mp-pourboire").value = ""; mp$("mp-erreur").textContent = "";
   mp$("mp-titre").textContent = dejaPaye ? "Terminer la course" : "Comment le client a-t-il payé ?";
   mp$("mp-deja-paye").style.display = dejaPaye ? "" : "none";
-  if (dejaPaye) mp$("mp-deja-paye-texte").textContent = "✅ Course DÉJÀ PAYÉE PAR BANCONTACT (" + eurosChauffeur(enc.enLigne) + ")";
+  if (dejaPaye) mp$("mp-deja-paye-texte").textContent = enc.avance ? texteDejaPayeChauffeur(enc) : "✅ Course DÉJÀ PAYÉE PAR BANCONTACT (" + eurosChauffeur(enc.enLigne) + ")";
   mp$("btn-terminer-deja-paye").style.display = dejaPaye ? "" : "none";
   mp$("mp-boutons").style.display = dejaPaye ? "none" : "flex";
   mp$("mp-recu-wrap").style.display = (dejaPaye || mpAEncaisser == null || !(mpAEncaisser > 0)) ? "none" : "";
@@ -3438,7 +3451,7 @@ async function ouvrirModalePaiement(courseId) {
   let enc = null;
   try {
     const { data: c } = await supabase.from("courses")
-      .select("prix, surprime, acompte_montant, acompte_paye, paiement_choisi, reste_a_payer, mode_paiement, paye_en_ligne_montant")
+      .select("prix, surprime, acompte_montant, acompte_paye, paiement_choisi, reste_a_payer, mode_paiement, paye_en_ligne_montant, paye_avance_montant, paye_avance_mode")
       .eq("id", courseId).maybeSingle();
     enc = montantAEncaisser(c || (dernieresCoursesChauffeur || []).find(x => x.id === courseId));
   } catch (e) { console.error(e); }
@@ -3469,7 +3482,7 @@ function urlQrPaiementChauffeur(montant, communication) {
 document.getElementById("btn-paiement-qr").addEventListener("click", async () => {
   if (!courseEnFinDePaiement) return;
   const { data: c } = await supabase.from("courses")
-    .select("prix, surprime, acompte_montant, acompte_paye, paiement_choisi, reste_a_payer, mode_paiement, date_heure, paye_en_ligne_montant").eq("id", courseEnFinDePaiement).maybeSingle();
+    .select("prix, surprime, acompte_montant, acompte_paye, paiement_choisi, reste_a_payer, mode_paiement, date_heure, paye_en_ligne_montant, paye_avance_montant, paye_avance_mode").eq("id", courseEnFinDePaiement).maybeSingle();
   const enc = montantAEncaisser(c || (dernieresCoursesChauffeur || []).find(x => x.id === courseEnFinDePaiement));
   let montant = enc ? enc.reste : 0;
   if (!(montant > 0)) {
@@ -5223,6 +5236,117 @@ window.RappelBolt = (function () {
   a.onclick=function(){ try{localStorage.removeItem(K);}catch(e){} bloc.style.display="none"; val.style.display="none"; env.style.display="block"; a.remove(); };
   val.after(a);
 }catch(e){}})();
+</script>
+<style id="twg-style">
+/* Guide Taxi Wal (lecture seule) */
+.twg{position:fixed;inset:0;z-index:2147483000;background:#f4f6f8;color:#0e1a2c;overflow-y:auto;-webkit-overflow-scrolling:touch;font-size:15px}
+.twg[hidden]{display:none}
+.twg .twg-barre{position:sticky;top:0;z-index:2;background:#0e1a2c;color:#fff;padding:calc(env(safe-area-inset-top,0px) + 10px) 14px 10px}
+.twg .twg-l1{display:flex;align-items:center;justify-content:space-between}
+.twg .twg-x{width:auto;margin:0;padding:8px 12px;border:0;border-radius:10px;background:#22b35e;color:#fff;font-weight:800}
+.twg .twg-q{width:100%;box-sizing:border-box;margin:10px 0 8px;padding:12px 14px;border:0;border-radius:12px;font-size:16px}
+.twg .twg-chips{display:flex;gap:6px;overflow-x:auto;scrollbar-width:none;padding-bottom:6px}
+.twg .twg-chips button{flex:none;width:auto;margin:0;padding:7px 12px;border:1px solid #3a4a63;border-radius:20px;background:transparent;color:#e7edf5;font-size:.85rem;white-space:nowrap}
+.twg .twg-chips button.on{background:#22b35e;border-color:#22b35e;color:#fff;font-weight:700}
+.twg .twg-liste{padding:12px 12px 40px;display:flex;flex-direction:column;gap:10px}
+.twg .twg-c{background:#fff;border-radius:14px;padding:12px 14px;box-shadow:0 2px 8px rgba(0,0,0,.07)}
+.twg .twg-c.part{border:2px solid #22b35e}
+.twg .twg-c b{font-size:1.02rem}.twg .twg-c p{margin:3px 0;font-size:.86rem;color:#3d4757}
+.twg .twg-c .bd{font-size:.74rem;font-weight:700;color:#7a5a00}
+.twg .twg-act{display:flex;gap:8px;margin-top:8px}
+.twg .twg-act a{flex:1;padding:10px;border-radius:10px;background:#22b35e;color:#fff;font-weight:700;text-align:center;text-decoration:none}
+.twg .twg-act a.s{background:#fff;color:#0e1a2c;border:1px solid #cfd4da}
+/* Accueil chauffeur : les 3 voitures en carrousel (présentation seulement) */
+#tw-accueil-ch .flotte.twc{display:block!important}
+#tw-accueil-ch .twc .twc-piste{display:flex;gap:10px;overflow-x:auto;scroll-snap-type:x mandatory;-webkit-overflow-scrolling:touch;scrollbar-width:none;padding:4px 2px 6px}
+#tw-accueil-ch .twc .twc-piste::-webkit-scrollbar{display:none}
+#tw-accueil-ch .twc .v{flex:0 0 74%;scroll-snap-align:start;max-height:none}
+#tw-accueil-ch .twc .v img{height:clamp(90px,20vh,190px)}
+#tw-accueil-ch .twc .v b{font-size:14px}
+#tw-accueil-ch .twc .twc-points{display:flex;justify-content:center;gap:7px;margin:4px 0}
+#tw-accueil-ch .twc .twc-points i{width:8px;height:8px;border-radius:50%;background:#5b6b82}
+#tw-accueil-ch .twc .twc-points i.on{background:#22b35e;width:22px;border-radius:4px}
+@media (hover:hover) and (pointer:fine){#tw-accueil-ch .twc .v{flex-basis:31%}}
+</style>
+<script>
+/* Guide Taxi Wal pour les chauffeurs (lecture seule) + carrousel des voitures de l'accueil */
+(function(){try{
+  var $ = function(i){ return document.getElementById(i); };
+  var VILLES = ["Mons","Saint-Ghislain","Boussu","Tournai","Ath","La Louvière","Binche","Charleroi"];
+  var CATS = [["Restaurants ⭐",["restaurant","restaurant_gastronomique"]],["Brasseries",["brasserie"]],["Hôtels",["hotel"]],["Sorties",["bar","boite_de_nuit"]],["À visiter",["attraction"]],["Gares & aéroports",["gare","aeroport"]]];
+  var norm = function(s){ return String(s || "").normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase(); };
+  var lieux = null, ville = "", cat = "";
+  function rendre() {
+    var q = norm($("twg-q").value).trim(), c = CATS.filter(function(x){ return x[0] === cat; })[0];
+    var chips = function(l, a){ return l.map(function(x){ return '<button type="button" data-v="' + esc(x) + '" class="' + (x === a ? "on" : "") + '">' + esc(x || "Tout") + '</button>'; }).join(""); };
+    $("twg-villes").innerHTML = chips([""].concat(VILLES, ["Autour"]), ville);
+    $("twg-cats").innerHTML = chips([""].concat(CATS.map(function(x){ return x[0]; })), cat);
+    if (!lieux) { $("twg-liste").innerHTML = "<p>Chargement…</p>"; return; }
+    var r = lieux.filter(function(l){
+      var v = norm(l.ville);
+      if (ville === "Autour") { if (VILLES.some(function(x){ return v.indexOf(norm(x)) >= 0; })) return false; }
+      else if (ville && v.indexOf(norm(ville)) < 0) return false;
+      if (c && c[1].indexOf(l.categorie) < 0) return false;
+      return !q || (norm(l.nom) + " " + v + " " + norm(l.type)).indexOf(q) >= 0;
+    });
+    $("twg-liste").innerHTML = '<small>' + r.length + ' lieu(x)</small>' + r.map(function(l){
+      var tel = String(l.telephone || "").replace(/[^\d+]/g, ""), a = encodeURIComponent(l.adresse || l.nom);
+      return '<div class="twg-c' + (l.partenaire ? " part" : "") + '"><b>' + esc(l.nom) + '</b>'
+        + ((l.partenaire || l.distinction) ? '<div class="bd">' + (l.partenaire ? "⭐ Partenaire Taxi Wal " : "") + esc(l.distinction || "") + '</div>' : "")
+        + '<p>' + esc([l.type, l.gamme, l.ville].filter(Boolean).join(" · ")) + '</p>' + (l.adresse ? '<p>📍 ' + esc(l.adresse) + '</p>' : "") + (l.horaires ? '<p>🕒 ' + esc(l.horaires) + '</p>' : "")
+        + '<div class="twg-act"><a href="https://www.google.com/maps/dir/?api=1&destination=' + a + '" target="_blank" rel="noopener">📍 Itinéraire</a><a class="s" href="https://waze.com/ul?q=' + a + '&navigate=yes" target="_blank" rel="noopener">Waze</a>'
+        + (tel ? '<a class="s" href="tel:' + esc(tel) + '">📞</a>' : "") + '</div></div>';
+    }).join("");
+  }
+  function ouvrir() {
+    var d = $("twg");
+    if (!d) {
+      d = document.createElement("div"); d.id = "twg"; d.className = "twg";
+      d.innerHTML = '<div class="twg-barre"><div class="twg-l1"><b>🍽️ Guide Taxi Wal</b><button type="button" class="twg-x">Fermer</button></div><input type="search" class="twg-q" id="twg-q" placeholder="Rechercher une ville ou un lieu…" autocomplete="off"><div class="twg-chips" id="twg-villes"></div><div class="twg-chips" id="twg-cats"></div></div><div class="twg-liste" id="twg-liste"></div>';
+      document.body.appendChild(d);
+      d.querySelector(".twg-x").addEventListener("click", function(){ d.hidden = true; });
+      $("twg-q").addEventListener("input", rendre);
+      d.addEventListener("click", function(ev){ var b = ev.target.closest("button[data-v]"); if (!b) return; if (b.parentNode.id === "twg-villes") ville = b.dataset.v; else cat = b.dataset.v; rendre(); });
+    }
+    d.hidden = false; rendre();
+    if (!lieux) supabase.from("guide_lieux").select("id,nom,categorie,ville,adresse,telephone,horaires,type,gamme,distinction,partenaire,ordre").eq("actif", true).order("ordre")
+      .then(function(r){ lieux = (r.data || []).sort(function(a, b){ return (b.partenaire ? 1 : 0) - (a.partenaire ? 1 : 0) || (a.ordre || 0) - (b.ordre || 0); }); rendre(); });
+  }
+  window.__twGuideOuvrir = ouvrir;
+  var menu = $("menu-chauffeur-deroulant");
+  if (menu) { var mb = document.createElement("button"); mb.type = "button"; mb.textContent = "🍽️ Guide";
+    mb.style.cssText = "width:100%; padding:12px 16px; background:transparent; border:none; border-bottom:1px solid #eee; color:var(--blanc); font-weight:600; text-align:left; cursor:pointer;";
+    mb.addEventListener("click", function(){ menu.style.display = "none"; ouvrir(); }); menu.insertBefore(mb, menu.firstChild); }
+
+  // Accueil (accueil-chauffeur.js) : raccourci « 🍽️ Guide » + voitures en carrousel. Les cartes gardent leur action d'origine.
+  function habiller(acc) {
+    var g = acc.querySelector(".grille");
+    if (g && !g.querySelector(".twg-rc")) {
+      var modele = g.querySelector(".rc"), b = document.createElement("button"); b.type = "button"; b.className = "rc twg-rc";
+      b.innerHTML = "<i>🍽️</i>Guide"; b.addEventListener("click", ouvrir); g.appendChild(b);
+      if (modele && modele.classList.contains("sec")) b.classList.add("sec");
+    }
+    var f = acc.querySelector(".flotte");
+    if (!f || f.classList.contains("twc")) return;
+    var cartes = [].slice.call(f.querySelectorAll(".v")); if (cartes.length < 2) return;
+    var piste = document.createElement("div"); piste.className = "twc-piste";
+    var pts = document.createElement("div"); pts.className = "twc-points";
+    f.insertBefore(piste, cartes[0]); cartes.forEach(function(c){ piste.appendChild(c); pts.appendChild(document.createElement("i")); });
+    piste.after(pts); f.classList.add("twc");
+    var idx = 0, auto;
+    function majPts() { var m = piste.scrollLeft + piste.clientWidth / 2, best = 0;
+      cartes.forEach(function(c, i){ if (Math.abs((c.offsetLeft - cartes[0].offsetLeft) + c.offsetWidth / 2 - m) < Math.abs((cartes[best].offsetLeft - cartes[0].offsetLeft) + cartes[best].offsetWidth / 2 - m)) best = i; });
+      idx = best; [].forEach.call(pts.children, function(p, i){ p.classList.toggle("on", i === best); }); }
+    function aller(i) { idx = i % cartes.length; var c = cartes[idx]; piste.scrollTo({ left: (c.offsetLeft - cartes[0].offsetLeft), behavior: "smooth" }); }
+    piste.addEventListener("scroll", function(){ clearTimeout(piste._t); piste._t = setTimeout(majPts, 60); }, { passive: true });
+    ["pointerdown", "touchstart", "wheel"].forEach(function(ev){ piste.addEventListener(ev, function(){ clearInterval(auto); }, { passive: true }); });
+    var duJour = cartes.filter(function(c){ return c.classList.contains("du-jour"); })[0];
+    setTimeout(function(){ if (duJour) aller(cartes.indexOf(duJour)); else majPts(); }, 50);
+    if (!duJour) auto = setInterval(function(){ if (!acc.isConnected) return clearInterval(auto); aller(idx + 1); }, 4000);
+  }
+  new MutationObserver(function(){ var a = $("tw-accueil-ch"); if (a) try { habiller(a); } catch (x) { console.warn("[accueil]", x); } })
+    .observe(document.body, { childList: true });
+}catch(e){ console.warn("[guide]", e); }})();
 </script>
 </body>
 
