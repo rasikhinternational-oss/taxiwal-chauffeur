@@ -9304,7 +9304,8 @@ const champsLigneFA = [
   ["sommes_percues", "Sommes perçues (€)", "number"],
   ["mode_paiement", "Mode de paiement", "select"],
   ["numero_dossier", "N° de dossier (assurance)", "text"],
-  ["recu_demande", "🧾 Reçu / facture demandé(e) par le client", "checkbox"]
+  ["recu_demande", "🧾 Reçu / facture demandé(e) par le client", "checkbox"],
+  ["note_chauffeur", "📝 Note (motif, remarque…)", "textarea"]
 ];
 
 document.getElementById("fa-date").value = dateLocaleISO();
@@ -12643,7 +12644,10 @@ function construireLigneAdmin(ligne, numeroAffiche, ctx) {
 
     if (estAdresse) wrap.style.gridColumn = "1 / -1";
     const lab = document.createElement("label"); lab.textContent = libelle;
-    const input = (estPaiement || estTypeCourse || estMotif || estSansPrix) ? document.createElement("select") : document.createElement("input");
+    const estNote = type === "textarea";
+    if (estNote) wrap.style.gridColumn = "1 / -1";
+    const input = (estPaiement || estTypeCourse || estMotif || estSansPrix) ? document.createElement("select") : document.createElement(estNote ? "textarea" : "input");
+    if (estNote) { input.rows = 2; input.style.cssText = "width:100%; box-sizing:border-box; font-family:inherit;"; input.addEventListener("click", ev => ev.stopPropagation()); }
     inputsParChampAdmin[champ] = input;
     if (estPaiement) {
       input.innerHTML = `
@@ -12705,7 +12709,7 @@ function construireLigneAdmin(ligne, numeroAffiche, ctx) {
     } else if (estCheckbox) {
       input.type = "checkbox";
       input.style.cssText = "width:auto; margin-top:8px;";
-    } else {
+    } else if (!estNote) {
       if (type === "number") { input.type = "text"; input.inputMode = "decimal"; }
       else input.type = type;
     }
@@ -12731,7 +12735,47 @@ function construireLigneAdmin(ligne, numeroAffiche, ctx) {
           return;
         }
       }
+      if (estNote && typeof valeur === "string") valeur = valeur.trim() || null;
       const majFA = { [champ]: valeur };
+      // 🔁 Correction direction : type de course et mode de paiement restent cohérents (mêmes paires que l'app chauffeur)
+      const MODES_UBER_FA = ["uber", "uber_cash", "uber_carte"], MODES_BOLT_FA = ["bolt", "bolt_cash"];
+      const nombreFA = v => { const n = parseFloat(String(v ?? "").replace(",", ".")); return isFinite(n) ? n : null; };
+      if (estTypeCourse) {
+        const modeAct = ligne.mode_paiement || null;
+        if (valeur === "uber" && !MODES_UBER_FA.includes(modeAct)) majFA.mode_paiement = "uber";
+        if (valeur === "bolt" && !MODES_BOLT_FA.includes(modeAct)) majFA.mode_paiement = "bolt";
+        if (valeur === "uber" || valeur === "bolt") {
+          // montant uniquement dans le prix, jamais dans « Sommes perçues »
+          const s = nombreFA(ligne.sommes_percues);
+          if (s !== null && nombreFA(ligne.prix_taximetre) === null) majFA.prix_taximetre = s;
+          majFA.sommes_percues = null; majFA.motif_sans_prix = null;
+        } else if (MODES_UBER_FA.includes(modeAct) || MODES_BOLT_FA.includes(modeAct)) {
+          // on quitte Uber/Bolt : le mode Uber/Bolt est retiré (à rechoisir : cash, carte…), le montant est repris
+          majFA.mode_paiement = null;
+          const p = nombreFA(ligne.prix_taximetre) ?? montantUberImp(ligne);
+          if (valeur === "forfait") { if (p !== null && nombreFA(ligne.sommes_percues) === null) majFA.sommes_percues = p; majFA.prix_taximetre = null; }
+          else if (!estPriveOuGarage(valeur) && p !== null && nombreFA(ligne.sommes_percues) === null) majFA.sommes_percues = p;
+          if (/^Annulée – frais (Uber|Bolt)/.test(String(ligne.sommes_texte || ""))) majFA.sommes_texte = null;
+        }
+        if (valeur !== "forfait" && ligne.motif_forfait) majFA.motif_forfait = null;
+        if (valeur === "garage" && !ligne.sommes_texte) majFA.sommes_texte = TEXTE_SOMMES_GARAGE;
+        if (valeur !== "garage" && ligne.sommes_texte === TEXTE_SOMMES_GARAGE) majFA.sommes_texte = null;
+      }
+      if (estPaiement) {
+        const t = ligne.type_course;
+        // quitter Uber/Bolt par le mode → type « normale » (sinon la ligne resterait comptée Uber/Bolt)
+        if (!MODES_UBER_FA.includes(valeur) && !MODES_BOLT_FA.includes(valeur) && (t === "uber" || t === "bolt")) {
+          majFA.type_course = "normale";
+          const p = nombreFA(ligne.prix_taximetre);
+          if (valeur !== "annulee" && valeur !== "facture" && p !== null && nombreFA(ligne.sommes_percues) === null) majFA.sommes_percues = p;
+        }
+        // ❌ Annulée : jamais de montant dans « Sommes perçues » (texte à la place)
+        if (valeur === "annulee") { majFA.sommes_percues = null; if (!ligne.sommes_texte) majFA.sommes_texte = texteAnnuleeParDefaut(ligne); }
+        else if (ligne.mode_paiement === "annulee" && (TEXTES_ANNULEE.includes(String(ligne.sommes_texte || "").trim()) || /^Annulée – /.test(String(ligne.sommes_texte || "")))) majFA.sommes_texte = null;
+        if ((MODES_UBER_FA.includes(valeur) || MODES_BOLT_FA.includes(valeur)) && ligne.motif_sans_prix) majFA.motif_sans_prix = null;
+      }
+      if (champ === "motif_sans_prix" && valeur !== null) majFA.prix_taximetre = null;
+      if (champ === "prix_taximetre" && valeur !== null && ligne.motif_sans_prix && ligne.mode_paiement !== "annulee") majFA.motif_sans_prix = null;
       // 🚕 Uber : le montant va UNIQUEMENT dans le prix ; « Sommes perçues » reste vide (jamais déclaré deux fois)
       const famUberFA = ["uber", "uber_cash", "uber_carte"];
       if (champ === "prix_taximetre" && (estLigneUberImp(ligne) || estLigneBoltImp(ligne))) majFA.sommes_percues = null;
@@ -12776,12 +12820,20 @@ function construireLigneAdmin(ligne, numeroAffiche, ctx) {
         inputsParChampAdmin["mode_paiement"].value = ligne.mode_paiement || "";
         inputsParChampAdmin["prix_taximetre"].value = ligne.prix_taximetre ?? "";
         inputsParChampAdmin["sommes_percues"].value = ligne.sommes_percues ?? "";
+        inputsParChampAdmin["motif_forfait"].value = ligne.motif_forfait || "";
+        inputsParChampAdmin["motif_sans_prix"].value = ligne.motif_sans_prix || "";
       } else {
         Object.assign(ligne, majFA);
       }
       if ((estLigneUberImp(ligne) || estLigneBoltImp(ligne)) && ligne.prix_taximetre == null && montantUberImp(ligne) !== null) inputsParChampAdmin["prix_taximetre"].value = String(montantUberImp(ligne));
       if ("sommes_texte" in majFA && wrapsParChampAdmin["sommes_percues"]._rendreTexte) wrapsParChampAdmin["sommes_percues"]._rendreTexte();
-      if (estPaiement || estTypeCourse || champ === "numero_dossier" || champ === "prix_taximetre") appliquerVisibilitePaiementAdmin();
+      if (estPaiement || estTypeCourse || estSansPrix || champ === "numero_dossier" || champ === "prix_taximetre") appliquerVisibilitePaiementAdmin();
+      if (ligne.type_course === "forfait" && !ligne.motif_forfait) {
+        toastAdmin("⚠️ Forfait : choisis le motif du forfait (obligatoire)", "#b36b00");
+        setTimeout(() => { try { inputsParChampAdmin["motif_forfait"].focus(); } catch (_) {} }, 50);
+      } else if ((estPaiement || estTypeCourse) && !ligne.mode_paiement && !estPriveOuGarage(ligne.type_course)) {
+        toastAdmin("✅ Enregistré — choisis maintenant le mode de paiement", "#b36b00");
+      } else toastAdmin("✅ Course corrigée");
       // Recette / totaux de la feuille remis à jour tout de suite (recalculés aussi dans la base)
       if (ctx.onModif) ctx.onModif();
     });
