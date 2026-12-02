@@ -1132,6 +1132,7 @@ window.onerror = function(msg, url, line, col, err) {
   #modale-contenu .nc-paye-avance-case input{ width:22px; height:22px; margin:0; }
   #modale-contenu .nc-paye-avance-case small{ font-weight:500; color:#666; }
   #modale-contenu .nc-paye-avance{ margin-top:8px; padding:10px 12px; border:2px solid var(--vert); border-radius:12px; background:#eef8f2; }
+  #modale-contenu .nc-bloc .nc-sous-titre{ font-weight:800; font-size:.86rem; margin-top:10px; }
   #modale-contenu .nc-paye-avance .nc-sous-titre{ font-weight:800; font-size:.86rem; margin-top:10px; }
   #modale-contenu .nc-paye-avance-info{ font-size:.8rem; color:#1f6b3f; margin-top:8px; }
   #modale-contenu .nc-chauffeurs button{ border-radius:12px; }
@@ -1293,6 +1294,7 @@ nav button.actif{ background:var(--tw-vert-fonce); border-color:var(--tw-vert-fo
     <button data-onglet="caisse">Caisse</button>
     <button data-onglet="partenaires">🤝 Partenaires</button>
     <button data-onglet="guide">🍽️ Guide</button>
+    <button data-onglet="sorties">🚐 Sorties de groupe</button>
     <button data-onglet="carnet">📇 Carnet clients</button>
     <button data-onglet="clients">👥 Comptes clients app</button>
   </nav>
@@ -1678,6 +1680,7 @@ nav button.actif{ background:var(--tw-vert-fonce); border-color:var(--tw-vert-fo
 </section>
 
 <section id="section-guide"></section>
+<section id="section-sorties"></section>
 
 <section id="section-partenaires">
   <button id="btn-ajouter-partenaire" style="width:100%; padding:14px; border-radius:10px; border:none; background:var(--vert); color:#fff; font-weight:600; margin-bottom:16px;">+ Ajouter un sous-traitant</button>
@@ -1794,6 +1797,28 @@ nav button.actif{ background:var(--tw-vert-fonce); border-color:var(--tw-vert-fo
         </div>
       </div>
       <div class="nc-bloc">
+        <div class="nc-titre">🚦 Tarif</div>
+        <select id="input-mode-tarification" hidden>
+          <option value="forfait">Forfait</option>
+          <option value="taximetre">Compteur</option>
+        </select>
+        <div class="nc-puces" id="nc-puces-tarif">
+          <button type="button" data-tarif="taximetre">🟢 Compteur<small>taximètre</small></button>
+          <button type="button" data-tarif="forfait">📌 Forfait<small>montant = le prix ci-dessus</small></button>
+        </div>
+        <div id="nc-bloc-forfait" style="display:none;">
+          <div class="nc-sous-titre">Motif du forfait</div>
+          <div class="nc-puces" id="nc-puces-forfait-motif"></div>
+          <input type="text" id="input-forfait-motif-autre" placeholder="Écris le motif du forfait" style="display:none; margin-top:6px;" autocomplete="off">
+        </div>
+        <div id="nc-bloc-compteur" style="display:none;">
+          <div class="nc-sous-titre">Quand allumer le compteur ?</div>
+          <div class="nc-puces" id="nc-puces-compteur"></div>
+        </div>
+        <label for="input-notes" class="nc-sous-titre" style="display:block;">📝 Note pour le chauffeur</label>
+        <textarea id="input-notes" rows="2" placeholder="Ex : sonner 2 fois, client avec béquilles…"></textarea>
+      </div>
+      <div class="nc-bloc">
         <div class="nc-titre">🚕 Chauffeur</div>
         <div class="nc-puces nc-chauffeurs" id="nc-puces-chauffeurs"></div>
       </div>
@@ -1805,7 +1830,7 @@ nav button.actif{ background:var(--tw-vert-fonce); border-color:var(--tw-vert-fo
     </div>
 
     <details id="options-avancees-course" class="nc-avancees">
-      <summary>⚙️ Options avancées <span>(email, plusieurs véhicules, aller-retour, récurrente, arrêts, tarif, notes…)</span></summary>
+      <summary>⚙️ Options avancées <span>(email, plusieurs véhicules, aller-retour, récurrente, arrêts, prix conseillé…)</span></summary>
       <div class="nc-avancees-c">
     <div class="bloc-recherche-carnet-modale">
       <label for="input-recherche-carnet-modale">📇 Client déjà enregistré ? Cherche-le ici</label>
@@ -1853,11 +1878,6 @@ nav button.actif{ background:var(--tw-vert-fonce); border-color:var(--tw-vert-fo
     </select>
     <button type="button" id="btn-calculer-prix" style="margin-top:6px; width:100%; padding:10px; border-radius:8px; border:1px solid #3b82c4; background:#eef4fb; color:#1d4f86; font-weight:700;">🧮 Calculer le prix conseillé</button>
     <div id="detail-prix-conseille" style="font-size:.78rem; color:var(--gris); margin-top:4px;"></div>
-    <label>Mode de tarification</label>
-    <select id="input-mode-tarification">
-      <option value="forfait">💶 Forfait (prix fixe convenu)</option>
-      <option value="taximetre">🔢 Taximètre (le chauffeur allume le compteur)</option>
-    </select>
     <div id="ligne-aller-retour">
       <input type="checkbox" id="input-aller-retour">
       <label for="input-aller-retour">🔄 Course aller-retour</label>
@@ -1898,8 +1918,6 @@ nav button.actif{ background:var(--tw-vert-fonce); border-color:var(--tw-vert-fo
       <input type="date" id="input-fin-recurrence">
       <p id="apercu-recurrence" style="font-size:.8rem; color:var(--gris);"></p>
     </div>
-    <label>Notes</label>
-    <textarea id="input-notes"></textarea>
     <div class="ligne-case">
       <input type="checkbox" id="input-enregistrer-carnet" checked>
       <label for="input-enregistrer-carnet">📇 Enregistrer ce client dans le carnet (s'il n'y est pas encore)</label>
@@ -3631,44 +3649,36 @@ function nomChauffeurPourNotif(course) {
   return c?.nom || "Un chauffeur";
 }
 
-function jouerSonAlerteAdmin() {
+// Son doux unique de l'admin (même style que l'app client : sinus court, volume bas).
+// niveau "rappel" = encore plus discret. Anti-rafale : au plus un carillon toutes les 4 s.
+let _ctxSonAdmin = null, _dernierSonAdmin = 0;
+function jouerSonAlerteAdmin(niveau) {
+  const now = Date.now();
+  if (now - _dernierSonAdmin < 4000) return;
+  _dernierSonAdmin = now;
   try {
-    const ctx = new (window.AudioContext || window.webkitAudioContext)();
-    const frequences = [988, 1319];
-    const nbSonneries = 4;
-    const dureeNote = 0.35;
-    const pauseEntreNotes = 0.12;
-    const pauseEntreSonneries = 0.5;
-    let t = ctx.currentTime;
-
-    for (let s = 0; s < nbSonneries; s++) {
-      frequences.forEach(freq => {
-        const osc = ctx.createOscillator();
-        const gain = ctx.createGain();
-        osc.type = "square";
-        osc.frequency.value = freq;
-        gain.gain.setValueAtTime(0.0001, t);
-        gain.gain.exponentialRampToValueAtTime(0.9, t + 0.02);
-        gain.gain.setValueAtTime(0.9, t + dureeNote - 0.05);
-        gain.gain.exponentialRampToValueAtTime(0.0001, t + dureeNote);
-        osc.connect(gain).connect(ctx.destination);
-        osc.start(t);
-        osc.stop(t + dureeNote);
-        t += dureeNote + pauseEntreNotes;
-      });
-      t += pauseEntreSonneries;
-    }
-  } catch (e) { console.error("Son impossible :", e); }
-
-  if ("vibrate" in navigator) {
-    try { navigator.vibrate([400, 200, 400, 200, 400, 200, 400]); } catch (e) {}
-  }
+    _ctxSonAdmin = _ctxSonAdmin || new (window.AudioContext || window.webkitAudioContext)();
+    const ctx = _ctxSonAdmin;
+    if (ctx.state === "suspended") ctx.resume().catch(() => {});
+    const vol = niveau === "rappel" ? 0.08 : 0.15;
+    [[660, 0], [880, 0.16]].forEach(([freq, dt]) => {
+      const t = ctx.currentTime + dt;
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = "sine"; osc.frequency.value = freq;
+      gain.gain.setValueAtTime(0.0001, t);
+      gain.gain.exponentialRampToValueAtTime(vol, t + 0.02);
+      gain.gain.exponentialRampToValueAtTime(0.0001, t + 0.35);
+      osc.connect(gain).connect(ctx.destination);
+      osc.start(t); osc.stop(t + 0.36);
+    });
+  } catch (e) {}
+  try { if (navigator.vibrate) navigator.vibrate(120); } catch (e) {}
 }
 
 // Grande alerte qui reste à l'écran jusqu'à ce que l'admin touche « Vu »
 function alerteImportanteAdmin(titre, texte, course, couleur, fond) {
   jouerSonAlerteAdmin();
-  try { if (navigator.vibrate) navigator.vibrate([300, 150, 300]); } catch (e) {}
   if ("Notification" in window && Notification.permission === "granted") {
     try { new Notification(titre, { body: texte.replace(/<[^>]+>/g, " "), tag: course ? "paiement-" + course.id : "alerte-" + Date.now(), requireInteraction: true }); } catch (e) {}
   }
@@ -3694,8 +3704,8 @@ function alerteImportanteAdmin(titre, texte, course, couleur, fond) {
   pile.appendChild(a);
 }
 
-function notifierNouvelleCourseAdmin(course) {
-  jouerSonAlerteAdmin();
+function notifierNouvelleCourseAdmin(course, niveau) {
+  jouerSonAlerteAdmin(niveau);
   if ("Notification" in window && Notification.permission === "granted") {
     new Notification("🚕 Nouvelle demande de course — vérifie vite !", {
       body: `${course.numero_reservation ? course.numero_reservation + " · " : ""}${course.client_nom || "Client"} — ${course.adresse_depart} → ${course.adresse_arrivee}`,
@@ -5652,11 +5662,13 @@ async function chargerCoursesAdmin(depuisAutoRafraichissement = false) {
   // Une course est ouverte en grand : rafraîchissement auto → on attend qu'elle soit fermée
   const carteGrand = document.querySelector(".carte-en-grand");
   if (carteGrand && depuisAutoRafraichissement) { rechargeCartesEnAttente = true; return; }
-  const { data: courses, error } = await supabase
+  const { data: coursesBrutes, error } = await supabase
     .from("courses")
     .select("*, profils:chauffeur_id(nom, role), chauffeur_prefere:chauffeur_prefere_id(nom), vehicules:vehicule_id(nom, plaque, places)")
     .order("date_heure", { ascending: true });
   if (error) { console.error(error); return; }
+  // Paiements de places « sortie de groupe » : jamais dans le dispatch (visibles dans l'onglet Sorties de groupe)
+  const courses = (coursesBrutes || []).filter(c => c.type_service !== "sortie_groupe_paiement");
   rafraichissementsEnAttente.delete("courses");
   await chargerPreuvesConditionsAdmin(courses);
 
@@ -5762,7 +5774,7 @@ function verifierRappels30MinAdmin(courses) {
         id: "rappel-" + c.id,
         adresse_depart: `⏰ Rappel : course dans ~30 min — ${c.client_nom || "Client"}`,
         adresse_arrivee: `${c.adresse_depart} → ${c.adresse_arrivee}`
-      });
+      }, "rappel");
     }
   });
 }
@@ -7452,6 +7464,7 @@ function reinitialiserModaleCourse() {
   document.getElementById("bloc-nom-panneau").style.display = "none";
   reinitialiserDepuisMessage();
   document.getElementById("input-mode-tarification").value = "forfait";
+  ncReinitTarif();
   document.getElementById("input-aller-retour").checked = false;
   document.getElementById("bloc-type-retour").style.display = "none";
   document.getElementById("input-type-retour").value = "immediat";
@@ -7682,6 +7695,10 @@ document.getElementById("btn-creer-course").addEventListener("click", async () =
     duree_attente_estimee: (estAllerRetour && document.getElementById("input-type-retour").value === "attente")
       ? document.getElementById("input-duree-attente").value.trim() || null : null
   };
+  // 🚦 Tarif : motif du forfait / consigne compteur (colonnes envoyées seulement si choisies)
+  const tarif = lireTarifModale();
+  if (tarif.forfait_motif) courseDeBase.forfait_motif = tarif.forfait_motif;
+  if (tarif.consigne_compteur) courseDeBase.consigne_compteur = tarif.consigne_compteur;
   // Paiement choisi d'un tap (formulaire court) : rien = « plus tard »
   if (ncModePaiement) courseDeBase.mode_paiement = ncModePaiement;
   // ✅ Course déjà payée d'avance (virement, en ligne, Payconiq…) : forfait + montant reçu = « payé en ligne » (même logique que Bancontact)
@@ -7695,6 +7712,7 @@ document.getElementById("btn-creer-course").addEventListener("click", async () =
       mode_tarification: "forfait",
       mode_paiement: "qr",
       paye_avance_montant: avance.montant, paye_avance_mode: avance.canal, paye_avance_motif: avance.motif, paye_avance_at: maintenant,
+      forfait_motif: avance.motif,
       paye_en_ligne_montant: avance.montant, paye_en_ligne_at: maintenant
     });
   }
@@ -7753,7 +7771,15 @@ document.getElementById("btn-creer-course").addEventListener("click", async () =
   btnCreer.disabled = true; btnCreer.textContent = "Création…";
   // try/catch : si le réseau coupe, le bouton ne reste pas bloqué sur « Création… »
   let error = null;
-  try { ({ error } = await supabase.from("courses").insert(lignesACreer)); }
+  try {
+    ({ error } = await supabase.from("courses").insert(lignesACreer));
+    // Colonnes forfait_motif / consigne_compteur pas encore créées en base : on ne bloque pas, on les met dans la note
+    if (error && /forfait_motif|consigne_compteur/.test(error.message || "")) {
+      lignesACreer = lignesACreer.map(({ forfait_motif, consigne_compteur, ...l }) => ({ ...l,
+        notes: [l.notes, forfait_motif ? "📌 Forfait : " + forfait_motif : "", consigne_compteur ? "🟢 Compteur : " + consigne_compteur : ""].filter(Boolean).join("\n") }));
+      ({ error } = await supabase.from("courses").insert(lignesACreer));
+    }
+  }
   catch (e) { error = { message: "pas de connexion, réessaie." }; }
   btnCreer.disabled = false; btnCreer.textContent = "✅ Créer la course";
 
@@ -7824,6 +7850,7 @@ document.getElementById("input-paye-avance").addEventListener("change", (e) => {
     if (!m.value.trim() && p > 0) m.value = String(p).replace(".", ",");
   }
   ncRendreAvance();
+  ncRendreTarif();
 });
 document.getElementById("nc-puces-avance-canal").addEventListener("click", (e) => {
   const b = e.target.closest("button[data-canal]"); if (!b) return;
@@ -7833,6 +7860,51 @@ document.getElementById("nc-puces-avance-motif").addEventListener("click", (e) =
   const b = e.target.closest("button[data-motif]"); if (!b) return;
   ncAvanceMotif = b.dataset.motif; ncRendreAvance();
   if (ncAvanceMotif === "__autre__") document.getElementById("input-paye-avance-motif-autre").focus();
+});
+/* 🚦 Tarif visible : Compteur (+ quand l'allumer) ou Forfait (+ motif). Source unique : #input-mode-tarification */
+const NC_CONSIGNES_COMPTEUR = ["À la prise en charge du client", "Dès le départ vers le client", "À l'heure du rendez-vous", "Autre (voir note)"];
+const NC_CONSIGNE_DEFAUT = NC_CONSIGNES_COMPTEUR[0];
+let ncForfaitMotif = null, ncConsigneCompteur = NC_CONSIGNE_DEFAUT;
+function ncRendreTarif() {
+  const mode = document.getElementById("input-mode-tarification").value;
+  const avance = document.getElementById("input-paye-avance").checked;
+  let motifs = [];   // mêmes motifs que l'éditeur de feuille (FX_MOTIFS_FORFAIT, défini plus bas)
+  try { motifs = FX_MOTIFS_FORFAIT.filter(m => m !== "Payé à l'avance" && m !== "Autre"); } catch (_) {}
+  const zM = document.getElementById("nc-puces-forfait-motif");
+  if (!zM.childElementCount && motifs.length) zM.innerHTML = motifs.concat(["__autre__"]).map(m => `<button type="button" data-motif="${esc(m)}">${m === "__autre__" ? "✏️ Autre…" : esc(m)}</button>`).join("");
+  const zC = document.getElementById("nc-puces-compteur");
+  if (!zC.childElementCount) zC.innerHTML = NC_CONSIGNES_COMPTEUR.map(m => `<button type="button" data-consigne="${esc(m)}">${esc(m)}</button>`).join("");
+  document.querySelectorAll("#nc-puces-tarif button").forEach(b => b.classList.toggle("choisi", b.dataset.tarif === mode));
+  zM.querySelectorAll("button").forEach(b => b.classList.toggle("choisi", b.dataset.motif === ncForfaitMotif));
+  zC.querySelectorAll("button").forEach(b => b.classList.toggle("choisi", b.dataset.consigne === ncConsigneCompteur));
+  // Déjà payée : le motif se choisit dans le bloc « déjà payée » (un seul endroit)
+  document.getElementById("nc-bloc-forfait").style.display = mode === "forfait" && !avance ? "" : "none";
+  document.getElementById("nc-bloc-compteur").style.display = mode === "taximetre" ? "" : "none";
+  document.getElementById("input-forfait-motif-autre").style.display = ncForfaitMotif === "__autre__" ? "" : "none";
+}
+function ncReinitTarif() {
+  ncForfaitMotif = null; ncConsigneCompteur = NC_CONSIGNE_DEFAUT;
+  document.getElementById("input-forfait-motif-autre").value = "";
+  ncRendreTarif();
+}
+// Champs à enregistrer sur la course (null = rien de choisi : on n'envoie pas la colonne)
+function lireTarifModale() {
+  const mode = document.getElementById("input-mode-tarification").value;
+  const motif = ncForfaitMotif === "__autre__" ? document.getElementById("input-forfait-motif-autre").value.trim() : ncForfaitMotif;
+  return { forfait_motif: mode === "forfait" ? (motif || null) : null, consigne_compteur: mode === "taximetre" ? ncConsigneCompteur : null };
+}
+document.getElementById("nc-puces-tarif").addEventListener("click", (e) => {
+  const b = e.target.closest("button[data-tarif]"); if (!b) return;
+  document.getElementById("input-mode-tarification").value = b.dataset.tarif; ncRendreTarif();
+});
+document.getElementById("nc-puces-forfait-motif").addEventListener("click", (e) => {
+  const b = e.target.closest("button[data-motif]"); if (!b) return;
+  ncForfaitMotif = ncForfaitMotif === b.dataset.motif ? null : b.dataset.motif; ncRendreTarif();
+  if (ncForfaitMotif === "__autre__") document.getElementById("input-forfait-motif-autre").focus();
+});
+document.getElementById("nc-puces-compteur").addEventListener("click", (e) => {
+  const b = e.target.closest("button[data-consigne]"); if (!b) return;
+  ncConsigneCompteur = b.dataset.consigne; ncRendreTarif();
 });
 function ncRendrePaiement() {
   document.querySelectorAll("#nc-puces-paiement button").forEach(b => b.classList.toggle("choisi", (b.dataset.mode || null) === ncModePaiement));
@@ -16102,13 +16174,17 @@ async function afficherDernieresCapturesUber(depuis) {
 const CP_ADMIN_SERVICES = { chauffeur_prive_trajet: "Trajet simple", chauffeur_prive_heure: "Mise à disposition", chauffeur_prive_evenement: "Événement / mariage (sur devis)" };
 function badgeChauffeurPriveMercedes(c) {
   try {
+    const tous = Array.isArray(c && c.extras_client) ? c.extras_client : [];
+    const sp = tous.find(x => x && x.cle === "services_prive");
+    const besoins = sp ? (sp.texte || Object.values(sp.besoins || {}).join(" · ")) : "";
+    const blocSp = sp ? `<span class="badge-ar" style="background:#fbf6ea; color:#5a4313; border:1px solid #c8a96a; font-weight:700; white-space:normal;">✨ Chauffeur privé — ${esc(String(sp.libelle || "Services").replace(/^Services\s*:\s*/i, "services : "))}${besoins ? " · " + esc(String(besoins)) : ""}</span>` : "";
     const lib = CP_ADMIN_SERVICES[c && c.type_service];
-    if (!lib) return "";
-    const ex = Array.isArray(c.extras_client) ? c.extras_client : [];
+    if (!lib) return blocSp;
+    const ex = tous.filter(x => x && x.cle !== "services_prive");
     const tot = ex.reduce((s, x) => s + (Number(x.total) || 0), 0), devis = ex.some(x => x.total == null);
     const lignes = ex.map(x => `${esc(x.libelle || x.cle)} ×${Number(x.qte) || 1} — ${x.total == null ? "sur devis" : esc(Number(x.total).toFixed(2).replace(".", ",")) + " €"}${x.texte ? " (« " + esc(x.texte) + " »)" : ""}`);
     return `<span class="badge-ar" style="background:#111; color:#e6c98a; border:1px solid #c8a96a; font-weight:800;">🎩 Chauffeur privé · ${esc(lib)}${c.duree_mise_dispo_h ? " · " + Number(c.duree_mise_dispo_h) + " h" : ""}${c.accueil_panneau && c.nom_panneau ? " · 🪧 " + esc(c.nom_panneau) : ""}</span>`
-      + (ex.length ? `<span class="badge-ar" style="background:#fbf6ea; color:#5a4313; border:1px solid #c8a96a;">Options : ${lignes.join(" · ")} · <b>total options ${tot.toFixed(2).replace(".", ",")} €${devis ? " + devis" : ""}</b></span>` : "");
+      + (ex.length ? `<span class="badge-ar" style="background:#fbf6ea; color:#5a4313; border:1px solid #c8a96a;">Options : ${lignes.join(" · ")} · <b>total options ${tot.toFixed(2).replace(".", ",")} €${devis ? " + devis" : ""}</b></span>` : "") + blocSp;
   } catch (e) { console.warn("[chauffeur privé]", e); return ""; }
 }
 (function installerReglagesChauffeurPrive() {
@@ -16148,6 +16224,59 @@ function badgeChauffeurPriveMercedes(c) {
         { cle: "extras_chauffeur_prive", valeur: JSON.stringify(extras), updated_at: maintenant }], { onConflict: "cle" });
       toastAdmin(error ? "Erreur : " + error.message : "✅ Réglages chauffeur privé enregistrés");
     });
+  });
+})();
+(function installerPhotosVehiculesClient() {
+  const sec = document.getElementById("section-demandes-clients");
+  if (!sec) return;
+  const TYPES = [["confort", "Confort (Toyota)"], ["van", "Van (Renault Trafic)"], ["premium", "Premium (Mercedes)"]];
+  const bloc = document.createElement("details");
+  bloc.id = "pvc-reglages";
+  bloc.style.cssText = "background:#fff; border:1px solid #cfcfcd; border-radius:10px; padding:8px 12px; margin:8px 0; color:#111;";
+  bloc.innerHTML = `<summary style="font-weight:800; cursor:pointer;">📸 Photos des véhicules (app client)</summary><div id="pvc-corps" style="margin-top:8px;">Chargement…</div>`;
+  const cp = document.getElementById("cp-reglages");
+  if (cp && cp.parentNode === sec) cp.after(bloc); else sec.insertBefore(bloc, sec.firstChild);
+  let photos = null;
+  const btn = "width:auto; margin:0; padding:4px 9px;";
+  function rendre() {
+    const z = document.getElementById("pvc-corps");
+    z.innerHTML = `<p style="margin:0 0 6px; font-size:.85rem; color:#555;">Liens d'images (https://…). La 1re photo est affichée en premier. Liste vide = photos par défaut.</p>`
+      + TYPES.map(([k, nom]) => `<div style="margin-top:10px;"><b>${esc(nom)}</b>${(photos[k] || []).map((u, i) => `<div style="display:flex; gap:6px; align-items:center; margin-top:4px; flex-wrap:wrap;">
+          <img src="${esc(u)}" alt="" style="width:64px; height:44px; object-fit:cover; border-radius:6px; background:#eee;">
+          <span style="flex:1; min-width:140px; font-size:.8rem; word-break:break-all;">${esc(u)}</span>
+          <button type="button" data-pv="haut" data-t="${k}" data-i="${i}" style="${btn}" ${i ? "" : "disabled"}>↑</button>
+          <button type="button" data-pv="bas" data-t="${k}" data-i="${i}" style="${btn}" ${i < photos[k].length - 1 ? "" : "disabled"}>↓</button>
+          <button type="button" data-pv="suppr" data-t="${k}" data-i="${i}" style="${btn}">✕</button></div>`).join("")}
+        <div style="display:flex; gap:6px; margin-top:4px;"><input type="url" id="pvc-url-${k}" placeholder="https://…" style="flex:1; padding:6px;">
+          <button type="button" data-pv="ajout" data-t="${k}" style="${btn}">Ajouter</button></div></div>`).join("")
+      + `<button type="button" id="pvc-ok" style="width:auto; padding:8px 14px; margin-top:12px;">Enregistrer</button>`;
+  }
+  bloc.addEventListener("click", async e => {
+    const b = e.target.closest("button");
+    if (!b || !bloc.contains(b)) return;
+    if (b.id === "pvc-ok") {
+      const { error } = await supabase.from("parametres_admin").upsert({ cle: "photos_vehicules", valeur: JSON.stringify(photos), updated_at: new Date().toISOString() }, { onConflict: "cle" });
+      toastAdmin(error ? "Erreur : " + error.message : "✅ Photos des véhicules enregistrées");
+      return;
+    }
+    const t = b.dataset.t, l = photos[t], i = Number(b.dataset.i), a = b.dataset.pv;
+    if (!l) return;
+    if (a === "ajout") {
+      const inp = document.getElementById("pvc-url-" + t), u = inp.value.trim();
+      if (!/^https:\/\/\S+$/i.test(u)) { alert("Lien invalide : il doit commencer par https://"); return; }
+      l.push(u);
+    } else if (a === "suppr") l.splice(i, 1);
+    else if (a === "haut" && i > 0) [l[i - 1], l[i]] = [l[i], l[i - 1]];
+    else if (a === "bas" && i < l.length - 1) [l[i + 1], l[i]] = [l[i], l[i + 1]];
+    rendre();
+  });
+  bloc.addEventListener("toggle", async () => {
+    if (!bloc.open || photos) return;
+    const { data, error } = await supabase.from("parametres_admin").select("valeur").eq("cle", "photos_vehicules").maybeSingle();
+    if (error) { document.getElementById("pvc-corps").textContent = "Erreur : " + error.message; return; }
+    let v = data && data.valeur; if (typeof v === "string") { try { v = JSON.parse(v); } catch (_) { v = null; } }
+    photos = {}; TYPES.forEach(([k]) => { photos[k] = Array.isArray(v && v[k]) ? v[k].filter(u => typeof u === "string") : []; });
+    rendre();
   });
 })();
 </script>
@@ -16285,6 +16414,158 @@ function twQRSvg(txt){ var M=twQR(txt), S=M.length, d=""; for(var y=0;y<S;y++)fo
   var nav = document.querySelector('nav button[data-onglet="guide"]'); if (nav) nav.addEventListener("click", charger);
   window.__twGuideAdmin = { charger: charger, affiche: function(id){ var x = lieux.filter(function(l){ return l.id === id; })[0]; if (x) affiche(x); }, lien: lienClient };
 }catch(e){ console.warn("[guide admin]", e); }})();
+</script>
+
+<style id="twsg-style">
+.twsg .twsg-barre{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:12px;align-items:center}
+.twsg button{width:auto;margin:0;padding:8px 12px;border-radius:8px;border:1px solid #cfcfcd;background:#fff;color:#0e1a2c;font-weight:600;cursor:pointer}
+.twsg button.p{background:#22b35e;border-color:#22b35e;color:#fff}
+.twsg .twsg-form{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:8px;background:#f4f6f8;border-radius:10px;padding:12px;margin-bottom:12px}
+.twsg .twsg-form label{display:flex;flex-direction:column;font-size:.8rem;font-weight:600;gap:3px}
+.twsg .twsg-form input,.twsg .twsg-form select,.twsg .twsg-form textarea{padding:8px;border-radius:6px;border:1px solid #cfcfcd;font:inherit}
+.twsg .twsg-c{background:#fff;border:1px solid #e3e6ea;border-radius:12px;padding:12px;margin-bottom:12px}
+.twsg .twsg-c h3{margin:0 0 4px}
+.twsg .twsg-tag{display:inline-block;padding:2px 8px;border-radius:10px;font-size:.75rem;font-weight:700;background:#eef1f4}
+.twsg .twsg-tag.publiee{background:#e3f6ea;color:#136b37}.twsg .twsg-tag.complete{background:#fff4d6;color:#7a5600}.twsg .twsg-tag.annulee{background:#eee;color:#666}
+.twsg table{width:100%;border-collapse:collapse;font-size:.88rem;margin-top:8px}
+.twsg th,.twsg td{padding:6px;border-bottom:1px solid #eee;text-align:left;vertical-align:top}
+.twsg .twsg-l{display:flex;flex-wrap:wrap;gap:4px}
+.twsg .twsg-msg{font-size:.85rem;color:#1d4f86}
+</style>
+<script>
+/* Admin : 🚐 Sorties de groupe — création / modification / annulation, inscriptions, paiement (course de paiement liée), course chauffeur multi-arrêts */
+(function(){try{
+  var sec = document.getElementById("section-sorties"); if (!sec) return;
+  var ST = { brouillon: "Brouillon", publiee: "Publiée", complete: "Complète", annulee: "Annulée" };
+  var STI = { demande: "📩 Demande", acceptee: "✅ Acceptée", paiement_demande: "💳 Paiement demandé", payee: "✅ Payée", refusee: "⛔ Refusée", annulee: "Annulée" };
+  var sorties = [], chauffeurs = [], inscr = {}, edition = null, ouverte = null;
+  var eur = function(n){ return (Number(n) || 0).toFixed(2).replace(".", ",") + " €"; };
+  var dt = function(v){ return v ? new Date(v).toLocaleString("fr-BE", { weekday: "short", day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" }) : ""; };
+  var versChamp = function(v){ if (!v) return ""; var d = new Date(v); d.setMinutes(d.getMinutes() - d.getTimezoneOffset()); return d.toISOString().slice(0, 16); };
+  sec.classList.add("twsg");
+  sec.innerHTML = '<h2>🚐 Sorties de groupe</h2><div class="twsg-barre"><button type="button" class="p" id="twsg-nouveau">+ Nouvelle sortie</button><label style="display:flex;align-items:center;gap:6px;font-size:.9rem"><input type="checkbox" id="twsg-passees"> afficher passées / annulées</label></div><div id="twsg-form"></div><div id="twsg-liste">Chargement…</div>';
+  async function charger() {
+    var r = await supabase.from("sorties").select("*").order("depart_at", { ascending: true });
+    if (r.error) { document.getElementById("twsg-liste").textContent = "Erreur : " + r.error.message + " (la table « sorties » est-elle créée ?)"; return; }
+    sorties = r.data || [];
+    if (!chauffeurs.length) { var c = await supabase.from("profils").select("id, nom").eq("role", "chauffeur").eq("actif", true).order("nom"); chauffeurs = c.data || []; }
+    if (ouverte) await chargerInscr(ouverte);
+    rendre();
+  }
+  async function chargerInscr(id) {
+    var r = await supabase.rpc("admin_sortie_inscriptions", { p_sortie: id });
+    inscr[id] = r.error ? { err: r.error.message } : (r.data || []);
+  }
+  function prises(id) { var l = inscr[id]; if (!Array.isArray(l)) return null; return l.filter(function(i){ return ["acceptee","paiement_demande","payee"].indexOf(i.statut) >= 0; }).reduce(function(a, i){ return a + (i.personnes || 0); }, 0); }
+  function rendre() {
+    var passees = document.getElementById("twsg-passees").checked, now = Date.now();
+    var l = sorties.filter(function(s){ return passees || (s.statut !== "annulee" && new Date(s.retour_at).getTime() > now - 86400000); });
+    document.getElementById("twsg-liste").innerHTML = l.length ? l.map(carte).join("") : "<p>Aucune sortie.</p>";
+  }
+  function carte(s) {
+    var op = ouverte === s.id, p = op ? prises(s.id) : null;
+    var h = '<div class="twsg-c" data-id="' + esc(s.id) + '"><h3>' + esc(s.titre) + ' <span class="twsg-tag ' + esc(s.statut) + '">' + esc(ST[s.statut] || s.statut) + '</span></h3>'
+      + '<div>📍 ' + esc(s.destination) + '</div><div>🕗 Départ ' + esc(dt(s.depart_at)) + ' → retour ' + esc(dt(s.retour_at)) + '</div>'
+      + '<div>💶 ' + esc(eur(s.prix_par_personne)) + ' / pers. (aller-retour) · ' + esc(s.places_max) + ' places' + (p != null ? ' · <b>reste ' + Math.max(s.places_max - p, 0) + '</b>' : '') + '</div>'
+      + (s.course_chauffeur_id ? '<div>🚐 Course chauffeur créée' + (s.chauffeur_id ? ' (' + esc((chauffeurs.filter(function(c){ return c.id === s.chauffeur_id; })[0] || {}).nom || "") + ')' : '') + '</div>' : '')
+      + '<div class="twsg-l" style="margin-top:8px"><button type="button" data-a="voir">' + (op ? "▲ Fermer" : "👥 Inscriptions") + '</button><button type="button" data-a="modif">✏️ Modifier</button>'
+      + (s.statut === "brouillon" ? '<button type="button" class="p" data-a="publier">📣 Publier</button>' : '')
+      + (s.statut !== "annulee" ? '<button type="button" data-a="annuler">Annuler la sortie</button>' : '') + '</div>';
+    if (op) h += blocInscr(s);
+    return h + '</div>';
+  }
+  function blocInscr(s) {
+    var l = inscr[s.id];
+    if (!l) return '<p>Chargement…</p>';
+    if (l.err) return '<p>Erreur : ' + esc(l.err) + '</p>';
+    var rows = l.map(function(i){
+      var a = [];
+      if (i.statut === "demande") a.push('<button type="button" class="p" data-i="accepter" data-ins="' + esc(i.id) + '">Accepter → demander le paiement</button>', '<button type="button" data-i="refuser" data-ins="' + esc(i.id) + '">Refuser</button>');
+      if (i.statut === "paiement_demande" || i.statut === "acceptee") a.push('<button type="button" data-i="payee" data-ins="' + esc(i.id) + '">💶 Marquer payée</button>', '<button type="button" data-i="refuser" data-ins="' + esc(i.id) + '">Refuser</button>');
+      return '<tr><td><b>' + esc(i.nom || "—") + '</b><br><a href="tel:' + esc(String(i.telephone || "").replace(/\s/g, "")) + '">' + esc(i.telephone || "") + '</a></td><td style="text-align:center">' + esc(i.personnes) + '</td><td>' + esc(i.adresse) + '</td><td>' + esc(STI[i.statut] || i.statut)
+        + (i.numero_reservation ? '<br><small>Résa N° ' + esc(i.numero_reservation) + '</small>' : '') + '<br><small>' + esc(eur(i.montant)) + '</small></td><td><div class="twsg-l">' + a.join("") + '</div></td></tr>';
+    }).join("");
+    var ok = l.filter(function(i){ return ["acceptee","paiement_demande","payee"].indexOf(i.statut) >= 0; });
+    var h = '<table><tr><th>Client</th><th>Pers.</th><th>Prise en charge</th><th>Statut</th><th></th></tr>' + (rows || '<tr><td colspan="5">Aucune inscription.</td></tr>') + '</table>';
+    if (ok.length && !s.course_chauffeur_id && s.statut !== "annulee") {
+      h += '<div class="twsg-form" style="margin-top:10px"><div style="grid-column:1/-1;font-weight:700">🚐 Créer la course chauffeur (ordre de ramassage)</div>'
+        + '<ol style="grid-column:1/-1;margin:0;padding-left:20px" id="twsg-ordre-' + esc(s.id) + '">' + ok.map(function(i){ return '<li data-ins="' + esc(i.id) + '" style="margin:4px 0">' + esc(i.nom || "—") + ' · ' + esc(i.personnes) + ' pers. · ' + esc(i.adresse) + (i.statut !== "payee" ? ' <small>(pas encore payé)</small>' : '') + ' <button type="button" data-o="haut">▲</button> <button type="button" data-o="bas">▼</button></li>'; }).join("") + '</ol>'
+        + '<label>Chauffeur<select class="twsg-ch"><option value="">— choisir —</option>' + chauffeurs.map(function(c){ return '<option value="' + esc(c.id) + '">' + esc(c.nom || c.id) + '</option>'; }).join("") + '</select></label>'
+        + '<label>Note pour le chauffeur<input class="twsg-note" maxlength="300"></label>'
+        + '<div style="grid-column:1/-1"><button type="button" class="p" data-a="course">Créer la course chauffeur</button> <span class="twsg-msg"></span></div></div>';
+    }
+    return h;
+  }
+  function formulaire(s) {
+    edition = s || { places_max: 7, vehicule: "renault_trafic", statut: "brouillon" };
+    var e = edition, z = document.getElementById("twsg-form");
+    z.innerHTML = '<div class="twsg-form">'
+      + '<label>Titre<input data-c="titre" maxlength="120" value="' + esc(e.titre || "") + '"></label>'
+      + '<label>Destination<input data-c="destination" maxlength="300" value="' + esc(e.destination || "") + '"></label>'
+      + '<label>Départ (date & heure)<input type="datetime-local" data-c="depart_at" value="' + esc(versChamp(e.depart_at)) + '"></label>'
+      + '<label>Retour (date & heure)<input type="datetime-local" data-c="retour_at" value="' + esc(versChamp(e.retour_at)) + '"></label>'
+      + '<label>Prix par personne (aller-retour, €)<input type="number" min="0" step="0.5" data-c="prix_par_personne" value="' + esc(e.prix_par_personne == null ? "" : e.prix_par_personne) + '"></label>'
+      + '<label>Places max<input type="number" min="1" max="50" data-c="places_max" value="' + esc(e.places_max || 7) + '"></label>'
+      + '<label>Véhicule<select data-c="vehicule">' + [["renault_trafic","Van Renault Trafic (7 places)"],["mercedes_classe_e","Mercedes"],["toyota_corolla","Toyota"]].map(function(v){ return '<option value="' + v[0] + '"' + (v[0] === e.vehicule ? " selected" : "") + '>' + v[1] + '</option>'; }).join("") + '</select></label>'
+      + '<label>Statut<select data-c="statut">' + Object.keys(ST).map(function(k){ return '<option value="' + k + '"' + (k === e.statut ? " selected" : "") + '>' + ST[k] + '</option>'; }).join("") + '</select></label>'
+      + '<label style="grid-column:1/-1">Description (visible par les clients)<textarea data-c="description" rows="3" maxlength="3000">' + esc(e.description || "") + '</textarea></label>'
+      + '<div class="twsg-barre" style="grid-column:1/-1"><button type="button" class="p" id="twsg-ok">Enregistrer</button><button type="button" id="twsg-x">Annuler</button><span class="twsg-msg" id="twsg-fmsg"></span></div></div>';
+    z.scrollIntoView({ behavior: "smooth", block: "start" });
+  }
+  async function enregistrer() {
+    var o = {}, msg = document.getElementById("twsg-fmsg");
+    document.querySelectorAll("#twsg-form [data-c]").forEach(function(el){ o[el.dataset.c] = el.value.trim(); });
+    if (!o.titre || !o.destination || !o.depart_at || !o.retour_at || o.prix_par_personne === "") { msg.textContent = "Titre, destination, dates et prix sont obligatoires."; return; }
+    o.depart_at = new Date(o.depart_at).toISOString(); o.retour_at = new Date(o.retour_at).toISOString();
+    if (o.retour_at < o.depart_at) { msg.textContent = "Le retour doit être après le départ."; return; }
+    o.prix_par_personne = Number(String(o.prix_par_personne).replace(",", ".")); o.places_max = parseInt(o.places_max, 10) || 7;
+    o.description = o.description || null;
+    var r = edition.id ? await supabase.from("sorties").update(o).eq("id", edition.id) : await supabase.from("sorties").insert(o);
+    if (r.error) { msg.textContent = "Erreur : " + r.error.message; return; }
+    document.getElementById("twsg-form").innerHTML = ""; edition = null; charger();
+  }
+  async function decider(b, insId, dec) {
+    var txt = { accepter: "Accepter cette inscription ? Une demande de paiement sera envoyée au client.", refuser: "Refuser cette inscription ?", payee: "Confirmer que le paiement a bien été reçu ?" }[dec];
+    if (!confirm(txt)) return;
+    b.disabled = true;
+    var r = await supabase.rpc("admin_sortie_decider", { p_inscription: insId, p_decision: dec, p_message: null });
+    if (r.error) { alert("Erreur : " + r.error.message); b.disabled = false; return; }
+    charger();
+  }
+  async function creerCourse(c, s) {
+    var ch = c.querySelector(".twsg-ch").value, m = c.querySelector(".twsg-msg");
+    if (!ch) { m.textContent = "Choisis un chauffeur."; return; }
+    var ordre = [].map.call(c.querySelectorAll("#twsg-ordre-" + s.id + " li"), function(li){ return li.dataset.ins; });
+    if (!confirm("Créer UNE course avec " + ordre.length + " arrêt(s) pour ce chauffeur ?")) return;
+    m.textContent = "Création…";
+    var r = await supabase.rpc("admin_sortie_creer_course_chauffeur", { p_sortie: s.id, p_chauffeur: ch, p_ordre: ordre, p_note: c.querySelector(".twsg-note").value.trim() || null });
+    if (r.error) { m.textContent = "Erreur : " + r.error.message; return; }
+    alert("✅ Course chauffeur créée."); try { if (typeof chargerCoursesAdmin === "function") chargerCoursesAdmin(); } catch (e) {}
+    charger();
+  }
+  sec.addEventListener("change", function(ev){ if (ev.target.id === "twsg-passees") rendre(); });
+  sec.addEventListener("click", async function(ev){
+    var b = ev.target.closest("button"); if (!b) return;
+    if (b.id === "twsg-nouveau") return formulaire(null);
+    if (b.id === "twsg-x") { document.getElementById("twsg-form").innerHTML = ""; return; }
+    if (b.id === "twsg-ok") return enregistrer();
+    if (b.dataset.o) { var li = b.closest("li"); if (b.dataset.o === "haut" && li.previousElementSibling) li.parentNode.insertBefore(li, li.previousElementSibling); if (b.dataset.o === "bas" && li.nextElementSibling) li.parentNode.insertBefore(li.nextElementSibling, li); return; }
+    var c = b.closest(".twsg-c"), s = c && sorties.filter(function(x){ return x.id === c.dataset.id; })[0]; if (!s) return;
+    if (b.dataset.i) return decider(b, b.dataset.ins, b.dataset.i);
+    var a = b.dataset.a;
+    if (a === "voir") { ouverte = ouverte === s.id ? null : s.id; rendre(); if (ouverte) { await chargerInscr(s.id); rendre(); } return; }
+    if (a === "modif") return formulaire(s);
+    if (a === "course") return creerCourse(c, s);
+    if (a === "publier" || a === "annuler") {
+      if (a === "annuler" && !confirm("Annuler cette sortie ? Elle disparaît de l'app client. Pense à prévenir et rembourser les inscrits (réservations liées).")) return;
+      b.disabled = true;
+      var r = await supabase.from("sorties").update({ statut: a === "publier" ? "publiee" : "annulee" }).eq("id", s.id);
+      if (r.error) { alert("Erreur : " + r.error.message); b.disabled = false; return; }
+      charger();
+    }
+  });
+  var nav = document.querySelector('nav button[data-onglet="sorties"]'); if (nav) nav.addEventListener("click", charger);
+}catch(e){ console.warn("[sorties admin]", e); }})();
 </script>
 </body>
 </html>

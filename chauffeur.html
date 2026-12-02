@@ -2132,6 +2132,7 @@ async function demarrerEspaceChauffeur() {
   activerTempsReelFeuilles();
   try { activerSonnerieCentrale(); } catch (e) { console.warn("sonnerie centrale :", e); }
   try { chmDemarrer(); } catch (e) { console.warn("messages centrale :", e); }
+  try { svcDemarrer(); } catch (e) { console.warn("en service :", e); }
 
   activerLocalisationAutomatique();
 }
@@ -2216,7 +2217,7 @@ async function afficherSonnerieCentrale(courseId, sonnerieId) {
     return;
   }
   const { data: c } = await supabase.from("courses")
-    .select("id, adresse_depart, adresse_arrivee, date_heure, statut, accepte_chauffeur").eq("id", courseId).maybeSingle();
+    .select("*").eq("id", courseId).maybeSingle();
   if (!c || c.accepte_chauffeur || c.statut !== "assignee") return;
   fermerSonnerieCentrale();
   sonnerieCentrale = { courseId };
@@ -2231,6 +2232,8 @@ async function afficherSonnerieCentrale(courseId, sonnerieId) {
     <div style="font-size:1.15rem; font-weight:700; background:rgba(0,0,0,.18); border-radius:12px; padding:12px 14px; line-height:1.4;">
       📍 ${esc(c.adresse_depart || "?")}<br>🕐 ${esc(heure)}${c.adresse_arrivee ? `<br><span style="font-weight:600; opacity:.9;">→ ${esc(c.adresse_arrivee)}</span>` : ""}
     </div>
+    ${texteTarifChauffeur(c) ? `<div style="font-size:1.2rem; font-weight:900; background:#fff; color:#111; border-radius:12px; padding:10px 12px;">${esc(texteTarifChauffeur(c))}</div>` : ""}
+    ${c.notes ? `<div style="font-size:1rem; font-weight:700; background:rgba(0,0,0,.18); border-radius:12px; padding:10px 12px; white-space:pre-line; text-align:left;">📝 ${esc(c.notes)}</div>` : ""}
     <button type="button" class="sc-accepter" style="padding:20px; border:none; border-radius:16px; background:#1f8a4c; color:#fff; font-size:1.45rem; font-weight:900; box-shadow:0 4px 14px rgba(0,0,0,.3); cursor:pointer;">✅ Accepter la course</button>
     <button type="button" class="sc-voir" style="padding:14px; border:2px solid #fff; border-radius:14px; background:transparent; color:#fff; font-size:1.1rem; font-weight:800; cursor:pointer;">Voir</button>
     <div class="sc-info" style="font-size:.85rem; opacity:.9;">Touche l'écran pour arrêter la sonnerie</div>`;
@@ -2303,7 +2306,7 @@ async function activerTempsReelFeuilles() {
     .channel("feuilles-chauffeur-" + user.id)
     .on("postgres_changes",
       { event: "*", schema: "public", table: "feuilles_route", filter: `chauffeur_id=eq.${user.id}` },
-      rechargerHistoriqueSiVisible
+      () => { rechargerHistoriqueSiVisible(); svcMajEnService(true); }
     )
     .on("postgres_changes",
       { event: "*", schema: "public", table: "lignes_feuille_route" },
@@ -2378,17 +2381,20 @@ function jouerSonAlerte() {
 }
 
 function notifierNouvelleCourse(course) {
+  try { if (window.twVoixNouvelle) window.twVoixNouvelle(course); } catch (e) {}
   // L'alerte plein écran (course-alerte.js) joue déjà son carillon pour une course à accepter : pas de double son.
-  if (!(window.__courseAlerteChargee && course && course.statut === "assignee" && !course.accepte_chauffeur)) jouerSonAlerte();
+  if (!(window.__courseAlerteChargee && course && course.statut === "assignee" && !course.accepte_chauffeur)) { if (svcEnService) jouerSonAlerte(); else svcSonDoux(); }
+  if (svcEnService && course && course.statut === "assignee" && !course.accepte_chauffeur) setTimeout(() => svcLancerFile(false), 600);
   if ("Notification" in window && Notification.permission === "granted") {
     new Notification("🚕 Nouvelle course Taxi Wal — vérifie vite !", {
+      silent: !svcEnService,
       body: `${course.adresse_depart} → ${course.adresse_arrivee}` + (() => {
         const enc = montantAEncaisser(course);
         if (!enc || !(enc.enLigne > 0)) return "";
         return enc.payeEnLigneTout
           ? "\n" + texteDejaPayeChauffeur(enc) + (enc.avance ? "" : " — rien à encaisser")
           : "\n" + texteAcomptePayeChauffeur(enc);
-      })(),
+      })() + (texteTarifChauffeur(course) ? "\n" + texteTarifChauffeur(course) : "") + (course.notes ? "\n📝 " + course.notes : ""),
       tag: "course-" + course.id,
       requireInteraction: true
     });
@@ -2404,7 +2410,7 @@ function verifierRappels30MinChauffeur(courses) {
     const minutesRestantes = (new Date(c.date_heure).getTime() - maintenant) / 60000;
     if (minutesRestantes > 0 && minutesRestantes <= 30) {
       rappelsEnvoyesChauffeur.add(c.id);
-      jouerSonAlerte();
+      if (svcEnService) jouerSonAlerte(); else svcSonDoux();
       if ("Notification" in window && Notification.permission === "granted") {
         new Notification("⏰ Rappel : course dans ~30 minutes", {
           body: `${c.adresse_depart} → ${c.adresse_arrivee}`,
@@ -2481,6 +2487,8 @@ async function chargerCourses() {
 
   if (error) { console.error(error); return; }
   gererCoursesRetirees(courses);
+  try { if (window.twVoixSuivreAcceptation) window.twVoixSuivreAcceptation(courses); } catch (e) {}
+  try { svcApresChargement(); } catch (e) {}
   // Bandeau « la centrale te demande d'accepter » : fermé si la course est acceptée / retirée entre-temps
   if (sonnerieCentrale && !(courses || []).some(c => c.id === sonnerieCentrale.courseId && c.statut === "assignee" && !c.accepte_chauffeur)) fermerSonnerieCentrale();
   // Une course est ouverte en grand : on ne redessine pas la liste (sinon elle se fermerait)
@@ -2923,6 +2931,20 @@ function blocPayeEnLigneChauffeur(enc) {
     </div>`;
 }
 
+// 🚦 Consigne de tarif de la centrale : « 📌 FORFAIT 25 € — motif » ou « 🟢 Compteur : allumer … »
+function texteTarifChauffeur(c) {
+  if (!c || c.mode_paiement === "uber" || c.mode_paiement === "bolt") return "";
+  if (c.mode_tarification === "taximetre") return c.consigne_compteur ? "🟢 Compteur : allumer " + String(c.consigne_compteur).replace(/^À /, "à ").replace(/^Dès /, "dès ") : "";
+  if (c.forfait_motif) return "📌 FORFAIT" + (Number(c.prix) > 0 ? " " + eurosChauffeur(Number(c.prix)) : "") + " — " + c.forfait_motif;
+  return "";
+}
+function blocTarifChauffeur(c) {
+  const t = texteTarifChauffeur(c);
+  if (!t) return "";
+  const forfait = c.mode_tarification !== "taximetre";
+  return `<div class="bloc-tarif-centrale" style="margin:8px 0; padding:10px 12px; border-radius:12px; font-size:1.15rem; font-weight:900; line-height:1.25; color:#111; background:${forfait ? "#fff4d6" : "#e7f5ec"}; border:3px solid ${forfait ? "#b36b00" : "#1f8a4c"};">${esc(t)}</div>`;
+}
+
 function construireCarteCourse(course) {
   const div = document.createElement("div");
   div.className = "course " + course.statut;
@@ -2975,6 +2997,7 @@ function construireCarteCourse(course) {
   div.innerHTML = `
     ${course.notes && course.statut !== "terminee" && course.statut !== "annulee" ? `<div class="note-centrale">⚠️ Message de la centrale :
 ${esc(course.notes)}</div>` : ""}
+    ${course.statut !== "terminee" && course.statut !== "annulee" ? blocTarifChauffeur(course) : ""}
     ${course.numero_reservation ? `<div style="font-size:.72rem; font-weight:700; color:#1d4f86; margin-bottom:3px;">N° ${esc(course.numero_reservation)}</div>` : ""}<span class="statut-label">${labelStatut}${course.accepte_chauffeur ? " · ✅ acceptée" : ""}${window.TWHL && TWHL.enAttentePour("courses", course.id) ? " · ⏳ en attente d'envoi" : ""}</span>${badgeAllerRetour}${badgeTarification}${badgeRetourAuto}${badgeGroupe}
     <h3>${esc(course.client_nom) || "Client"}</h3>
     <div class="heure">${esc(heure)}</div>
@@ -2997,6 +3020,8 @@ ${(Array.isArray(course.arrets) ? course.arrets : []).filter(a => a && a.adresse
       <br>⚠️ N'oublie pas de compléter ta feuille de route.
     </div>` : ""}
   `;
+
+  try { if (window.twMultiArrets) window.twMultiArrets(div, course); } catch (e) { console.warn("[multi-arrêts]", e); }
 
   const actions = document.createElement("div");
   actions.className = "course-actions";
@@ -3312,6 +3337,7 @@ async function chargerDemandesOuvertes() {
 
   if (error) { conteneur.innerHTML = "Erreur : " + error.message; return; }
   conteneur.innerHTML = "";
+  try { if (window.twVoixDemandes) window.twVoixDemandes(demandes); } catch (e) {}
 
   if (!demandes || demandes.length === 0) {
     videMsg.style.display = "block";
@@ -3338,6 +3364,7 @@ function construireCarteDemandeOuverte(course, maProposition) {
   div.innerHTML = `
     ${course.notes && course.statut !== "terminee" && course.statut !== "annulee" ? `<div class="note-centrale">⚠️ Message de la centrale :
 ${esc(course.notes)}</div>` : ""}
+    ${blocTarifChauffeur(course)}
     ${course.numero_reservation ? `<div style="font-size:.72rem; font-weight:700; color:#1d4f86; margin-bottom:3px;">N° ${esc(course.numero_reservation)}</div>` : ""}
     <div class="heure">${esc(heure)}</div>
     <div class="trajet">
@@ -3379,6 +3406,7 @@ async function accepterCourse(courseId) {
 
   if (error) { alert("Impossible d'accepter : " + error.message); return; }
   if (!data || !data.length) { alert("❌ Course retirée par la centrale : elle n'est plus à toi."); chargerCourses(); return; }
+  try { if (window.twVoixApresAccepter) window.twVoixApresAccepter(courseId); } catch (e) {}
   chargerCourses();
 }
 
@@ -3918,6 +3946,7 @@ async function chmMarquerLu() {
   const maintenant = new Date().toISOString();
   aLire.forEach(m => m.lu_par_chauffeur_at = maintenant);
   chmMajBadge();
+  try { svcArreterSonnerieMessage(); } catch (e) {}
   const { error } = await supabase.rpc("chat_chauffeur_marquer_lu");
   if (error) console.warn("messages lus :", error.message);
 }
@@ -4006,7 +4035,7 @@ async function chmDemarrer() {
       if (m.auteur === "admin" && m.course_id) { try { chargerCourses(); } catch (e) {} }
       await chmChargerInfosCourses([m.course_id]);
       if (chmVisible()) { chmAfficherFil(false); if (m.auteur === "admin") chmMarquerLu(); }
-      else if (m.auteur === "admin") { chmSonCourt(); chmToast(m); }
+      else if (m.auteur === "admin") { if (svcEnService) svcSonnerMessage(); else { svcSonDoux(); chmToast(m); } }
       chmMajBadge();
     })
     .on("postgres_changes", { event: "UPDATE", schema: "public", table: "messages_chauffeur", filter: `chauffeur_id=eq.${user.id}` }, (payload) => {
@@ -4017,6 +4046,148 @@ async function chmDemarrer() {
     .subscribe();
   // filet de sécurité si le temps réel décroche (app en arrière-plan)
   setInterval(() => { if (document.visibilityState === "visible") chmCharger(); }, 60000);
+}
+
+// ================== 🟢 EN SERVICE / ⚪ HORS SERVICE ==================
+// En service = une feuille de route d'aujourd'hui ou d'hier (nuit) pas encore signée/clôturée.
+// • En service : un message de la centrale sonne (carillon toutes les 6 s, 2 min max, puis rappel doux
+//   toutes les 60 s pendant 10 min) jusqu'à « OK, j'ai vu » (→ chat_chauffeur_marquer_lu = « Vu » chez l'admin).
+// • Hors service : un seul son doux + badge, jamais de sonnerie forte (sauf « 🔔 Sonner » explicite de la centrale).
+// • Passage en service / ouverture de l'app en service : file d'attente — messages non lus un par un,
+//   puis courses à accepter une par une (la plus proche d'abord).
+let svcEnService = false, svcLuA = 0, svcFileOuverte = false, svcReprendre = false, svcSonnerie = null;
+const SVC_CLE = "taxiwal_en_service";
+try { svcEnService = localStorage.getItem(SVC_CLE) === "1"; } catch (e) {}
+window.taxiwalEnService = svcEnService;
+
+function svcSonDoux(fort) {
+  const ctx = audioSonnerieCtx();
+  if (ctx) try {
+    const vol = fort ? 0.45 : 0.12;
+    [[660, 0], [880, 0.16]].forEach(([f, t0]) => {
+      const o = ctx.createOscillator(), g = ctx.createGain(), t = ctx.currentTime + 0.03 + t0;
+      o.type = "sine"; o.frequency.value = f;
+      g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(vol, t + 0.01); g.gain.exponentialRampToValueAtTime(0.0001, t + 0.35);
+      o.connect(g).connect(ctx.destination); o.start(t); o.stop(t + 0.36);
+    });
+  } catch (e) {}
+  try { if (navigator.vibrate) navigator.vibrate(fort ? [250, 120, 250] : 80); } catch (e) {}
+}
+
+async function svcMajEnService(forcer) {
+  if (!forcer && Date.now() - svcLuA < 15000) return svcEnService;
+  if (!chmMonId) { const { data: { user } } = await supabase.auth.getUser(); chmMonId = user ? user.id : null; }
+  if (!chmMonId) return svcEnService;
+  try {
+    const { data, error } = await supabase.from("feuilles_route")
+      .select("id, signee, verrouillee, verifiee_admin, archivee_papier_at")
+      .eq("chauffeur_id", chmMonId).gte("date_service", dateLocaleISO(new Date(Date.now() - 864e5)));
+    if (error || !Array.isArray(data)) return svcEnService;   // hors ligne : on garde le dernier état connu
+    svcLuA = Date.now();
+    const avant = svcEnService;
+    svcEnService = data.some(f => !feuilleEstSignee(f));
+    window.taxiwalEnService = svcEnService;
+    try { localStorage.setItem(SVC_CLE, svcEnService ? "1" : "0"); } catch (e) {}
+    if (svcEnService && !avant) svcLancerFile(true);          // vient de passer en service
+    if (!svcEnService) svcArreterSonnerieMessage();
+  } catch (e) {}
+  return svcEnService;
+}
+
+function svcSonnerMessage() {
+  // nouveau message : la file repart pour le montrer en premier
+  if (svcFileOuverte) { const f = document.getElementById("svc-file"); if (f) f.remove(); svcFileOuverte = false; }
+  svcLancerFile(false);
+  if (svcSonnerie) return;
+  const debut = Date.now();
+  const tic = () => {
+    const ecoule = Date.now() - debut;
+    if (ecoule > 12 * 60000) return svcArreterSonnerieMessage();
+    if (ecoule < 120000 || ecoule % 60000 < 6000) svcSonDoux(ecoule < 120000);
+  };
+  tic();
+  svcSonnerie = setInterval(tic, 6000);
+}
+function svcArreterSonnerieMessage() { clearInterval(svcSonnerie); svcSonnerie = null; }
+
+function svcCoursesAAccepter() {
+  return (dernieresCoursesChauffeur || []).filter(c => c.statut === "assignee" && !c.accepte_chauffeur)
+    .sort((a, b) => new Date(a.date_heure || 0) - new Date(b.date_heure || 0));
+}
+function svcMessagesNonLus() {
+  return chmMessages.filter(m => m.auteur === "admin" && !m.lu_par_chauffeur_at)
+    .sort((a, b) => new Date(a.created_at) - new Date(b.created_at));
+}
+
+// File d'attente : une carte à la fois. Ne bloque jamais : « Plus tard » ferme tout.
+function svcLancerFile(depuisOuverture) {
+  if (!svcEnService || svcFileOuverte) return;
+  const msgs = svcMessagesNonLus(), courses = svcCoursesAAccepter();
+  if (!msgs.length && !courses.length) return;
+  svcFileOuverte = true; svcReprendre = false;
+  const fond = document.createElement("div");
+  fond.id = "svc-file";
+  fond.style.cssText = "position:fixed; inset:0; z-index:4500; background:rgba(0,0,0,.55); display:flex; align-items:center; justify-content:center; padding:16px;";
+  document.body.appendChild(fond);
+  const fermer = () => { fond.remove(); svcFileOuverte = false; };
+  let iMsg = 0;
+  const btn = (txt, coul) => `<button type="button" style="flex:1; padding:14px; border:none; border-radius:12px; background:${coul}; color:#fff; font-weight:800; font-size:1rem;">${txt}</button>`;
+  const carte = (titre, corps, boutons) => {
+    fond.innerHTML = `<div style="background:#fff; border-radius:16px; padding:18px; max-width:440px; width:100%; box-shadow:0 10px 30px rgba(0,0,0,.3);">
+      <div style="font-weight:900; font-size:1.1rem; margin-bottom:8px;">${titre}</div>
+      <div style="font-size:1rem; color:#222; white-space:pre-wrap;">${corps}</div>
+      <div class="svc-btns" style="display:flex; gap:8px; margin-top:14px; flex-wrap:wrap;">${boutons}</div>
+      <button type="button" class="svc-plus-tard" style="margin-top:10px; width:100%; padding:10px; border:none; background:none; color:#666; text-decoration:underline;">Plus tard</button></div>`;
+    fond.querySelector(".svc-plus-tard").onclick = () => { svcArreterSonnerieMessage(); fermer(); };
+    return [...fond.querySelectorAll(".svc-btns button")];
+  };
+  const suivant = () => {
+    const msgs = svcMessagesNonLus();
+    if (msgs.length) {
+      const m = msgs[0], c = m.course_id ? chmInfosCourses.get(m.course_id) : null;
+      const [ok] = carte(`💬 Message de la centrale${msgs.length > 1 ? ` (1/${msgs.length})` : ""}`,
+        `${c ? `<div style="font-size:.85rem; color:#1d4f86; margin-bottom:6px;">🚖 ${esc(chmLibelle(c))}</div>` : ""}${esc(m.texte || "")}<div style="font-size:.75rem; color:#777; margin-top:6px;">${chmFmtHeure(m.created_at)}</div>`,
+        btn("👍 OK, j'ai vu", "#1f6b3f"));
+      // Le RPC marque tous les messages lus : on le lance au dernier « OK » (les précédents sont marqués localement)
+      ok.onclick = () => {
+        if (msgs.length > 1) { m.lu_par_chauffeur_at = new Date().toISOString(); chmMajBadge(); }
+        else chmMarquerLu();
+        suivant();
+      };
+      return;
+    }
+    svcArreterSonnerieMessage();
+    const courses = svcCoursesAAccepter();
+    if (!courses.length) return fermer();
+    const c = courses[0];
+    const quand = c.date_heure ? new Date(c.date_heure).toLocaleString("fr-BE", { weekday: "short", day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" }) : "";
+    const [acc, ref] = carte(`🚕 Course à accepter${courses.length > 1 ? ` (1/${courses.length})` : ""}`,
+      `<b>${esc(quand)}</b>${c.numero_reservation ? " · " + esc(c.numero_reservation) : ""}\n${esc(c.adresse_depart || "")} → ${esc(c.adresse_arrivee || "")}${c.notes ? "\n📝 " + esc(c.notes) : ""}`,
+      btn("✅ Accepter", "var(--vert, #1f6b3f)") + btn("❌ Refuser", "#8a2020"));
+    acc.onclick = async () => {
+      acc.disabled = ref.disabled = true;
+      c.accepte_chauffeur = true;               // optimiste : la suivante s'affiche tout de suite
+      await accepterCourse(c.id);
+      suivant();
+    };
+    ref.onclick = () => { fermer(); svcReprendre = true; ouvrirModaleRefus(c); };
+  };
+  suivant();
+}
+
+// Appelé après chaque chargerCourses : reprend la file après un refus.
+function svcApresChargement() {
+  if (svcReprendre && svcEnService && !svcFileOuverte) setTimeout(() => svcLancerFile(false), 800);
+}
+
+async function svcDemarrer() {
+  await svcMajEnService(true);
+  if (svcEnService) svcLancerFile(true);                       // app ouverte en service
+  document.addEventListener("visibilitychange", async () => {
+    if (document.visibilityState !== "visible") return;
+    await svcMajEnService(true);
+    if (svcEnService) svcLancerFile(true);
+  });
 }
 </script>
 <script>
@@ -5347,6 +5518,159 @@ window.RappelBolt = (function () {
   new MutationObserver(function(){ var a = $("tw-accueil-ch"); if (a) try { habiller(a); } catch (x) { console.warn("[accueil]", x); } })
     .observe(document.body, { childList: true });
 }catch(e){ console.warn("[guide]", e); }})();
+</script>
+<script>
+/* 🔊 Voix (annonces vocales) + 🚐 courses multi-arrêts (sorties de groupe) — chauffeur */
+(function(){try{
+  var CLE = "taxiwal_voix";
+  function voixOn() { try { return localStorage.getItem(CLE) !== "0"; } catch (e) { return true; } }
+  function majBouton() { var b = document.getElementById("btn-voix"); if (b) { b.textContent = voixOn() ? "🔊 Voix" : "🔇 Voix"; b.setAttribute("aria-pressed", voixOn() ? "true" : "false"); } }
+  var hdr = document.getElementById("btn-menu-chauffeur");
+  if (hdr && !document.getElementById("btn-voix")) {
+    var b = document.createElement("button"); b.id = "btn-voix"; b.type = "button";
+    b.style.cssText = "width:auto; padding:8px 10px; background:var(--noir); border:1px solid #cfcfcd; border-radius:8px; color:var(--blanc); font-size:.9rem; font-weight:700; cursor:pointer; white-space:nowrap;";
+    b.addEventListener("click", function(){ try { localStorage.setItem(CLE, voixOn() ? "0" : "1"); } catch (e) {} majBouton(); if (voixOn()) parler("Voix activée."); else try { speechSynthesis.cancel(); } catch (e) {} });
+    hdr.parentNode.insertBefore(b, hdr); majBouton();
+  }
+
+  // ---- Synthèse vocale : jamais pendant la sonnerie forte, annule la phrase précédente ----
+  var finSonnerieA = 0, enAttente = null;
+  if (typeof jouerSonAlerte === "function") {
+    var origSon = jouerSonAlerte;
+    jouerSonAlerte = function(){ finSonnerieA = Date.now() + 7000; return origSon.apply(this, arguments); };   // 3 × 2,2 s
+  }
+  function sonnerieEnCours() {
+    try { if (typeof sonnerieCentrale !== "undefined" && sonnerieCentrale && sonnerieCentrale.minuterie) return true; } catch (e) {}
+    return Date.now() < finSonnerieA;
+  }
+  function choisirVoix() {
+    try { var v = speechSynthesis.getVoices() || []; return v.find(function(x){ return /^fr[-_]BE/i.test(x.lang); }) || v.find(function(x){ return /^fr[-_]FR/i.test(x.lang); }) || v.find(function(x){ return /^fr/i.test(x.lang); }) || null; } catch (e) { return null; }
+  }
+  function parler(texte, delaiMin) {
+    if (!texte || !voixOn() || !("speechSynthesis" in window)) return;
+    if (enAttente) clearTimeout(enAttente.t);
+    var limite = Date.now() + 45000, debut = Date.now() + (delaiMin || 0);
+    var essai = function(){
+      if (Date.now() < debut || (sonnerieEnCours() && Date.now() < limite)) { enAttente = { t: setTimeout(essai, 700) }; return; }
+      enAttente = null;
+      try {
+        speechSynthesis.cancel();
+        var u = new SpeechSynthesisUtterance(String(texte).replace(/[\u{1F000}-\u{1FFFF}☀-➿️]/gu, "").replace(/\s+/g, " ").trim());
+        var v = choisirVoix(); if (v) u.voice = v; u.lang = v ? v.lang : "fr-BE"; u.volume = 0.6; u.rate = 1;
+        speechSynthesis.speak(u);
+      } catch (e) { console.warn("[voix]", e); }
+    };
+    essai();
+  }
+  try { speechSynthesis.getVoices(); speechSynthesis.onvoiceschanged = function(){}; } catch (e) {}
+
+  // ---- Outils ----
+  function adresseCourte(a) { var p = String(a || "").split(",").map(function(x){ return x.trim(); }).filter(Boolean); return p.slice(0, 2).join(", ") || String(a || ""); }
+  function hav(a, b) { var R = 6371, r = Math.PI / 180, dl = (b.lat - a.lat) * r, dn = (b.lon - a.lon) * r; var h = Math.sin(dl / 2) * Math.sin(dl / 2) + Math.cos(a.lat * r) * Math.cos(b.lat * r) * Math.sin(dn / 2) * Math.sin(dn / 2); return 2 * R * Math.asin(Math.min(1, Math.sqrt(h))); }
+  function km(n) { return n < 10 ? String(Math.round(n * 10) / 10).replace(".", ",") : String(Math.round(n)); }
+  function maPos() { try { var p = typeof derniereLecturePosition !== "undefined" && derniereLecturePosition; if (p && p.coords && Date.now() - (p.timestamp || 0) < 10 * 60000) return { lat: p.coords.latitude, lon: p.coords.longitude }; } catch (e) {} return null; }
+  async function geo(a) { try { return typeof ttwGeocoder === "function" ? await ttwGeocoder(a) : null; } catch (e) { return null; } }
+
+  async function phraseNouvelle(c) {
+    var t = "Nouvelle demande. Départ : " + adresseCourte(c.adresse_depart) + ".";
+    var pos = maPos(), dep = (pos || !(Number(c.distance_km) > 0)) ? await geo(c.adresse_depart) : null;
+    if (pos && dep) t += " À " + km(hav(pos, dep)) + " kilomètres de vous.";
+    if (Number(c.distance_km) > 0) t += " Course de " + km(Number(c.distance_km)) + " kilomètres.";
+    else if (dep && c.adresse_arrivee) { var arr = await geo(c.adresse_arrivee); if (arr) t += " Course d'environ " + km(hav(dep, arr) * 1.3) + " kilomètres."; }
+    return t;
+  }
+  function phraseAcceptee(c) {
+    var t = "Course acceptée.";
+    try {
+      var enc = typeof montantAEncaisser === "function" ? montantAEncaisser(c) : null;
+      if (c.mode_paiement === "uber" || c.mode_paiement === "bolt") {}
+      else if (enc && (enc.toutPaye || enc.payeEnLigneTout)) t += " Déjà payée, ne rien encaisser.";
+      else if (c.mode_tarification === "taximetre") t += " Compteur : " + (c.consigne_compteur ? "allumer " + String(c.consigne_compteur).replace(/^À /, "à ").replace(/^Dès /, "dès ") : "à allumer à la prise en charge du client") + ".";
+      else if (Number(c.prix) > 0) t += " Forfait " + String(Math.round(Number(c.prix) * 100) / 100).replace(".", ",") + " euros.";
+      if (enc && !enc.toutPaye && enc.deja > 0 && enc.reste > 0) t += " Reste à encaisser : " + String(enc.reste).replace(".", ",") + " euros.";
+    } catch (e) {}
+    if (c.notes && String(c.notes).trim()) t += " Note : " + String(c.notes).trim().slice(0, 220) + ".";
+    return t;
+  }
+  var annonces = new Set();
+  window.taxiwalAnnoncerCourse = async function(course, type) {
+    if (!course) return;
+    try {
+      if (type === "acceptee") { parler(phraseAcceptee(course)); return; }
+      parler(await phraseNouvelle(course), 6500);   // laisse passer le carillon de l'alerte plein écran
+    } catch (e) { console.warn("[voix]", e); }
+  };
+  window.twVoixNouvelle = function(c) { if (!c || annonces.has("n" + c.id)) return; annonces.add("n" + c.id); window.taxiwalAnnoncerCourse(c, "nouvelle"); };
+  // Acceptation : détectée au rechargement (bouton de la carte OU popup course-alerte.js)
+  var accepteVu = null;
+  window.twVoixSuivreAcceptation = function(courses) {
+    var l = courses || [];
+    if (accepteVu === null) { accepteVu = new Map(l.map(function(c){ return [c.id, !!c.accepte_chauffeur]; })); return; }
+    l.forEach(function(c){
+      if (c.accepte_chauffeur && accepteVu.get(c.id) === false && !annonces.has("a" + c.id) && (c.statut === "assignee" || c.statut === "en_cours")) { annonces.add("a" + c.id); window.taxiwalAnnoncerCourse(c, "acceptee"); }
+      accepteVu.set(c.id, !!c.accepte_chauffeur);
+    });
+  };
+  window.twVoixApresAccepter = function(id) {
+    if (annonces.has("a" + id)) return;
+    var c = (typeof dernieresCoursesChauffeur !== "undefined" ? dernieresCoursesChauffeur : []).find(function(x){ return x.id === id; });
+    if (c) { annonces.add("a" + id); window.taxiwalAnnoncerCourse(Object.assign({}, c, { accepte_chauffeur: true }), "acceptee"); }
+  };
+  var demandesVues = null;
+  window.twVoixDemandes = function(l) {
+    l = l || [];
+    if (demandesVues === null) { demandesVues = new Set(l.map(function(d){ return d.id; })); return; }
+    l.forEach(function(d){ if (!demandesVues.has(d.id)) { demandesVues.add(d.id); window.twVoixNouvelle(d); } });
+  };
+
+  // ---- 🚐 Course multi-arrêts ----
+  function cleEtape(id) { return "taxiwal_etape_" + id; }
+  function lireEtape(id) { try { return parseInt(localStorage.getItem(cleEtape(id)) || "0", 10) || 0; } catch (e) { return 0; } }
+  function ecrireEtape(id, n) { try { localStorage.setItem(cleEtape(id), String(n)); } catch (e) {} }
+  function phraseEtape(c, et, i) {
+    if (i >= et.length) return "Tous les clients sont à bord. Direction " + adresseCourte(c.adresse_arrivee) + ".";
+    var s = et[i]; return "Prochaine étape : " + (s.nom || "client") + ", " + (s.personnes || 1) + (Number(s.personnes) > 1 ? " personnes, " : " personne, ") + adresseCourte(s.adresse) + ".";
+  }
+  window.twMultiArrets = function(div, c) {
+    var et = Array.isArray(c.etapes_groupe) ? c.etapes_groupe.filter(function(x){ return x && x.adresse; }) : [];
+    if (!et.length || !(c.statut === "assignee" || c.statut === "en_cours")) return;
+    var box = document.createElement("div");
+    box.className = "bloc-multi-arrets";
+    box.style.cssText = "margin:10px 0; padding:12px; border-radius:12px; background:#eef4fb; border:2px solid #1d4f86; color:#111;";
+    var rendreBloc = function(){
+      var i = Math.min(lireEtape(c.id), et.length), total = et.length + 1;
+      var h = '<div style="font-weight:900; font-size:1.05rem;">🚐 Étape ' + Math.min(i + 1, total) + '/' + total + '</div>';
+      if (i < et.length) {
+        var s = et[i];
+        h += '<div style="margin-top:6px; font-size:1.15rem; font-weight:800;">' + esc(s.nom || "Client") + ' · ' + esc(s.personnes || 1) + ' pers.</div>'
+          + '<div style="margin:2px 0 8px;">📍 ' + esc(s.adresse) + '</div>'
+          + (Number(s.montant_du) > 0 ? '<div style="margin:0 0 8px; font-weight:900; color:#b42318;">💶 À encaisser : ' + esc(Number(s.montant_du).toFixed(2).replace(".", ",")) + ' €</div>' : (s.paye ? '<div style="margin:0 0 8px; color:#1f8a4c; font-weight:700;">✅ Déjà payé</div>' : ''))
+          + '<div style="display:flex; flex-wrap:wrap; gap:6px;">'
+          + '<button type="button" data-m="nav" style="width:auto; margin:0; background:#3b82c4;">🧭 Y aller</button>'
+          + (s.telephone ? '<button type="button" data-m="tel" style="width:auto; margin:0; background:#dcdcda; color:#111;">📞 Appeler</button>' : '')
+          + '<button type="button" data-m="bord" style="width:auto; margin:0; background:var(--vert);">✅ Client à bord</button></div>';
+        var suite = et.slice(i + 1);
+        if (suite.length) h += '<div style="margin-top:8px; font-size:.85rem; color:#333;">Ensuite : ' + suite.map(function(x){ return esc(x.nom || "client") + " (" + esc(x.personnes || 1) + ")"; }).join(" → ") + ' → 🏁 destination</div>';
+      } else {
+        h += '<div style="margin-top:6px; font-size:1.1rem; font-weight:800;">✅ Tous à bord — 🏁 ' + esc(c.adresse_arrivee) + '</div>'
+          + '<div style="display:flex; flex-wrap:wrap; gap:6px; margin-top:6px;"><button type="button" data-m="dest" style="width:auto; margin:0; background:#3b82c4;">🧭 Destination</button>'
+          + '<button type="button" data-m="retour" style="width:auto; margin:0; background:#dcdcda; color:#111;">↩️ Étape précédente</button></div>';
+      }
+      box.innerHTML = h;
+    };
+    box.addEventListener("click", function(ev){
+      var b = ev.target.closest("[data-m]"); if (!b) return; ev.stopPropagation();
+      var i = lireEtape(c.id), s = et[i];
+      if (b.dataset.m === "nav" && s) ouvrirNavigation(s.adresse);
+      if (b.dataset.m === "tel" && s) window.location.href = "tel:" + String(s.telephone).replace(/\s/g, "");
+      if (b.dataset.m === "dest") ouvrirNavigation(c.adresse_arrivee);
+      if (b.dataset.m === "bord") { ecrireEtape(c.id, i + 1); rendreBloc(); parler(phraseEtape(c, et, i + 1)); }
+      if (b.dataset.m === "retour") { ecrireEtape(c.id, Math.max(0, et.length - 1)); rendreBloc(); }
+    });
+    rendreBloc();
+    div.appendChild(box);
+  };
+}catch(e){ console.warn("[voix / multi-arrêts]", e); }})();
 </script>
 </body>
 

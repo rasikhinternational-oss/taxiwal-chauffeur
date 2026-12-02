@@ -4579,7 +4579,7 @@ document.addEventListener("visibilitychange", () => { if (!document.hidden) affi
 async function chargerLignes() {
   const { data, error } = await supabase
     .from("lignes_feuille_route")
-    .select("*, courses(statut, notes, numero_reservation, date_heure, prix, surprime, paye_en_ligne_montant, paye_avance_montant, paye_avance_mode, paye_avance_motif, reste_a_payer, acompte_paye, acompte_montant, paiement_choisi)")
+    .select("*, courses(*)")
     .eq("feuille_route_id", feuilleActuelle.id)
     .order("n_ordre", { ascending: true });
 
@@ -5401,6 +5401,27 @@ function construireLigneHtml(ligne, numeroAffiche) {
     supabase.from("lignes_feuille_route").update(majEnLigne).eq("id", ligne.id).select("*").maybeSingle().then(({ data: lsrv, error }) => {
       if (error || !lsrv) return;
       Object.assign(ligne, lsrv);
+      try { synchroniserChampsUber(); appliquerVisibilitePaiement(); majInfoCompletude(); } catch (e) {}
+      if (typeof calculerTotaux === "function") calculerTotaux();
+    });
+  })();
+
+  // ---- Forfait choisi par la centrale (courses.forfait_motif) : type + motif + montant pré-remplis (si vides) ----
+  (() => {
+    const c = ligne.courses;
+    if (ligneVerrouillee || !c || c.mode_tarification === "taximetre" || !c.forfait_motif || (payeEnLigne && payeEnLigne.avance)) return;
+    if (["uber", "bolt"].includes(c.mode_paiement) || (ligne.type_course && ligne.type_course !== "forfait")) return;
+    const maj = {};
+    if (!ligne.type_course) maj.type_course = "forfait";
+    if (!ligne.motif_forfait) maj.motif_forfait = c.forfait_motif;
+    if (ligne.prix_taximetre == null && Number(c.prix) > 0) maj.prix_taximetre = Number(c.prix);
+    if (!Object.keys(maj).length) return;
+    supabase.from("lignes_feuille_route").update(maj).eq("id", ligne.id).select("*").maybeSingle().then(({ data: lsrv, error }) => {
+      if (error || !lsrv) return;
+      Object.assign(ligne, lsrv);
+      try { if (inputsParChamp["type_course"]) inputsParChamp["type_course"].value = ligne.type_course || ""; } catch (e) {}
+      try { if (inputsParChamp["motif_forfait"]) { ajouterTexteLibre(inputsParChamp["motif_forfait"], ligne.motif_forfait); inputsParChamp["motif_forfait"].value = ligne.motif_forfait || ""; } } catch (e) {}
+      try { if (inputsParChamp["prix_taximetre"]) inputsParChamp["prix_taximetre"].value = ligne.prix_taximetre ?? ""; } catch (e) {}
       try { synchroniserChampsUber(); appliquerVisibilitePaiement(); majInfoCompletude(); } catch (e) {}
       if (typeof calculerTotaux === "function") calculerTotaux();
     });
