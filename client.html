@@ -7514,6 +7514,13 @@ appliquerLangue();
 #cpm .cpm-barre{position:sticky;top:0;z-index:2;display:flex;align-items:center;justify-content:space-between;padding:calc(env(safe-area-inset-top,0px) + 10px) 16px 10px;background:rgba(11,11,12,.92);backdrop-filter:blur(8px);border-bottom:1px solid #1f1f22}
 #cpm .cpm-barre b{letter-spacing:.28em;font-size:.72rem;color:#c8a96a;font-weight:600}
 #cpm .cpm-x{width:auto;min-height:0;margin:0;padding:6px 10px;background:transparent;border:1px solid #2c2c30;border-radius:20px;color:#ece7dd;font-size:.85rem;cursor:pointer}
+#section-reserver.qr-on > #cpm-carte#cpm-carte{display:block!important;margin:6px 0 14px}
+#cpm .cpm-gal{position:relative;background:#0b0b0c}
+#cpm .cpm-gal-p{display:flex;overflow-x:auto;scroll-snap-type:x mandatory;scrollbar-width:none;height:280px}
+#cpm .cpm-gal-p::-webkit-scrollbar{display:none}
+#cpm .cpm-gal-p img{flex:0 0 100%;width:100%;height:100%;object-fit:cover;scroll-snap-align:center}
+#cpm .cpm-gal-n{position:absolute;right:12px;bottom:10px;background:rgba(0,0,0,.6);color:#f4efe6;font-size:.75rem;padding:3px 9px;border-radius:10px}
+#cpm .cpm-h1g{font-family:Georgia,"Times New Roman",serif;font-weight:400;font-size:1.7rem;line-height:1.2;margin:6px 0 10px;color:#f4efe6}
 #cpm .cpm-hero{position:relative;height:300px;background:#141417 center 62%/cover no-repeat}
 #cpm .cpm-hero::after{content:"";position:absolute;inset:0;background:linear-gradient(180deg,rgba(11,11,12,.05) 30%,#0b0b0c 100%)}
 #cpm .cpm-hero>div{position:absolute;left:22px;right:22px;bottom:18px;z-index:1}
@@ -7766,20 +7773,37 @@ var CP_MERCEDES_CONFIG = {
     if (etat.vue === "recap") calculerPrix();
   }
 
+  // Galerie Mercedes uniquement (photos admin « photos_vehicules.premium » si définies)
+  var CPM_PH = ["mercedes-classe-e-1","mercedes-classe-e-2","mercedes-classe-e-3","mercedes-classe-e-4","mercedes-classe-e-5","mercedes-classe-e-6"], cpmPhAdmin = null, cpmPhDem = false;
+  function cpmChargerPhotos() {
+    if (cpmPhDem) return; cpmPhDem = true;
+    try { supabase.from("parametres_admin").select("valeur").eq("cle", "photos_vehicules").maybeSingle().then(function(r){
+      var v = r && r.data && r.data.valeur; if (typeof v === "string") { try { v = JSON.parse(v); } catch (x) { v = null; } }
+      var l = v && Array.isArray(v.premium) ? v.premium.filter(function(u){ return typeof u === "string" && /^(https?:\/\/|[\w.\/-]+$)/.test(u); }) : [];
+      if (l.length) { cpmPhAdmin = l; var z = $("cpm"); if (z && !z.hidden && etat.vue === "accueil") rendre(); }
+    }, function(){}); } catch (x) {}
+  }
+  function cpmGalerie() {
+    cpmChargerPhotos();
+    var im = cpmPhAdmin ? cpmPhAdmin.map(function(u){ return '<img alt="Mercedes" loading="lazy" src="' + e(u) + '" onerror="this.remove()">'; })
+      : CPM_PH.map(function(n, i){ return '<img alt="Mercedes Classe E" ' + (i ? 'loading="lazy" ' : '') + 'src="' + n + '-vignette.jpg" srcset="' + n + '-vignette.jpg 600w, ' + n + '.jpg 1600w" sizes="100vw" onerror="this.remove()">'; });
+    return '<div class="cpm-gal" aria-label="Mercedes"><div class="cpm-gal-p" tabindex="0">' + im.join("") + '</div><span class="cpm-gal-n">1/' + im.length + '</span></div>';
+  }
   function vueAccueil() {
     var v = vars();
-    return barre(false) +
-      '<div class="cpm-hero"><div><div class="cpm-sur">' + e(t("cpm.sur")) + '</div><h1>' + e(t("cpm.hero")).replace(/\n/g, "<br>") + '</h1></div></div>' +
-      '<div class="cpm-sec" style="padding-top:8px"><p class="cpm-intro">' + e(t("cpm.intro")) + '</p></div>' +
-      '<div class="cpm-sec"><h2>' + e(t("cpm.services")) + '</h2>' + SERVICES.map(function(s){
-        return '<button type="button" class="cpm-svc" data-cpm-svc="' + s[0] + '"><em>' + s[1] + '</em><div><b>' + e(t(s[2])) + '</b><small>' + e(t(s[3])) + '</small><span class="cpm-p">' + e(t(s[4])) + '</span></div></button>';
-      }).join("") + '<button type="button" class="cpm-svc cpm-svc-sm" data-cpm="sm"><em>✨</em><div><b>' + e(t("cpm.sm.btn").replace("✨ ", "")) + '</b><small>' + e(t("cpm.sm.btnS")) + '</small><span class="cpm-p">' + e(t("cpm.sm.prix")) + '</span></div></button></div>' +
-      '<div class="cpm-sec"><h2>' + e(t("cpm.comment")) + '</h2><ol class="cpm-etapes">' + [1,2,3,4].map(function(i){ return '<li><b>' + e(t("cpm.e" + i)) + '</b><small>' + e(t("cpm.e" + i + "s")) + '</small></li>'; }).join("") + '</ol></div>' +
-      '<div class="cpm-sec"><h2>' + e(t("cpm.standards")) + '</h2>' + [["ch",4],["ve",4],["se",4]].map(function(g){
+    var std = '<div class="cpm-sec"><h2>' + e(t("cpm.standards")) + '</h2>' + [["ch",4],["ve",4],["se",4]].map(function(g){
         var li = ""; for (var i = 1; i <= g[1]; i++) li += '<li>' + e(t("cpm.st." + g[0] + i, v)) + '</li>';
         return '<div class="cpm-std"><h3>' + e(t("cpm.st." + g[0])) + '</h3><ul class="cpm-liste">' + li + '</ul></div>';
-      }).join("") + '</div>' +
+      }).join("") + '</div>';
+    return barre(false) + cpmGalerie() +
+      '<div class="cpm-sec" style="padding-top:14px"><div class="cpm-sur">' + e(t("cpm.sur")) + '</div><h1 class="cpm-h1g">' + e(t("cpm.hero")).replace(/\n/g, "<br>") + '</h1><p class="cpm-intro">' + e(t("cpm.intro")) + '</p></div>' +
+      '<div class="cpm-sec"><h2>' + e(t("cpm.sm.btn").replace("✨ ", "")) + '</h2><button type="button" class="cpm-svc cpm-svc-sm" data-cpm="sm"><em>✨</em><div><b>' + e(t("cpm.sm.btn").replace("✨ ", "")) + '</b><small>' + e(t("cpm.sm.btnS")) + '</small></div></button></div>' +
+      std +
       '<div class="cpm-sec"><h2>' + e(t("cpm.inclus")) + '</h2><ul class="cpm-liste">' + C.inclus.map(function(k){ return '<li>' + e(t(k, v)) + '</li>'; }).join("") + '</ul></div>' +
+      '<div class="cpm-sec"><h2>' + e(t("cpm.services")) + '</h2>' + SERVICES.map(function(s){
+        return '<button type="button" class="cpm-svc" data-cpm-svc="' + s[0] + '"><em>' + s[1] + '</em><div><b>' + e(t(s[2])) + '</b><small>' + e(t(s[3])) + '</small><span class="cpm-p">' + e(t(s[4])) + '</span></div></button>';
+      }).join("") + '</div>' +
+      '<div class="cpm-sec"><h2>' + e(t("cpm.comment")) + '</h2><ol class="cpm-etapes">' + [1,2,3,4].map(function(i){ return '<li><b>' + e(t("cpm.e" + i)) + '</b><small>' + e(t("cpm.e" + i + "s")) + '</small></li>'; }).join("") + '</ol></div>' +
       '<div class="cpm-pied">TAXI WAL · CHAUFFEUR PRIVÉ</div>';
   }
 
@@ -8013,7 +8037,7 @@ var CP_MERCEDES_CONFIG = {
   // ---------- Points d'entrée : carte d'accueil + menu ☰ ----------
   function majPoints() {
     var c = $("cpm-carte");
-    if (c) c.innerHTML = '<div class="cpm-c-img"></div><div class="cpm-c-txt"><small>' + e(t("cpm.sur")) + '</small><b>' + e(t("cpm.titre")) + ' · Mercedes</b><span>' + e(t("cpm.carteSous")) + '</span></div><i>→</i>';
+    if (c) c.innerHTML = '<div class="cpm-c-img"></div><div class="cpm-c-txt"><small>' + e(t("cpm.sur")) + '</small><b>🖤 ' + e(t("cpm.titre")) + ' · Mercedes</b><span>' + e(t("cpm.carteSous")) + '</span></div><i>→</i>';
     bgPhoto(c && c.querySelector(".cpm-c-img"));
     var m = $("btn-menu-chauffeur-prive"); if (m) m.textContent = t("cpm.menu");
   }
@@ -8530,6 +8554,16 @@ var CP_MERCEDES_CONFIG = {
     try { history.pushState({ twsv: 1 }, ""); } catch (x) {}
   }
   function fermer() { var o = $("twsv"); if (o) o.hidden = true; document.body.style.overflow = ""; }
+  // Ouverture depuis l'aperçu de l'écran principal : cible = id d'une sortie (formulaire d'inscription) ou "mesure"
+  window.__twSvOuvrir = function(cible){
+    ouvrir();
+    Promise.all([chargerSorties(), chargerMes()]).then(function(){
+      if (cible && cible !== "mesure") { if (connecte()) form = { id: String(cible) }; else msg = t("sv.connexion"); }
+      rendre();
+      var el = cible === "mesure" ? $("sv-mesure") : (form ? $("sv-adr") : document.querySelector('#twsv [data-s="' + String(cible).replace(/["\\]/g, "") + '"]'));
+      if (el) { try { el.scrollIntoView({ block: "center" }); if (el.focus && el.tagName === "INPUT") el.focus({ preventScroll: true }); } catch (x) {} }
+    });
+  };
   window.addEventListener("popstate", function(){ if ($("twsv") && !$("twsv").hidden) fermer(); });
   function barre() { return '<div class="twsv-barre"><b>' + e(t("sv.titre")) + '</b><button type="button" class="twsv-x" data-sv="fermer">' + e(t("sv.fermer")) + '</button></div>'; }
   function statutDe(id) { return mes.filter(function(m){ return m.sortie_id === id && m.statut !== "annulee" && m.statut !== "refusee"; })[0]; }
@@ -8674,6 +8708,819 @@ var CP_MERCEDES_CONFIG = {
   window.__hooksLangue && window.__hooksLangue.push(function(){ try { textes(); rendreMes(); rendre(); } catch (x) {} });
   window.__twSorties = { ouvrir: ouvrir };
 }catch(err){ console.warn("[sorties]", err); }})();
+</script>
+<style id="tw-assistant">
+body:has(#section-reserver.qr-on.visible) #pied-conditions{display:none}
+body::before{content:"";position:fixed;top:0;left:0;right:0;height:env(safe-area-inset-top,0px);background:var(--noir);z-index:80;pointer-events:none}
+#twa-fab{position:fixed;right:14px;bottom:calc(16px + env(safe-area-inset-bottom,0px));z-index:85;width:auto;min-height:48px;margin:0;padding:12px 18px;border:0;border-radius:28px;background:#0e1a2c;color:#fff;font:inherit;font-weight:700;font-size:.95rem;box-shadow:0 8px 22px rgba(14,26,44,.28);cursor:pointer}
+body:has(#twa-fab:not([hidden])) #section-reserver{padding-bottom:calc(env(safe-area-inset-bottom,0px) + 90px)}
+#twa-fab[hidden]{display:none}#twa-fab .twa-fc{display:none}
+@media (max-width:360px){#twa-fab .twa-fl{display:none}#twa-fab .twa-fc{display:inline}}
+#twa-fab:focus-visible,#twa button:focus-visible,#twa input:focus-visible{outline:3px solid #22b35e;outline-offset:2px}
+#twa{position:fixed;inset:0;z-index:9500}#twa[hidden]{display:none}
+#twa .twa-fond{position:absolute;inset:0;background:rgba(0,0,0,.45)}
+#twa .twa-sheet{position:absolute;left:0;right:0;bottom:0;margin:0 auto;max-width:560px;height:min(86vh,720px);display:flex;flex-direction:column;background:#f4f6f8;color:#0e1a2c;border-radius:18px 18px 0 0;box-shadow:0 -8px 28px rgba(0,0,0,.25);overflow:hidden;padding:0;border:0}
+#twa .twa-h{display:flex;align-items:center;gap:10px;padding:14px 14px 12px 18px;background:#0e1a2c;color:#fff}
+#twa .twa-h>div{flex:1}#twa h2{margin:0;font-size:1.05rem;color:#fff}#twa .twa-h small{display:block;font-size:.78rem;opacity:.8;margin-top:2px}
+#twa .twa-x{width:40px;height:40px;min-height:0;margin:0;padding:0;border:0;border-radius:20px;background:rgba(255,255,255,.12);color:#fff;font-size:1.1rem;cursor:pointer}
+#twa .twa-log{flex:1;overflow-y:auto;-webkit-overflow-scrolling:touch;padding:14px;display:flex;flex-direction:column;gap:10px}
+#twa .twa-b{max-width:88%;padding:10px 13px;border-radius:16px;font-size:.93rem;line-height:1.4}
+#twa .twa-b p{margin:0}#twa .twa-b .twa-pt{margin-top:8px;font-size:.85rem;color:#4d5a6b}
+#twa .twa-bot{align-self:flex-start;background:#fff;border:1px solid #e1e6ec;border-bottom-left-radius:4px}
+#twa .twa-moi{align-self:flex-end;background:#178a46;color:#fff;border-bottom-right-radius:4px}
+#twa .twa-lab{margin-top:10px;font-size:.78rem;font-weight:700;color:#4d5a6b}
+#twa .twa-puces,#twa .twa-acts{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
+#twa .twa-puces button{width:auto;min-height:36px;margin:0;padding:7px 11px;border:1px solid #cfe9d8;border-radius:16px;background:#eef8f1;color:#0e1a2c;font:inherit;font-size:.83rem;text-align:left;cursor:pointer}
+#twa .twa-acts button{width:auto;min-height:40px;margin:0;padding:8px 13px;border:0;border-radius:12px;background:#178a46;color:#fff;font:inherit;font-size:.86rem;font-weight:700;cursor:pointer}
+#twa .twa-f{display:flex;gap:8px;padding:10px 12px calc(10px + env(safe-area-inset-bottom,0px));background:#fff;border-top:1px solid #e1e6ec}
+#twa .twa-f input{flex:1;min-width:0;margin:0;padding:12px 14px;border:1px solid #cfd6de;border-radius:22px;font:inherit;font-size:16px;background:#fff;color:#0e1a2c}
+#twa .twa-f button{width:46px;min-height:46px;margin:0;padding:0;border:0;border-radius:23px;background:#178a46;color:#fff;font-size:1.1rem;cursor:pointer}
+#section-reserver #twsv-carte.twsvh-cache{display:none!important}
+#section-reserver.qr-on > #twsvh#twsvh{display:block!important}
+.twsvh{margin:0 0 16px;padding:14px 12px 12px;border:2px solid #22b35e;border-radius:16px;background:#eef8f1;color:#0e1a2c}
+.twsvh-h{display:flex;align-items:flex-start;gap:8px}.twsvh-h>div{flex:1}.twsvh-h b{display:block;font-size:1.05rem}.twsvh-h span{font-size:.82rem;color:#4d5a6b}
+.twsvh .twsvh-tout{width:auto;min-height:36px;margin:0;padding:6px 10px;border:0;background:transparent;color:#178a46;font:inherit;font-weight:800;font-size:.86rem;cursor:pointer}
+.twsvh-piste{display:flex;gap:10px;overflow-x:auto;scroll-snap-type:x mandatory;scrollbar-width:none;margin-top:10px;padding-bottom:2px}.twsvh-piste::-webkit-scrollbar{display:none}
+.twsvh-c{flex:0 0 82%;scroll-snap-align:start;background:#fff;border:1px solid #cfe9d8;border-radius:14px;padding:12px;box-shadow:0 2px 8px rgba(14,26,44,.06)}
+.twsvh-c h3{margin:0 0 6px;font-size:1rem}.twsvh-c p{margin:6px 0;font-size:.84rem;color:#4d5a6b}.twsvh-l{font-size:.84rem;margin-top:3px}
+.twsvh-pl{color:#178a46;font-weight:700}.twsvh-pl.zero{color:#b3261e}
+.twsvh .twsvh-b{width:100%;min-height:42px;margin:10px 0 0;padding:8px;border:0;border-radius:12px;background:#178a46;color:#fff;font:inherit;font-weight:800;cursor:pointer}
+.twsvh-vide{margin:10px 0 0;font-size:.9rem}
+.twsvh .twsvh-m{width:100%;min-height:42px;margin:10px 0 0;padding:8px;border:2px solid #178a46;border-radius:12px;background:#fff;color:#178a46;font:inherit;font-weight:800;cursor:pointer}
+</style>
+<script id="tw-assistant-js">
+// [id, catégorie, statut(O=OK code, V=À valider, C=À compléter), mots-clés, [qFR,aFR], [qNL,aNL], [qEN,aEN], actions, liés]
+const TWA_CAT = {
+  resa: ["Réservation", "Reserveren", "Booking"],
+  prix: ["Prix & paiement", "Prijs & betaling", "Price & payment"],
+  annul: ["Annulation & remboursement", "Annulering & terugbetaling", "Cancellation & refund"],
+  veh: ["Véhicules & bagages", "Voertuigen & bagage", "Vehicles & luggage"],
+  aero: ["Aéroports & gares", "Luchthavens & stations", "Airports & stations"],
+  prive: ["Chauffeur privé", "Privéchauffeur", "Private driver"],
+  sorties: ["Sorties de groupe", "Groepsuitstappen", "Group trips"],
+  guide: ["Guide Taxi Wal", "Taxi Wal-gids", "Taxi Wal Guide"],
+  suivi: ["Suivi de course", "Ritopvolging", "Ride tracking"],
+  compte: ["Compte & application", "Account & app", "Account & app"],
+  fact: ["Factures", "Facturen", "Invoices"],
+  contact: ["Contact & divers", "Contact & varia", "Contact & other"]
+};
+const TWA_CENTRALE = ["La centrale vous répond rapidement : posez-lui la question directement.", "De centrale antwoordt u snel: stel haar uw vraag rechtstreeks.", "The dispatch centre will answer you quickly: ask them directly."];
+const TWA_DATA = [
+// ---------- RÉSERVATION ----------
+["r1","resa","O","reserver reservation commander taxi course comment reserveren bestellen boek book booking order ride how",
+ ["Comment réserver un taxi ?","Dans l'onglet « Réserver » : indiquez l'adresse de départ et d'arrivée, choisissez quand (Maintenant, Aujourd'hui, Demain ou une date), le nombre de passagers, cochez les conditions puis touchez « ✅ Réserver »."],
+ ["Hoe reserveer ik een taxi?","In het tabblad « Reserveren »: vul het vertrek- en aankomstadres in, kies wanneer (Nu, Vandaag, Morgen of een datum), het aantal passagiers, vink de voorwaarden aan en tik op « ✅ Reserveren »."],
+ ["How do I book a taxi?","In the « Book » tab: enter the pickup and destination addresses, choose when (Now, Today, Tomorrow or a date), the number of passengers, tick the terms and tap « ✅ Book »."],
+ "reserver","r2,r3,p1"],
+["r2","resa","O","etapes deroulement comment ca se passe processus confirmation stappen verloop hoe werkt steps process how works",
+ ["Comment ça se passe après ma demande ?","1) Vous envoyez votre demande de course. 2) Notre équipe la confirme et vous envoie un prix. 3) Vous acceptez le prix, puis vous payez un acompte de 30%. 4) Dès que l'acompte est reçu, votre course est confirmée."],
+ ["Wat gebeurt er na mijn aanvraag?","1) U verstuurt uw ritaanvraag. 2) Ons team bevestigt ze en stuurt u een prijs. 3) U aanvaardt de prijs en betaalt daarna een voorschot van 30%. 4) Zodra het voorschot ontvangen is, is uw rit bevestigd."],
+ ["What happens after my request?","1) You send your ride request. 2) Our team confirms it and sends you a price. 3) You accept the price, then pay a 30% deposit. 4) As soon as the deposit is received, your ride is confirmed."],
+ "courses","p1,p3,r5"],
+["r3","resa","O","maintenant immediat urgent vite rapidement tout de suite asap direct nu dringend snel now immediately urgent quickly right away",
+ ["Puis-je avoir un taxi tout de suite ?","Oui : dans le formulaire, touchez « Maintenant ». Option « ⚡ Le plus vite possible » : nous envoyons un chauffeur dès que possible."],
+ ["Kan ik meteen een taxi krijgen?","Ja: tik in het formulier op « Nu ». Optie « ⚡ Zo snel mogelijk »: wij sturen zo snel mogelijk een chauffeur."],
+ ["Can I get a taxi right now?","Yes: in the form, tap « Now ». Option « ⚡ As soon as possible »: we send a driver as soon as possible."],
+ "reserver","r1,s1"],
+["r4","resa","O","avance plus tard demain date futur planifier programmer vooraf later morgen plannen advance later tomorrow schedule future",
+ ["Puis-je réserver à l'avance ?","Oui : choisissez « Aujourd'hui », « Demain » ou une date et une heure à venir dans le formulaire. Vos courses apparaissent aussi dans l'onglet « Agenda »."],
+ ["Kan ik op voorhand reserveren?","Ja: kies « Vandaag », « Morgen » of een toekomstige datum en uur in het formulier. Uw ritten verschijnen ook in het tabblad « Agenda »."],
+ ["Can I book in advance?","Yes: choose « Today », « Tomorrow » or a future date and time in the form. Your rides also appear in the « Agenda » tab."],
+ "reserver","r1,p5"],
+["r5","resa","O","client habitue regulier fidele pas besoin attendre prix vaste klant regular returning customer",
+ ["Je suis déjà client, dois-je attendre un prix ?","Client habitué : pas de prix à attendre. Votre demande part directement à la centrale, qui confirme et vous attribue un chauffeur ; paiement dans la voiture. Vous devenez client habitué dès votre première course terminée avec nous."],
+ ["Ik ben al klant, moet ik op een prijs wachten?","Vaste klant: u hoeft niet op een prijs te wachten. Uw aanvraag gaat rechtstreeks naar de centrale, die bevestigt en u een chauffeur toewijst; betaling in de wagen. U wordt vaste klant na uw eerste voltooide rit bij ons."],
+ ["I'm already a customer, do I have to wait for a price?","Regular customer: no price to wait for. Your request goes straight to dispatch, who confirm and assign you a driver; payment in the car. You become a regular customer after your first completed ride with us."],
+ "reserver","r2,p6"],
+["r6","resa","O","aller retour ramener retour revenir heen terug terugrit return trip round back",
+ ["Puis-je réserver un aller-retour ?","Oui : dans « Plus d'options », cochez « 🔁 Aller-retour (le taxi me ramène) »."],
+ ["Kan ik een heen- en terugrit reserveren?","Ja: vink in « Meer opties » de heen- en terugrit aan (de taxi brengt mij terug)."],
+ ["Can I book a return trip?","Yes: in « More options », tick « 🔁 Return trip (the taxi brings me back) »."],
+ "reserver","r1,r7"],
+["r7","resa","O","options plus avance formulaire complet notes chauffeur prefere meer opties more options advanced notes driver",
+ ["Où trouver plus d'options (aéroport, notes, chauffeur préféré) ?","Touchez « Plus d'options (aéroport, chauffeur privé, groupes, aller-retour…) » sous le formulaire rapide. Vous pouvez y choisir le type de véhicule, un chauffeur préféré et laisser des notes pour le chauffeur."],
+ ["Waar vind ik meer opties (luchthaven, opmerkingen, voorkeurschauffeur)?","Tik op « Meer opties (luchthaven, privéchauffeur, groepen, heen en terug…) » onder het snelle formulier. Daar kiest u het type voertuig, een voorkeurschauffeur en laat u opmerkingen voor de chauffeur."],
+ ["Where can I find more options (airport, notes, preferred driver)?","Tap « More options (airport, private driver, groups, return trip…) » under the quick form. There you can choose the vehicle type, a preferred driver and leave notes for the driver."],
+ "reserver","r6,v1"],
+["r8","resa","O","favori favorites adresse enregistrer sauvegarder maison travail favoriet adres opslaan favourite saved address home",
+ ["Puis-je enregistrer mes adresses favorites ?","Oui : « ⭐ Gérer mes adresses favorites » dans le formulaire de réservation."],
+ ["Kan ik favoriete adressen opslaan?","Ja: « ⭐ Mijn favoriete adressen beheren » in het reserveringsformulier."],
+ ["Can I save favourite addresses?","Yes: « ⭐ Manage my favourite addresses » in the booking form."],
+ "reserver","r1,r9"],
+["r9","resa","O","position localisation gps ma position ou je suis adresse automatique locatie positie location gps where am i",
+ ["Puis-je utiliser ma position comme adresse de départ ?","Oui : touchez « 📍 Ma position ». Autorisez la localisation pour Taxi Wal ; si la position est imprécise, tapez l'adresse à la main."],
+ ["Kan ik mijn locatie als vertrekadres gebruiken?","Ja: tik op « 📍 Mijn locatie ». Sta locatie toe voor Taxi Wal; als de positie onnauwkeurig is, typ dan het adres."],
+ ["Can I use my location as pickup address?","Yes: tap « 📍 My location ». Allow location for Taxi Wal; if the position is inaccurate, type the address by hand."],
+ "reserver","r8"],
+["r10","resa","O","plusieurs chauffeurs propositions marche tous offres comparer meerdere chauffeurs voorstellen several drivers offers compare",
+ ["Puis-je recevoir plusieurs propositions de prix ?","Oui : cochez « 📢 Envoyer aussi ma demande à tous les chauffeurs disponibles » pour recevoir plusieurs propositions, en plus du prix que notre équipe peut vous envoyer. Vous confirmez ensuite le chauffeur choisi."],
+ ["Kan ik meerdere prijsvoorstellen krijgen?","Ja: vink « 📢 Mijn aanvraag ook naar alle beschikbare chauffeurs sturen » aan om meerdere voorstellen te krijgen, naast de prijs van ons team. Daarna bevestigt u de gekozen chauffeur."],
+ ["Can I receive several price offers?","Yes: tick « 📢 Also send my request to all available drivers » to receive several offers, in addition to the price our team can send you. You then confirm the chosen driver."],
+ "reserver","p1"],
+["r11","resa","O","numero reservation reference code num reserveringsnummer booking number reference",
+ ["Où trouver mon numéro de réservation ?","Il s'affiche juste après l'envoi de votre demande et sur la carte de la course dans « Mes courses »."],
+ ["Waar vind ik mijn reserveringsnummer?","Het verschijnt meteen na het versturen van uw aanvraag en op de kaart van de rit in « Mijn ritten »."],
+ ["Where is my booking number?","It is shown right after you send your request and on the ride card in « My rides »."],
+ "courses","s1"],
+["r12","resa","C","autre personne quelqu un d autre pour ma mere ami proche iemand anders someone else another person for my mother",
+ ["Puis-je réserver pour quelqu'un d'autre ?",""],["Kan ik voor iemand anders reserveren?",""],["Can I book for someone else?",""],"centrale","r1"],
+["r13","resa","C","horaires ouvert 24h nuit dimanche ferie disponible openingsuren 24u open hours sunday available",
+ ["Êtes-vous disponibles 24 h/24, 7 j/7 ?",""],["Bent u 24/7 beschikbaar?",""],["Are you available 24/7?",""],"centrale","p7"],
+["r14","resa","O","modifier changer heure adresse reservation wijzigen aanpassen change modify edit booking",
+ ["Comment modifier ma réservation ?","Écrivez à Taxi Wal à propos de cette course : bouton « 💬 Écrire à Taxi Wal à propos de cette course » sur sa carte dans « Mes courses »."],
+ ["Hoe wijzig ik mijn reservering?","Schrijf Taxi Wal over deze rit: knop « 💬 Taxi Wal schrijven over deze rit » op de kaart in « Mijn ritten »."],
+ ["How do I change my booking?","Write to Taxi Wal about this ride: « 💬 Write to Taxi Wal about this ride » button on its card in « My rides »."],
+ "courses,centrale","a1"],
+// ---------- PRIX & PAIEMENT ----------
+["p1","prix","O","prix combien cout tarif devis estimation prijs kost hoeveel tarief price cost how much fare quote",
+ ["Combien coûte une course ?","Le prix de votre course vous est envoyé par notre équipe juste après votre demande (notification + e-mail). Vous l'acceptez ou non, sans engagement."],
+ ["Hoeveel kost een rit?","De prijs van uw rit wordt u door ons team meteen na uw aanvraag bezorgd (melding + e-mail). U aanvaardt hem of niet, zonder verplichting."],
+ ["How much does a ride cost?","The price of your ride is sent by our team right after your request (notification + e-mail). You accept it or not, with no obligation."],
+ "reserver","r2,p2"],
+["p2","prix","O","paiement payer moyen carte bancontact virement qr cash especes betalen betaling kaart overschrijving contant pay payment method card transfer",
+ ["Quels moyens de paiement acceptez-vous ?","Dans l'application : Bancontact ou virement (QR code). Selon la course, le paiement peut aussi se faire dans la voiture, ou en espèces au chauffeur après accord de la centrale."],
+ ["Welke betaalmiddelen aanvaardt u?","In de app: Bancontact of overschrijving (QR-code). Afhankelijk van de rit kan ook in de wagen worden betaald, of contant aan de chauffeur na akkoord van de centrale."],
+ ["Which payment methods do you accept?","In the app: Bancontact or bank transfer (QR code). Depending on the ride, payment can also be made in the car, or in cash to the driver after dispatch agrees."],
+ "","p3,p4,p6"],
+["p3","prix","O","acompte 30 avance pourquoi voorschot vooraf deposit advance why",
+ ["Pourquoi un acompte ?","Dès votre réservation, un chauffeur et une voiture vous sont réservés, et nous refusons d'autres clients. Les annulations de dernière minute et les absences, fréquentes la nuit, nous font perdre du temps, du carburant et des courses. L'acompte ou le paiement à l'avance garantit votre chauffeur, à l'heure, même la nuit."],
+ ["Waarom een voorschot?","Zodra u reserveert, worden een chauffeur en een wagen voor u vrijgehouden en weigeren wij andere klanten. Annuleringen op het laatste moment en no-shows, die 's nachts vaak voorkomen, kosten ons tijd, brandstof en ritten. Het voorschot of de vooruitbetaling garandeert u uw chauffeur, op tijd, ook 's nachts."],
+ ["Why a deposit?","As soon as you book, a driver and a car are reserved for you, and we turn other customers away. Last-minute cancellations and no-shows, which are frequent at night, cost us time, fuel and rides. The deposit or advance payment guarantees your driver, on time, even at night."],
+ "conditions","p4,p5"],
+["p4","prix","O","reste solde payer chauffeur apres acompte restant saldo rest remaining balance",
+ ["Comment payer le reste après l'acompte ?","Le reste se règle dans la voiture, au chauffeur. Vous pouvez aussi le payer à l'avance dans l'application (Bancontact ou QR code virement) : rien à payer au chauffeur ensuite."],
+ ["Hoe betaal ik het saldo na het voorschot?","Het saldo betaalt u in de wagen, aan de chauffeur. U kunt het ook vooraf in de app betalen (Bancontact of QR-code overschrijving): daarna niets meer aan de chauffeur."],
+ ["How do I pay the rest after the deposit?","The rest is paid in the car, to the driver. You can also pay it in advance in the app (Bancontact or QR-code transfer): nothing to pay the driver afterwards."],
+ "courses","p2"],
+["p5","prix","O","delai quand payer date limite 24h 5 jours termijn wanneer betalen deadline when pay",
+ ["Quand dois-je payer ?","Départ dans moins de 24 h : paiement immédiat obligatoire pour confirmer. Départ dans plus de 24 h : au plus tard 5 jours avant le départ. Réservation de nuit ou tôt le matin (22h–6h) : paiement intégral au moment de la réservation."],
+ ["Wanneer moet ik betalen?","Vertrek binnen 24 u: onmiddellijke betaling verplicht om te bevestigen. Vertrek na meer dan 24 u: uiterlijk 5 dagen vóór vertrek. Nachtrit of vroeg in de ochtend (22u–6u): volledige betaling bij de reservering."],
+ ["When do I have to pay?","Departure in less than 24 h: immediate payment required to confirm. Departure in more than 24 h: at the latest 5 days before departure. Night or early-morning booking (10 pm–6 am): full payment when booking."],
+ "conditions","p7,p3"],
+["p6","prix","O","cash especes liquide argent payer dans la voiture contant cash in de wagen pay in car",
+ ["Puis-je payer en cash dans la voiture ?","Touchez « 💵 Je souhaite payer en cash (dans la voiture) » sur votre course : la centrale vérifie et vous répond rapidement."],
+ ["Kan ik contant betalen in de wagen?","Tik op « 💵 Ik wil contant betalen (in de wagen) » bij uw rit: de centrale controleert dit en antwoordt u snel."],
+ ["Can I pay cash in the car?","Tap « 💵 I want to pay cash (in the car) » on your ride: dispatch checks and answers you quickly."],
+ "courses","p2,p8"],
+["p7","prix","O","nuit soir tot matin 22h 6h nacht nachtrit night late early morning",
+ ["Et pour une course de nuit ?","Course de nuit (entre 22h et 6h) : selon nos conditions, la totalité se paie à l'avance, la course n'étant confirmée qu'une fois le paiement reçu."],
+ ["En voor een nachtrit?","Nachtrit (tussen 22u en 6u): volgens onze voorwaarden wordt het volledige bedrag vooraf betaald; de rit is pas bevestigd na ontvangst van de betaling."],
+ ["What about a night ride?","Night ride (between 10 pm and 6 am): according to our terms, the full amount is paid in advance; the ride is only confirmed once payment is received."],
+ "conditions","p5"],
+["p8","prix","O","pas de carte ne peux pas payer avance probleme paiement geen kaart kan niet vooraf betalen cannot pay advance no card",
+ ["Je ne peux pas payer à l'avance, que faire ?","Touchez « 🙋 Je ne peux pas payer à l'avance » et expliquez votre situation : on trouve une solution ensemble (paiement à bord, facture…)."],
+ ["Ik kan niet vooraf betalen, wat nu?","Tik op « 🙋 Ik kan niet vooraf betalen » en leg uw situatie uit: samen vinden we een oplossing (betaling aan boord, factuur…)."],
+ ["I can't pay in advance, what can I do?","Tap « 🙋 I can't pay in advance » and explain your situation: we'll find a solution together (payment on board, invoice…)."],
+ "centrale","p6"],
+["p9","prix","O","virement qr code scanner banque app communication overschrijving bank transfer scan",
+ ["Comment payer par virement / QR code ?","Scannez le QR avec votre appli bancaire : le montant et la communication sont déjà remplis. Sur le même téléphone, faites une capture du QR et ouvrez-la depuis votre appli bancaire, ou copiez montant et communication. Si possible, faites un virement instantané."],
+ ["Hoe betaal ik via overschrijving / QR-code?","Scan de QR met uw bankapp: bedrag en mededeling zijn al ingevuld. Op dezelfde telefoon: maak een screenshot van de QR en open die in uw bankapp, of kopieer bedrag en mededeling. Doe indien mogelijk een instantoverschrijving."],
+ ["How do I pay by transfer / QR code?","Scan the QR with your banking app: amount and reference are pre-filled. On the same phone, screenshot the QR and open it from your banking app, or copy amount and reference. If possible, use an instant transfer."],
+ "courses","p10"],
+["p10","prix","O","paye deja virement envoye j ai paye signaler confirmation betaald gemeld already paid sent transfer",
+ ["J'ai payé, que se passe-t-il ?","Touchez « J'ai payé » : votre paiement est vérifié par notre équipe et votre course est confirmée dès réception."],
+ ["Ik heb betaald, wat nu?","Tik op « Ik heb betaald »: ons team controleert uw betaling en uw rit wordt bevestigd zodra die ontvangen is."],
+ ["I have paid, what now?","Tap « I have paid »: our team checks your payment and your ride is confirmed as soon as it is received."],
+ "courses","p9"],
+["p11","prix","O","paiement en ligne indisponible bancontact marche pas erreur online betaling werkt niet payment not working error",
+ ["Le paiement en ligne ne fonctionne pas ?","Si le paiement en ligne est indisponible, vous pouvez payer par virement (QR code)."],
+ ["De online betaling werkt niet?","Als online betalen niet beschikbaar is, kunt u betalen via overschrijving (QR-code)."],
+ ["Online payment isn't working?","If online payment is unavailable, you can pay by bank transfer (QR code)."],
+ "centrale","p9"],
+["p12","prix","C","pourboire tip fooi gratuity",
+ ["Faut-il laisser un pourboire ?",""],["Moet ik fooi geven?",""],["Should I tip?",""],"centrale","p2"],
+["p13","prix","C","code promo reduction reduc remise prix etudiant korting promo discount",
+ ["Avez-vous des réductions ou codes promo ?",""],["Hebt u kortingen of promocodes?",""],["Do you have discounts or promo codes?",""],"centrale","p1"],
+// ---------- ANNULATION ----------
+["a1","annul","O","annuler annulation comment annuleren cancel cancellation how",
+ ["Comment annuler ma réservation ?","Dans « Mes courses », touchez « Annuler la réservation » sur la carte. À moins de 24 h de la course, l'annulation directe n'est plus possible : vous envoyez une demande à la centrale."],
+ ["Hoe annuleer ik mijn reservering?","Tik in « Mijn ritten » op « Reservering annuleren » op de kaart. Binnen 24 u vóór de rit kan niet meer rechtstreeks geannuleerd worden: u stuurt een aanvraag naar de centrale."],
+ ["How do I cancel my booking?","In « My rides », tap « Cancel booking » on the card. Less than 24 h before the ride, direct cancellation is no longer possible: you send a request to dispatch."],
+ "courses,conditions","a2,a3"],
+["a2","annul","O","remboursement rembourse combien 100 70 50 terugbetaling refund how much",
+ ["Suis-je remboursé si j'annule ?","Sur ce que vous avez payé : 24 h ou plus avant → 100 % ; moins de 24 h → 70 % ; moins de 8 h → 50 % ; moins de 2 h ou chauffeur déjà en route → aucun remboursement. Le remboursement est effectué dans les prochains jours, sur le moyen de paiement utilisé."],
+ ["Word ik terugbetaald als ik annuleer?","Op wat u betaald hebt: 24 uur of meer vooraf → 100 %; minder dan 24 uur → 70 %; minder dan 8 uur → 50 %; minder dan 2 uur of chauffeur al onderweg → geen terugbetaling. De terugbetaling gebeurt binnen enkele dagen, via het gebruikte betaalmiddel."],
+ ["Will I be refunded if I cancel?","On what you have paid: 24 hours or more before → 100%; less than 24 h → 70%; less than 8 h → 50%; less than 2 h or driver already on the way → no refund. The refund is made within the next few days, to the payment method used."],
+ "conditions","a3,a1"],
+["a3","annul","O","frais annulation rien paye pas paye gratuit annuleringskosten niets betaald cancellation fee nothing paid free",
+ ["J'annule sans avoir rien payé : y a-t-il des frais ?","Barème (rien payé) : 24 h ou plus avant → gratuit ; moins de 24 h → 30 % ; moins de 8 h → 50 % ; moins de 2 h ou course démarrée → 100 % du prix. Si aucun prix n'a encore été fixé, il n'y a aucun frais."],
+ ["Ik annuleer zonder iets betaald te hebben: zijn er kosten?","Tarief (niets betaald): 24 uur of meer vooraf → gratis; minder dan 24 uur → 30 %; minder dan 8 uur → 50 %; minder dan 2 uur of rit gestart → 100 % van de prijs. Als er nog geen prijs is vastgelegd, zijn er geen kosten."],
+ ["I cancel without having paid: are there fees?","Scale (nothing paid): 24 hours or more before → free; less than 24 h → 30%; less than 8 h → 50%; less than 2 h or ride started → 100% of the price. If no price has been set yet, there is no fee."],
+ "conditions","a2"],
+["a4","annul","O","retard chauffeur attend combien minutes attente wachten te laat late wait waiting minutes",
+ ["Combien de temps le chauffeur attend-il ?","Le chauffeur attend maximum 15 minutes sur place. Passé ce délai, aucun remboursement."],
+ ["Hoe lang wacht de chauffeur?","De chauffeur wacht maximaal 15 minuten ter plaatse. Daarna geen terugbetaling."],
+ ["How long does the driver wait?","The driver waits a maximum of 15 minutes on site. After that, no refund."],
+ "conditions","a5,a6"],
+["a5","annul","O","chauffeur en retard taxi retard pas venu chauffeur te laat driver late taxi late",
+ ["Et si le chauffeur est en retard ?","Si le chauffeur a plus de 30 minutes de retard, vous êtes intégralement remboursé."],
+ ["En als de chauffeur te laat is?","Als de chauffeur meer dan 30 minuten te laat is, wordt u volledig terugbetaald."],
+ ["What if the driver is late?","If the driver is more than 30 minutes late, you are fully refunded."],
+ "conditions,centrale","a4"],
+["a6","annul","O","absent no show pas presente rate oublie niet komen afwezig no-show missed",
+ ["Et si je ne me présente pas ?","Si vous ne vous présentez pas alors que le chauffeur est sur place, aucun remboursement, quelle que soit l'heure de la course."],
+ ["En als ik niet kom opdagen?","Als u niet komt opdagen terwijl de chauffeur ter plaatse is, geen terugbetaling, ongeacht het uur van de rit."],
+ ["What if I don't show up?","If you don't show up while the driver is on site, no refund, whatever the time of the ride."],
+ "conditions","a4"],
+["a7","annul","O","vol annule demande annulation refusee reponse centrale moins 24h aanvraag annulering request cancellation refused",
+ ["Que se passe-t-il après ma demande d'annulation ?","Votre demande est envoyée à la centrale. Vous recevez sa réponse dans vos messages et par e-mail. Si elle est refusée, la réservation reste valable."],
+ ["Wat gebeurt er na mijn annuleringsaanvraag?","Uw aanvraag gaat naar de centrale. U krijgt het antwoord in uw berichten en per e-mail. Bij weigering blijft de reservering geldig."],
+ ["What happens after my cancellation request?","Your request is sent to dispatch. You receive the answer in your messages and by e-mail. If refused, the booking remains valid."],
+ "courses","a1"],
+["a8","annul","O","frais annulation payer comment regler annuleringskosten betalen pay cancellation fee",
+ ["Comment payer des frais d'annulation ?","Depuis la carte de la course : par Bancontact ou par virement, puis touchez « J'ai payé »."],
+ ["Hoe betaal ik annuleringskosten?","Via de kaart van de rit: met Bancontact of overschrijving, en tik daarna op « Ik heb betaald »."],
+ ["How do I pay cancellation fees?","From the ride card: by Bancontact or bank transfer, then tap « I have paid »."],
+ "courses","a3"],
+["a9","annul","O","conditions generales cgv regles lire voorwaarden terms conditions rules read",
+ ["Où lire les conditions de paiement et d'annulation ?","Menu ☰ → « 📄 Conditions de paiement et d'annulation »."],
+ ["Waar lees ik de betalings- en annuleringsvoorwaarden?","Menu ☰ → « 📄 Betalings- en annuleringsvoorwaarden »."],
+ ["Where can I read the payment and cancellation terms?","Menu ☰ → « 📄 Payment and cancellation terms »."],
+ "conditions","a2,p5"],
+// ---------- VÉHICULES ----------
+["v1","veh","O","vehicule voiture type choisir flotte modele voertuig wagen auto vloot vehicle car type fleet choose",
+ ["Quels véhicules avez-vous ?","Notre flotte : Toyota Corolla break (confortable, grand coffre), Renault Trafic (van, groupes et bagages) et Mercedes Classe E AMG Line (break premium, intérieur cuir). Votre choix est transmis à la centrale, selon disponibilité."],
+ ["Welke voertuigen hebt u?","Onze vloot: Toyota Corolla break (comfortabel, grote koffer), Renault Trafic (busje, groepen en bagage) en Mercedes E-Klasse AMG Line (premium break, lederen interieur). Uw keuze wordt aan de centrale doorgegeven, volgens beschikbaarheid."],
+ ["Which vehicles do you have?","Our fleet: Toyota Corolla estate (comfortable, large boot), Renault Trafic (van, groups and luggage) and Mercedes E-Class AMG Line (premium estate, leather interior). Your choice is passed to dispatch, subject to availability."],
+ "reserver","v2,v3,pr1"],
+["v2","veh","O","combien places passagers personnes berline 4 hoeveel plaatsen passagiers how many seats passengers people",
+ ["Combien de passagers par voiture ?","Berline : 1 à 4 passagers et 3 valises. Van : jusqu'à 7 passagers et 7 valises."],
+ ["Hoeveel passagiers per wagen?","Sedan: 1 tot 4 passagiers en 3 koffers. Busje: tot 7 passagiers en 7 koffers."],
+ ["How many passengers per car?","Sedan: 1 to 4 passengers and 3 suitcases. Van: up to 7 passengers and 7 suitcases."],
+ "reserver","v3,v4"],
+["v3","veh","V","groupe van minibus 5 6 7 8 personnes famille groep busje group minivan family",
+ ["Nous sommes plus de 4, que faire ?","Plus de 4 personnes ? Nous vous conseillons un van (Renault Trafic). Choisissez-le dans le formulaire."],
+ ["We zijn met meer dan 4, wat nu?","Meer dan 4 personen? Wij raden een busje aan (Renault Trafic). Kies het in het formulier."],
+ ["We are more than 4, what should we do?","More than 4 people? We recommend a van (Renault Trafic). Choose it in the form."],
+ "reserver,sorties","v2,g1"],
+["v4","veh","O","bagage valise sac gros bagages coffre bagage koffer luggage suitcase bags boot",
+ ["Combien de bagages puis-je emporter ?","Berline : 3 valises. Van : 7 valises. Indiquez le nombre de bagages et vos gros bagages dans les notes pour le chauffeur."],
+ ["Hoeveel bagage mag ik meenemen?","Sedan: 3 koffers. Busje: 7 koffers. Vermeld het aantal en grote bagage in de opmerkingen voor de chauffeur."],
+ ["How much luggage can I bring?","Sedan: 3 suitcases. Van: 7 suitcases. Mention the number and any large luggage in the notes for the driver."],
+ "reserver","v2,v5"],
+["v5","veh","O","siege bebe enfant rehausseur maxi cosi kind babyzitje kinderzitje child seat baby booster",
+ ["Avez-vous un siège bébé / enfant ?","Indiquez-le dans les notes pour le chauffeur (ex. « siège bébé »). Avec le Chauffeur privé, siège bébé/enfant et rehausseur sont des options à réserver à l'avance."],
+ ["Hebt u een baby-/kinderzitje?","Vermeld het in de opmerkingen voor de chauffeur (bv. « babyzitje »). Bij de Privéchauffeur zijn baby-/kinderzitje en zittingverhoger opties die u vooraf reserveert."],
+ ["Do you have a baby / child seat?","Mention it in the notes for the driver (e.g. « baby seat »). With the Private driver, baby/child seat and booster are options to book in advance."],
+ "reserver,prive","v4,pr4"],
+["v6","veh","O","fauteuil roulant pmr handicap mobilite reduite rolstoel mindervalide wheelchair disabled accessible",
+ ["Avez-vous un véhicule pour fauteuil roulant ?","Oui, choisissez « ♿ Véhicule adapté PMR » (fauteuil roulant, aide à la montée) dans le type de véhicule souhaité. Choix transmis à la centrale selon disponibilité."],
+ ["Hebt u een voertuig voor rolstoelen?","Ja, kies « ♿ Aangepast voertuig (PBM) » (rolstoel, hulp bij instappen) bij het gewenste voertuigtype. Keuze doorgegeven aan de centrale volgens beschikbaarheid."],
+ ["Do you have a wheelchair vehicle?","Yes, choose « ♿ Adapted vehicle (reduced mobility) » (wheelchair, help boarding) in the desired vehicle type. Choice passed to dispatch subject to availability."],
+ "reserver","v1"],
+["v7","veh","C","animal chien chat animaux compagnie hond kat huisdier dog cat pet animal",
+ ["Acceptez-vous les animaux ?",""],["Mag een huisdier mee?",""],["Do you accept pets?",""],"centrale","v4"],
+["v8","veh","C","fumer cigarette fumeur vapoter roken smoking smoke",
+ ["Peut-on fumer dans le taxi ?",""],["Mag er gerookt worden in de taxi?",""],["Can I smoke in the taxi?",""],"centrale","pr3"],
+["v9","veh","C","velo trottinette poussette ski encombrant fiets kinderwagen bike stroller pram bulky",
+ ["Puis-je transporter un vélo, une poussette ?",""],["Kan ik een fiets of kinderwagen meenemen?",""],["Can I bring a bike or a pushchair?",""],"centrale","v4"],
+["v10","veh","O","chauffeur prefere meme chauffeur choisir voorkeurschauffeur preferred driver same driver",
+ ["Puis-je choisir mon chauffeur ?","Oui : « Chauffeur préféré (optionnel) » dans le formulaire complet (Plus d'options)."],
+ ["Kan ik mijn chauffeur kiezen?","Ja: « Voorkeurschauffeur (optioneel) » in het volledige formulier (Meer opties)."],
+ ["Can I choose my driver?","Yes: « Preferred driver (optional) » in the full form (More options)."],
+ "reserver","r7"],
+// ---------- AÉROPORTS ----------
+["e1","aero","O","aeroport navette avion zaventem charleroi lille paris bruxelles luchthaven vliegveld airport shuttle plane brussels",
+ ["Faites-vous les aéroports ?","Oui, navette aéroport : Charleroi, Zaventem, Lille, Paris… Dans « Plus d'options », choisissez l'aéroport de destination."],
+ ["Rijdt u naar luchthavens?","Ja, luchthavenvervoer: Charleroi, Zaventem, Rijsel, Parijs… Kies in « Meer opties » de luchthaven van bestemming."],
+ ["Do you do airport transfers?","Yes, airport transfer: Charleroi, Zaventem, Lille, Paris… In « More options », choose the destination airport."],
+ "reserver","e2,e3"],
+["e2","aero","O","retour aeroport revenir arrivee venir chercher atterrissage terugkomst ophalen pick up from airport return",
+ ["Je reviens de l'aéroport, comment réserver ?","Utilisez le bouton ⇅ pour inverser départ et arrivée : l'aéroport devient l'adresse de départ."],
+ ["Ik kom terug van de luchthaven, hoe reserveer ik?","Gebruik de knop ⇅ om vertrek en bestemming om te wisselen: de luchthaven wordt het vertrekadres."],
+ ["I'm coming back from the airport, how do I book?","Use the ⇅ button to swap pickup and destination: the airport becomes the pickup address."],
+ "reserver","e3,pr3"],
+["e3","aero","O","vol retard numero de vol avion en retard vlucht vertraging flight number delay",
+ ["Mon vol a du retard, que se passe-t-il ?","Indiquez votre numéro de vol (optionnel) en réservant : c'est utile pour adapter la prise en charge si votre vol a du retard."],
+ ["Mijn vlucht heeft vertraging, wat nu?","Vul uw vluchtnummer in (optioneel) bij het reserveren: handig om het ophalen aan te passen als uw vlucht vertraging heeft."],
+ ["My flight is delayed, what happens?","Enter your flight number (optional) when booking: it helps adapt the pickup if your flight is delayed."],
+ "reserver","e2"],
+["e4","aero","O","gare train sncb mons station trein train railway",
+ ["Faites-vous les gares ?","Oui : Taxi Wal est présent à la gare de Mons (région Mons-Borinage · gares & aéroports). Indiquez simplement la gare comme adresse."],
+ ["Rijdt u naar stations?","Ja: Taxi Wal staat aan het station van Bergen (regio Mons-Borinage · stations & luchthavens). Vul gewoon het station als adres in."],
+ ["Do you serve train stations?","Yes: Taxi Wal is at Mons station (Mons-Borinage region · stations & airports). Simply enter the station as the address."],
+ "reserver","e1"],
+["e5","aero","O","pancarte accueil nom attendre arrivee hall naambord meet greet sign name",
+ ["Le chauffeur peut-il m'attendre avec une pancarte ?","Oui, avec le Chauffeur privé : prestation « Accueil avec pancarte », votre chauffeur vous attend à l'arrivée, votre nom en main."],
+ ["Kan de chauffeur mij opwachten met een naambord?","Ja, met de Privéchauffeur: dienst « Ontvangst met naambord », uw chauffeur wacht u op bij aankomst, met uw naam."],
+ ["Can the driver wait for me with a name sign?","Yes, with the Private driver: « Meet & greet with sign » service, your driver waits for you on arrival, holding your name."],
+ "prive","pr2"],
+["e6","aero","C","zone ville region desservez ou allez vous loin etranger france zone regio gebied area region where far abroad",
+ ["Jusqu'où allez-vous ? Quelles zones desservez-vous ?",""],["Tot waar rijdt u? Welke regio's?",""],["How far do you go? Which areas do you serve?",""],"centrale","e1,g1"],
+// ---------- CHAUFFEUR PRIVÉ ----------
+["pr1","prive","O","chauffeur prive mercedes vtc premium prestige luxe limousine privechauffeur private driver chauffeur luxury",
+ ["Qu'est-ce que le service Chauffeur privé ?","Votre chauffeur, votre Mercedes, à l'heure dite : un service discret et soigné pour vos transferts, vos rendez-vous et vos grandes occasions. Prix connu à l'avance, chauffeur dédié."],
+ ["Wat is de Privéchauffeur-dienst?","Uw chauffeur, uw Mercedes, stipt op tijd: een discrete, verzorgde service voor uw transfers, afspraken en grote gelegenheden. Prijs vooraf bekend, eigen chauffeur."],
+ ["What is the Private driver service?","Your driver, your Mercedes, right on time: a discreet, polished service for your transfers, appointments and special occasions. Price known in advance, dedicated driver."],
+ "prive","pr2,pr3"],
+["pr2","prive","O","prestations services mise a disposition heure trajet evenement mariage diensten per uur huwelijk services hourly wedding event",
+ ["Quelles prestations propose le Chauffeur privé ?","Trajet simple (aéroport, gare, rendez-vous d'affaires — prix annoncé à l'avance) ; mise à disposition à l'heure (votre chauffeur reste avec vous, à partir de 2 h — tarif horaire) ; accueil avec pancarte ; événements & mariage (sur devis personnalisé)."],
+ ["Welke diensten biedt de Privéchauffeur?","Enkele rit (luchthaven, station, zakenafspraak — prijs vooraf meegedeeld); chauffeur per uur (blijft bij u, vanaf 2 u — uurtarief); ontvangst met naambord; evenementen & huwelijk (op offerte)."],
+ ["Which services does the Private driver offer?","Single trip (airport, station, business meeting — price given in advance); hourly hire (your driver stays with you, from 2 h — hourly rate); meet & greet with sign; events & weddings (custom quote)."],
+ "prive","pr1,pr5"],
+["pr3","prive","O","standards tenue chauffeur ponctuel discret propre non fumeur eau qualite standaarden quality standards dress",
+ ["Quels sont vos standards en Chauffeur privé ?","Le chauffeur : tenue sombre et soignée, ponctuel (présent avant l'heure), discret et courtois, aide avec vos bagages. Le véhicule : Mercedes noire récente, propre, confort et silence, non-fumeur. Le service : prix fixe annoncé avant réservation, suivi de votre vol ou train, attente incluse, eau offerte à bord."],
+ ["Wat zijn uw standaarden als privéchauffeur?","De chauffeur: donkere, verzorgde kledij, stipt (vóór het uur aanwezig), discreet en hoffelijk, helpt met uw bagage. De wagen: recente zwarte Mercedes, proper, comfortabel en stil, rookvrij. De service: vaste prijs vooraf, opvolging van uw vlucht of trein, wachttijd inbegrepen, gratis water aan boord."],
+ ["What are your Private driver standards?","The driver: dark, smart attire, punctual (there before the time), discreet and courteous, helps with your luggage. The car: recent black Mercedes, clean, comfortable and quiet, non-smoking. The service: fixed price given before booking, flight or train tracking, waiting time included, free water on board."],
+ "prive","pr1"],
+["pr4","prive","O","options extras siege rehausseur pancarte demande speciale fleurs boisson opties extra flowers drinks",
+ ["Quelles options pour le Chauffeur privé ?","Options à réserver à l'avance : siège bébé / enfant, rehausseur, accueil avec pancarte, demande spéciale (fleurs, boisson, arrêt… — sur devis). Les prix s'affichent dans l'écran Chauffeur privé."],
+ ["Welke opties voor de Privéchauffeur?","Opties om vooraf te reserveren: baby-/kinderzitje, zittingverhoger, ontvangst met naambord, speciale aanvraag (bloemen, drankje, stop… — op offerte). De prijzen staan in het Privéchauffeur-scherm."],
+ ["Which options for the Private driver?","Options to book in advance: baby / child seat, booster, meet & greet with sign, special request (flowers, drink, stop… — on quote). Prices are shown in the Private driver screen."],
+ "prive","v5,pr2"],
+["pr5","prive","O","reserver chauffeur prive comment etapes recapitulatif reserveren hoe book private driver how",
+ ["Comment réserver le Chauffeur privé ?","1) Choisissez votre prestation. 2) Indiquez le trajet et l'heure (adresses, date, passagers, bagages, souhaits). 3) Vérifiez le récapitulatif et le prix annoncé, puis confirmez. 4) Taxi Wal confirme et vous suit jusqu'à destination."],
+ ["Hoe reserveer ik de Privéchauffeur?","1) Kies uw dienst. 2) Vul rit en uur in (adressen, datum, passagiers, bagage, wensen). 3) Controleer het overzicht en de prijs, en bevestig. 4) Taxi Wal bevestigt en volgt u tot op de bestemming."],
+ ["How do I book the Private driver?","1) Choose your service. 2) Enter the trip and time (addresses, date, passengers, luggage, wishes). 3) Check the summary and the stated price, then confirm. 4) Taxi Wal confirms and follows you to your destination."],
+ "prive","pr2"],
+["pr6","prive","V","annulation gratuite chauffeur prive annuler mercedes gratis annuleren free cancellation private",
+ ["Peut-on annuler gratuitement un Chauffeur privé ?","Oui, l'annulation est gratuite jusqu'à un certain nombre d'heures avant la prise en charge : le délai exact est indiqué dans l'écran Chauffeur privé (« Nos standards »)."],
+ ["Kan ik een Privéchauffeur gratis annuleren?","Ja, gratis annuleren kan tot een bepaald aantal uren vóór het ophalen: de exacte termijn staat in het Privéchauffeur-scherm (« Onze standaarden »)."],
+ ["Can I cancel a Private driver for free?","Yes, cancellation is free up to a certain number of hours before pickup: the exact deadline is shown in the Private driver screen (« Our standards »)."],
+ "prive,conditions","a2"],
+["pr7","prive","O","passagers mercedes combien places maximum max mercedes plaatsen seats",
+ ["Combien de passagers dans la Mercedes ?","La Mercedes accueille jusqu'à 4 passagers. Pour plus, choisissez le van."],
+ ["Hoeveel passagiers in de Mercedes?","De Mercedes biedt plaats aan maximaal 4 passagiers. Voor meer kiest u het busje."],
+ ["How many passengers in the Mercedes?","The Mercedes seats up to 4 passengers. For more, choose the van."],
+ "prive","v3"],
+// ---------- SORTIES ----------
+["g1","sorties","O","sortie groupe excursion voyage van mer week end uitstap groepsreis reis trip group excursion outing seaside",
+ ["Organisez-vous des sorties de groupe ?","Oui : « Sorties & voyages » — excursions en van 7 places et voyage sur mesure. Inscrivez-vous à une sortie prévue ou demandez un voyage sur mesure."],
+ ["Organiseert u groepsuitstappen?","Ja: « Uitstappen & reizen » — uitstappen met een busje (7 plaatsen) en reis op maat. Schrijf u in voor een geplande uitstap of vraag een reis op maat aan."],
+ ["Do you organise group trips?","Yes: « Trips & travel » — excursions in a 7-seat van and tailor-made trips. Sign up for a scheduled trip or request a tailor-made one."],
+ "sorties","g2,g3"],
+["g2","sorties","O","inscrire inscription sortie places restantes complet inschrijven plaatsen sign up register seats",
+ ["Comment m'inscrire à une sortie ?","Ouvrez « Sorties & voyages », touchez « Je m'inscris », indiquez le nombre de personnes, l'adresse de prise en charge et votre téléphone. Taxi Wal vous confirme vos places très vite ; suivez-la dans « Mes réservations »."],
+ ["Hoe schrijf ik me in voor een uitstap?","Open « Uitstappen & reizen », tik op « Ik schrijf me in », vul het aantal personen, het ophaaladres en uw telefoon in. Taxi Wal bevestigt uw plaatsen snel; volg het in « Mijn reservaties »."],
+ ["How do I sign up for a trip?","Open « Trips & travel », tap « Sign up », enter the number of people, pickup address and phone. Taxi Wal confirms your seats very quickly; follow it in « My bookings »."],
+ "sorties","g1,g4"],
+["g3","sorties","O","sur mesure mariage week end destination groupe prix devis op maat huwelijk tailor made wedding custom",
+ ["Puis-je demander un voyage sur mesure ?","Oui : « ✨ Voyage sur mesure en van » — une destination, un week-end, un mariage, un aéroport en groupe ? Jusqu'à 7 personnes. Indiquez destination, dates et besoins, puis « Demander un prix »."],
+ ["Kan ik een reis op maat aanvragen?","Ja: « ✨ Reis op maat met een busje » — een bestemming, een weekend, een huwelijk, een luchthaven in groep? Tot 7 personen. Vul bestemming, data en wensen in, dan « Prijs aanvragen »."],
+ ["Can I request a tailor-made trip?","Yes: « ✨ Tailor-made van trip » — a destination, a weekend, a wedding, an airport as a group? Up to 7 people. Enter destination, dates and needs, then « Request a price »."],
+ "sorties","g1"],
+["g4","sorties","O","annuler inscription sortie annuleren inschrijving cancel trip sign up",
+ ["Puis-je annuler mon inscription à une sortie ?","Oui : dans « Sorties & voyages » → « Mes inscriptions », touchez « Annuler ma demande »."],
+ ["Kan ik mijn inschrijving annuleren?","Ja: in « Uitstappen & reizen » → « Mijn inschrijvingen », tik op « Aanvraag annuleren »."],
+ ["Can I cancel my trip sign-up?","Yes: in « Trips & travel » → « My sign-ups », tap « Cancel my request »."],
+ "sorties","g2"],
+["g5","sorties","O","prix sortie par personne payer sortie prijs per persoon price per person trip",
+ ["Combien coûte une sortie ?","Le prix par personne (aller-retour) et le nombre de places restantes sont affichés sur chaque sortie. Pour un voyage sur mesure, Taxi Wal vous envoie un prix rapidement."],
+ ["Hoeveel kost een uitstap?","De prijs per persoon (heen en terug) en het aantal resterende plaatsen staan bij elke uitstap. Voor een reis op maat stuurt Taxi Wal u snel een prijs."],
+ ["How much does a trip cost?","The price per person (return) and the seats left are shown on each trip. For a tailor-made trip, Taxi Wal sends you a price quickly."],
+ "sorties","g2"],
+// ---------- GUIDE ----------
+["gd1","guide","O","guide restaurant hotel sortie bar musee visiter ou manger gids eten restaurant hotel museum where eat",
+ ["Qu'est-ce que le Guide Taxi Wal ?","Restaurants, hôtels, sorties de Mons à Tournai et Charleroi. Cherchez une ville ou un lieu, puis « 🚖 Y aller en taxi »."],
+ ["Wat is de Taxi Wal-gids?","Restaurants, hotels, uitgaan van Bergen tot Doornik en Charleroi. Zoek een stad of plaats, dan « 🚖 Er met de taxi heen »."],
+ ["What is the Taxi Wal Guide?","Restaurants, hotels, nightlife from Mons to Tournai and Charleroi. Search a town or place, then « 🚖 Go there by taxi »."],
+ "guide","gd2"],
+["gd2","guide","O","guide reserver taxi vers lieu y aller planifier garder favori gids plannen go there plan save",
+ ["Comment aller à un lieu du Guide ?","Sur la fiche du lieu : « 🚖 Y aller en taxi », « 📅 Planifier » ou « ❤️ Garder » pour le retrouver dans « Mes lieux »."],
+ ["Hoe ga ik naar een plaats uit de gids?","Op de fiche: « 🚖 Er met de taxi heen », « 📅 Plannen » of « ❤️ Bewaren » om ze terug te vinden in « Mijn plaatsen »."],
+ ["How do I go to a place from the Guide?","On the place card: « 🚖 Go there by taxi », « 📅 Plan » or « ❤️ Save » to find it in « My places »."],
+ "guide","gd1"],
+["gd3","guide","O","partenaire guide etoile gastronomie partner gastronomie starred",
+ ["Que signifie « Partenaire Taxi Wal » dans le Guide ?","C'est un lieu partenaire de Taxi Wal, signalé par « ⭐ Partenaire Taxi Wal »."],
+ ["Wat betekent « Partner Taxi Wal » in de gids?","Het is een partnerzaak van Taxi Wal, aangeduid met « ⭐ Partner Taxi Wal »."],
+ ["What does « Taxi Wal partner » mean in the Guide?","It is a Taxi Wal partner venue, marked « ⭐ Taxi Wal partner »."],
+ "guide","gd1"],
+// ---------- SUIVI ----------
+["s1","suivi","O","suivre ma course statut etat ou en est confirmation volgen status track status where",
+ ["Comment suivre ma course ?","Dans l'onglet « Mes courses » : statut (en attente, prix proposé, confirmée…), puis l'heure d'arrivée estimée du chauffeur et sa position sur la carte."],
+ ["Hoe volg ik mijn rit?","In het tabblad « Mijn ritten »: status (in afwachting, prijs voorgesteld, bevestigd…), daarna de geschatte aankomsttijd van de chauffeur en zijn positie op de kaart."],
+ ["How do I track my ride?","In the « My rides » tab: status (pending, price proposed, confirmed…), then the driver's estimated arrival time and position on the map."],
+ "courses","s2,s3"],
+["s2","suivi","O","ou est le chauffeur carte position arrive dans combien minutes waar is chauffeur kaart where driver map eta",
+ ["Où est mon chauffeur ?","Quand il est en route, la carte de la course affiche « 🚖 Votre chauffeur arrive dans ≈ … min » et sa position sur la carte."],
+ ["Waar is mijn chauffeur?","Zodra hij onderweg is, toont de kaart van de rit de geschatte aankomsttijd en zijn positie op de kaart."],
+ ["Where is my driver?","When on the way, the ride card shows « 🚖 Your driver arrives in ≈ … min » and their position on the map."],
+ "courses","s3"],
+["s3","suivi","O","code chauffeur verifier bonne course securite code bevestigen verify driver code security",
+ ["À quoi sert le code affiché pour le chauffeur ?","Donnez ce code au chauffeur pour confirmer qu'il s'agit bien de votre course."],
+ ["Waarvoor dient de code voor de chauffeur?","Geef deze code aan de chauffeur om te bevestigen dat het wel degelijk om uw rit gaat."],
+ ["What is the code shown for the driver?","Give this code to the driver to confirm it is really your ride."],
+ "courses","s2"],
+["s4","suivi","O","notification alerte prevenu message prix recu melding notification alert",
+ ["Serai-je prévenu des étapes ?","Oui, par notification : prix proposé, acompte reçu / course confirmée, chauffeur assigné, chauffeur en route, course terminée."],
+ ["Word ik verwittigd van de stappen?","Ja, via meldingen: prijs voorgesteld, voorschot ontvangen / rit bevestigd, chauffeur toegewezen, chauffeur onderweg, rit beëindigd."],
+ ["Will I be notified of each step?","Yes, by notification: price proposed, deposit received / ride confirmed, driver assigned, driver on the way, ride completed."],
+ "courses","s1"],
+["s5","suivi","O","noter avis evaluation commentaire etoiles beoordelen review rate rating stars",
+ ["Puis-je noter ma course ?","Oui : après la course, « Comment s'est passée votre course ? » vous permet de donner une note et un commentaire (optionnel)."],
+ ["Kan ik mijn rit beoordelen?","Ja: na de rit kunt u een score en een (optionele) opmerking geven."],
+ ["Can I rate my ride?","Yes: after the ride, « How was your ride? » lets you give a rating and an (optional) comment."],
+ "courses","s1"],
+["s6","suivi","O","chauffeur m appelle telephone numero contact jour course belt telefoon driver call phone",
+ ["Le chauffeur va-t-il m'appeler ?","Le chauffeur vous appelle au numéro indiqué le jour de la course. Vérifiez qu'il est correct dans votre profil."],
+ ["Belt de chauffeur mij?","De chauffeur belt u op het opgegeven nummer op de dag van de rit. Controleer het in uw profiel."],
+ ["Will the driver call me?","The driver calls you on the number given on the day of the ride. Check it is correct in your profile."],
+ "profil","s2"],
+["s7","suivi","C","objet perdu oublie sac telephone voiture verloren vergeten lost item forgot",
+ ["J'ai oublié un objet dans le taxi.",""],["Ik heb iets vergeten in de taxi.",""],["I left something in the taxi.",""],"centrale","c1"],
+["s8","suivi","C","plainte reclamation probleme chauffeur insatisfait klacht probleem complaint problem unhappy",
+ ["Je souhaite faire une réclamation.",""],["Ik wil een klacht indienen.",""],["I want to make a complaint.",""],"centrale","s5"],
+// ---------- COMPTE ----------
+["c1","compte","O","code email connexion pas recu spam login mail niet ontvangen code not received sign in",
+ ["Je n'ai pas reçu le code de connexion.","Regardez dans vos spams / courrier indésirable : l'e-mail « Ton code Taxi Wal » vient de Taxi Wal. Vous pouvez aussi toucher « 🔁 Renvoyer le code » et utiliser le DERNIER code reçu."],
+ ["Ik heb de inlogcode niet ontvangen.","Kijk in uw spam / ongewenste e-mail: de mail « Ton code Taxi Wal » komt van Taxi Wal. U kunt ook « Code opnieuw verzenden » kiezen en de LAATSTE code gebruiken."],
+ ["I didn't receive the login code.","Check your spam / junk folder: the e-mail « Ton code Taxi Wal » comes from Taxi Wal. You can also tap « Resend code » and use the LATEST code received."],
+ "","c2"],
+["c2","compte","O","connexion compte creer inscription mot de passe login account aanmelden registreren sign up account password",
+ ["Comment me connecter / créer un compte ?","Entrez votre adresse e-mail : vous recevez un code à 6 chiffres par e-mail. Tapez-le, puis indiquez votre nom et votre téléphone."],
+ ["Hoe meld ik me aan / maak ik een account?","Vul uw e-mailadres in: u krijgt een code van 6 cijfers per e-mail. Typ die in en vul daarna uw naam en telefoon in."],
+ ["How do I sign in / create an account?","Enter your e-mail address: you receive a 6-digit code by e-mail. Type it in, then enter your name and phone."],
+ "","c1"],
+["c3","compte","O","langue francais neerlandais anglais changer taal nederlands engels language english dutch",
+ ["Comment changer la langue ?","Avec le sélecteur 🇫🇷 FR / 🇳🇱 NL / 🇬🇧 EN en haut de l'écran, ou dans votre profil."],
+ ["Hoe verander ik de taal?","Met de keuzelijst 🇫🇷 FR / 🇳🇱 NL / 🇬🇧 EN bovenaan, of in uw profiel."],
+ ["How do I change the language?","With the 🇫🇷 FR / 🇳🇱 NL / 🇬🇧 EN selector at the top of the screen, or in your profile."],
+ "profil",""],
+["c4","compte","O","installer application telephone ecran accueil telecharger app installeren download install app home screen",
+ ["Comment installer l'application ?","Touchez « 📲 Installer l'application » quand le bouton apparaît."],
+ ["Hoe installeer ik de app?","Tik op « 📲 De app installeren » als de knop verschijnt."],
+ ["How do I install the app?","Tap « 📲 Install the app » when the button appears."],
+ "",""],
+["c5","compte","O","supprimer compte donnees effacer rgpd account verwijderen gegevens delete account data gdpr",
+ ["Comment supprimer mon compte ?","Profil → « 🗑️ Supprimer mon compte » : votre compte, vos adresses favorites et vos données personnelles sont effacés ; vos demandes en attente sont annulées. Action irréversible."],
+ ["Hoe verwijder ik mijn account?","Profiel → « 🗑️ Mijn account verwijderen »: uw account, favoriete adressen en persoonsgegevens worden gewist; openstaande aanvragen worden geannuleerd. Onomkeerbaar."],
+ ["How do I delete my account?","Profile → « 🗑️ Delete my account »: your account, favourite addresses and personal data are erased; pending requests are cancelled. Irreversible."],
+ "profil",""],
+["c6","compte","O","telephone nom modifier profil changer numero telefoon naam wijzigen profiel phone name edit profile",
+ ["Comment modifier mon nom ou mon téléphone ?","Dans l'onglet « Profil »."],
+ ["Hoe wijzig ik mijn naam of telefoon?","In het tabblad « Profiel »."],
+ ["How do I change my name or phone?","In the « Profile » tab."],
+ "profil","s6"],
+["c7","compte","O","localisation gps iphone autoriser position precise locatie toestaan location allow precise",
+ ["La localisation ne marche pas (iPhone) ?","iPhone : Réglages > Confidentialité > Service de localisation > Safari : « Lorsque l'app est active » + Position exacte. Sinon, tapez l'adresse."],
+ ["Locatie werkt niet (iPhone)?","iPhone: Instellingen > Privacy > Locatievoorzieningen > Safari: « Bij gebruik van app » + Exacte locatie. Anders typt u het adres."],
+ ["Location not working (iPhone)?","iPhone: Settings > Privacy > Location Services > Safari: « While using the app » + Precise location. Otherwise type the address."],
+ "","r9"],
+["c8","compte","O","historique anciennes courses agenda calendrier geschiedenis history past rides calendar",
+ ["Où voir mes anciennes courses ?","Dans « Mes courses » et dans l'onglet « Agenda » (calendrier de vos courses)."],
+ ["Waar zie ik mijn vorige ritten?","In « Mijn ritten » en in het tabblad « Agenda »."],
+ ["Where can I see my past rides?","In « My rides » and in the « Agenda » tab."],
+ "courses",""],
+// ---------- FACTURES ----------
+["f1","fact","O","facture recu ticket justificatif note de frais factuur bon invoice receipt",
+ ["Comment obtenir une facture ?","Menu ☰ → « 🧾 Demander une facture » (ou onglet « Facture »). Choisissez la ou les courses, envoyez la demande : vous êtes prévenu dès que la facture est disponible dans l'application."],
+ ["Hoe krijg ik een factuur?","Menu ☰ → « 🧾 Factuur aanvragen » (of tabblad « Factuur »). Kies de rit(ten) en verstuur: u wordt verwittigd zodra de factuur in de app staat."],
+ ["How do I get an invoice?","Menu ☰ → « 🧾 Request an invoice » (or « Invoice » tab). Choose the ride(s), send the request: you're notified as soon as the invoice is available in the app."],
+ "facture","f2,f3"],
+["f2","fact","O","societe entreprise tva bce peppol facture au nom firma btw bedrijf company vat business",
+ ["Puis-je avoir une facture au nom de ma société ?","Oui : enregistrez votre société (« 🏢 Mes sociétés ») avec n° de TVA et adresse, puis cochez « 🏢 Facturer à une société » en réservant."],
+ ["Kan ik een factuur op naam van mijn bedrijf krijgen?","Ja: registreer uw bedrijf (« 🏢 Mijn bedrijven ») met btw-nummer en adres, en vink « 🏢 Factureren aan een bedrijf » aan bij het reserveren."],
+ ["Can I get an invoice in my company's name?","Yes: register your company (« 🏢 My companies ») with VAT number and address, then tick « 🏢 Invoice a company » when booking."],
+ "facture","f1"],
+["f3","fact","O","imprimer partager pdf lien facture afdrukken delen print share link",
+ ["Comment imprimer ou partager ma facture ?","Utilisez le bouton Partager → Imprimer de votre téléphone. Le lien de la facture est valable 1 heure."],
+ ["Hoe druk ik mijn factuur af of deel ik ze?","Gebruik de knop Delen → Afdrukken van uw telefoon. De link naar de factuur is 1 uur geldig."],
+ ["How do I print or share my invoice?","Use your phone's Share → Print button. The invoice link is valid for 1 hour."],
+ "facture","f1"],
+// ---------- CONTACT ----------
+["k1","contact","O","contacter centrale parler humain appeler telephone whatsapp email joindre contact bellen spreken call phone talk human",
+ ["Comment contacter Taxi Wal ?","Écrivez-nous dans l'onglet « 💬 Messages » : Taxi Wal vous répond directement dans l'application. Urgence : 📞 0495 35 35 94."],
+ ["Hoe contacteer ik Taxi Wal?","Schrijf ons in het tabblad « 💬 Berichten »: Taxi Wal antwoordt u rechtstreeks in de app. Dringend: 📞 0495 35 35 94."],
+ ["How do I contact Taxi Wal?","Write to us in the « 💬 Messages » tab: Taxi Wal answers you directly in the app. Urgent: 📞 0495 35 35 94."],
+ "centrale","k2"],
+["k2","contact","O","chat ferme messages bloque impossible ecrire chat gesloten closed cannot write",
+ ["Le chat est fermé, pourquoi ?","Le chat s'ouvre pendant une réservation en cours. Faites une nouvelle réservation : le chat se rouvrira automatiquement. Urgence : 📞 0495 35 35 94."],
+ ["De chat is gesloten, waarom?","De chat is open tijdens een lopende reservering. Maak een nieuwe reservering: de chat gaat dan automatisch weer open. Dringend: 📞 0495 35 35 94."],
+ ["The chat is closed, why?","The chat opens during an ongoing booking. Make a new booking: the chat will reopen automatically. Urgent: 📞 0495 35 35 94."],
+ "reserver","k1"],
+["k3","contact","O","site web internet taxiwal website",
+ ["Avez-vous un site internet ?","Oui : « 🌐 Visiter le site Taxi Wal » dans votre profil."],
+ ["Hebt u een website?","Ja: « 🌐 Bezoek de website van Taxi Wal » in uw profiel."],
+ ["Do you have a website?","Yes: « 🌐 Visit the Taxi Wal website » in your profile."],
+ "profil",""],
+["k4","contact","O","region ou etes vous base mons borinage boussu waar regio where based region",
+ ["Dans quelle région êtes-vous ?","Région Mons-Borinage · gares & aéroports."],
+ ["In welke regio bent u actief?","Regio Mons-Borinage · stations & luchthavens."],
+ ["Which region are you in?","Mons-Borinage region · stations & airports."],
+ "","e1,e6"],
+["k5","contact","C","emploi travailler chauffeur recrutement job devenir chauffeur werk vacature job work become driver",
+ ["Comment devenir chauffeur chez Taxi Wal ?",""],["Hoe word ik chauffeur bij Taxi Wal?",""],["How do I become a Taxi Wal driver?",""],"centrale",""],
+["k6","contact","C","colis livraison paquet courses document pakket levering parcel delivery",
+ ["Transportez-vous des colis ?",""],["Vervoert u pakketten?",""],["Do you deliver parcels?",""],"centrale",""],
+["k7","contact","C","wifi chargeur telephone usb oplader charger",
+ ["Y a-t-il un chargeur ou le wifi à bord ?",""],["Is er een lader of wifi aan boord?",""],["Is there a charger or wifi on board?",""],"centrale","pr3"],
+["k8","contact","C","mineur enfant seul ado minderjarig kind alleen child alone minor",
+ ["Un enfant peut-il voyager seul ?",""],["Mag een kind alleen reizen?",""],["Can a child travel alone?",""],"centrale",""],
+["k9","contact","C","tarif fixe forfait prix aeroport combien zaventem charleroi vaste prijs airport fixed price",
+ ["Quel est le prix fixe pour l'aéroport ?",""],["Wat is de vaste prijs naar de luchthaven?",""],["What is the fixed airport price?",""],"centrale,reserver","p1,e1"],
+["k10","contact","C","carte bancaire dans la voiture terminal visa mastercard payer carte chauffeur kaart in de wagen card in car",
+ ["Le chauffeur a-t-il un terminal de paiement par carte ?",""],["Heeft de chauffeur een kaartterminal?",""],["Does the driver have a card terminal?",""],"centrale","p2"]
+];
+
+// ===== Assistant « Questions ? Demandez-moi » — 100 % local (aucune IA externe, rien envoyé) =====
+(function () {
+  "use strict";
+  var $ = function (id) { return document.getElementById(id); };
+  var L = function () { return (typeof LANG !== "undefined" && (LANG === "nl" || LANG === "en")) ? LANG : "fr"; };
+  var LI = function () { return { fr: 0, nl: 1, en: 2 }[L()]; };
+  var E = function (s) { return String(s == null ? "" : s).replace(/[&<>"']/g, function (c) { return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]; }); };
+  var UI = {
+    fab: ["💬 Questions ? Demandez-moi", "💬 Vragen? Vraag het mij", "💬 Questions? Ask me"],
+    fabC: ["Questions ?", "Vragen?", "Questions?"],
+    titre: ["💬 Questions ? Demandez-moi", "💬 Vragen? Vraag het mij", "💬 Questions? Ask me"],
+    sous: ["Réponses immédiates · fonctionne sans connexion", "Directe antwoorden · werkt zonder verbinding", "Instant answers · works offline"],
+    bonjour: ["Bonjour 👋 Posez votre question (réservation, paiement, annulation, aéroport…) ou touchez une question fréquente.", "Hallo 👋 Stel uw vraag (reservering, betaling, annulering, luchthaven…) of tik op een veelgestelde vraag.", "Hello 👋 Ask your question (booking, payment, cancellation, airport…) or tap a frequent question."],
+    ph: ["Écrivez votre question…", "Typ uw vraag…", "Type your question…"],
+    env: ["Envoyer", "Verzenden", "Send"],
+    fermer: ["Fermer", "Sluiten", "Close"],
+    aussi: ["Questions liées :", "Gerelateerde vragen:", "Related questions:"],
+    rien: ["Je n'ai pas de réponse sûre à cette question. Je transmets votre question à la centrale : elle vous répond rapidement.", "Ik heb hier geen zeker antwoord op. Ik geef uw vraag door aan de centrale: ze antwoordt u snel.", "I don't have a reliable answer to that. I'll pass your question on to dispatch: they will answer you quickly."],
+    transmettre: ["📨 Transmettre à la centrale", "📨 Doorsturen naar de centrale", "📨 Send to dispatch"],
+    peutEtre: ["Vouliez-vous dire :", "Bedoelde u:", "Did you mean:"],
+    menu: ["💬 Questions ? Demandez-moi", "💬 Vragen? Vraag het mij", "💬 Questions? Ask me"],
+    urgence: ["Urgence : 📞 0495 35 35 94", "Dringend: 📞 0495 35 35 94", "Urgent: 📞 0495 35 35 94"]
+  };
+  var ACT = {
+    reserver: ["🚖 Réserver maintenant", "🚖 Nu reserveren", "🚖 Book now"],
+    guide: ["🍽️ Voir le Guide", "🍽️ Gids bekijken", "🍽️ See the Guide"],
+    sorties: ["🚐 Sorties de groupe", "🚐 Groepsuitstappen", "🚐 Group trips"],
+    prive: ["🖤 Chauffeur privé", "🖤 Privéchauffeur", "🖤 Private driver"],
+    centrale: ["💬 Contacter la centrale", "💬 Contact centrale", "💬 Contact dispatch"],
+    conditions: ["📄 Voir les conditions", "📄 Voorwaarden bekijken", "📄 See the terms"],
+    courses: ["📋 Mes courses", "📋 Mijn ritten", "📋 My rides"],
+    facture: ["🧾 Factures", "🧾 Facturen", "🧾 Invoices"],
+    profil: ["👤 Mon profil", "👤 Mijn profiel", "👤 My profile"]
+  };
+  var POPULAIRES = ["r1", "p1", "a2", "e1", "pr1", "k1"];
+  var u = function (k) { return UI[k][LI()]; };
+
+  // ---------- Normalisation & recherche floue ----------
+  var STOP = " le la les un une des de du d l a au aux et ou en pour par sur dans avec est ce que qui quoi je j me m mon ma mes vous votre vos il elle on y ne pas plus faut peut puis-je puis comment quel quelle quels quelles est-ce t s n c qu se sa son ses nous de het een en of in op met voor van te ik mijn u uw is wat hoe kan ik mag er zijn ben the a an and or of to in on for with is are do does can i my you your it what how which be my me ";
+  var SYN = { // variantes → forme canonique
+    taxi: "taxi", cab: "taxi", uber: "taxi", voiture: "vehicule", auto: "vehicule", wagen: "vehicule", car: "vehicule", vehicle: "vehicule", voertuig: "vehicule",
+    reservation: "reserver", reserve: "reserver", booker: "reserver", book: "reserver", booking: "reserver", reserveren: "reserver", reservering: "reserver", commander: "reserver", bestellen: "reserver",
+    tarif: "prix", tarifs: "prix", cout: "prix", coute: "prix", couter: "prix", prijs: "prix", price: "prix", cost: "prix", kost: "prix", fare: "prix", euros: "prix", euro: "prix",
+    payer: "paiement", paye: "paiement", payement: "paiement", betalen: "paiement", betaling: "paiement", pay: "paiement", payment: "paiement", betaald: "paiement", paid: "paiement",
+    annuler: "annulation", annule: "annulation", annuleren: "annulation", annulering: "annulation", cancel: "annulation", cancellation: "annulation", cancelled: "annulation",
+    rembourser: "remboursement", rembourse: "remboursement", terugbetaling: "remboursement", refund: "remboursement", refunded: "remboursement",
+    aeroport: "aeroport", aeroports: "aeroport", airport: "aeroport", luchthaven: "aeroport", vliegveld: "aeroport", zaventem: "aeroport", charleroi: "aeroport", avion: "aeroport", vol: "vol", flight: "vol", vlucht: "vol",
+    valise: "bagage", valises: "bagage", bagages: "bagage", luggage: "bagage", suitcase: "bagage", koffer: "bagage", koffers: "bagage", bags: "bagage",
+    chien: "animal", chat: "chat", hond: "animal", dog: "animal", pet: "animal", pets: "animal", huisdier: "animal", animaux: "animal",
+    acompte: "acompte", voorschot: "acompte", deposit: "acompte", avance: "acompte",
+    facture: "facture", factuur: "facture", invoice: "facture", receipt: "facture",
+    chauffeur: "chauffeur", driver: "chauffeur", bestuurder: "chauffeur",
+    especes: "cash", liquide: "cash", contant: "cash",
+    mercedes: "prive", privechauffeur: "prive", private: "prive", prestige: "prive", vtc: "prive", luxe: "prive",
+    sortie: "sortie", sorties: "sortie", excursion: "sortie", uitstap: "sortie", trip: "sortie", voyage: "sortie", reis: "sortie",
+    gids: "guide", restaurant: "guide", restaurants: "guide", hotel: "guide", hotels: "guide",
+    centrale: "contact", contacter: "contact", appeler: "contact", telephone: "contact", bellen: "contact", call: "contact", phone: "contact", whatsapp: "contact",
+    enfant: "enfant", bebe: "enfant", kind: "enfant", baby: "enfant", child: "enfant", siege: "siege", zitje: "siege", seat: "siege",
+    nuit: "nuit", nacht: "nuit", night: "nuit", retard: "retard", late: "retard", laat: "retard", vertraging: "retard", delay: "retard", delayed: "retard"
+  };
+  function norm(s) { return String(s || "").toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "").replace(/['’`-]/g, " ").replace(/[^a-z0-9 ]+/g, " ").replace(/\s+/g, " ").trim(); }
+  function racine(w) { if (w.length > 5) w = w.replace(/(ements|ement|ations|ation|eurs|eur|ees|ee|es|s|e)$/, ""); return w; }
+  function jetons(s) { return norm(s).split(" ").filter(function (w) { return w && STOP.indexOf(" " + w + " ") < 0 && (w.length > 1 || /\d/.test(w)); }).map(function (w) { return SYN[w] || racine(w); }); }
+  function lev1(a, b) { // distance d'édition ≤ 1 ?
+    if (a === b) return true; var la = a.length, lb = b.length; if (Math.abs(la - lb) > 1) return false;
+    var i = 0, j = 0, d = 0; while (i < la && j < lb) { if (a[i] === b[j]) { i++; j++; continue; } if (++d > 1) return false; if (la > lb) i++; else if (lb > la) j++; else { i++; j++; } }
+    return d + (la - i) + (lb - j) <= 1;
+  }
+  var INDEX = null, IDF = function () { return 1; };
+  function indexer() {
+    if (INDEX) return INDEX;
+    INDEX = TWA_DATA.map(function (r) {
+      var kw = {}, qw = {};
+      jetons(r[3]).forEach(function (w) { kw[w] = 1; });
+      [r[4][0], r[5][0], r[6][0]].forEach(function (q) { jetons(q).forEach(function (w) { qw[w] = 1; }); });
+      return { r: r, kw: Object.keys(kw), qw: Object.keys(qw) };
+    });
+    var df = {}; INDEX.forEach(function (x) { var vu = {}; x.kw.concat(x.qw).forEach(function (w) { if (!vu[w]) { vu[w] = 1; df[w] = (df[w] || 0) + 1; } }); });
+    IDF = function (w) { return Math.log((INDEX.length + 1) / ((df[w] || 0) + 1)) / 1.6 + 0.4; };
+    return INDEX;
+  }
+  function score(q) {
+    var tq = jetons(q); if (!tq.length) return [];
+    return indexer().map(function (x) {
+      var s = 0;
+      tq.forEach(function (w) {
+        var best = 0;
+        [[x.kw, 3], [x.qw, 2]].forEach(function (p) {
+          p[0].forEach(function (k) {
+            var v = 0;
+            if (k === w) v = p[1];
+            else if (w.length >= 4 && k.length >= 4 && (k.indexOf(w) === 0 || w.indexOf(k) === 0)) v = p[1] * 0.7;
+            else if (w.length >= 5 && k.length >= 5 && lev1(w, k)) v = p[1] * 0.6;
+            v *= IDF(k); if (v > best) best = v;
+          });
+        });
+        s += best;
+      });
+      return { r: x.r, s: s / Math.sqrt(tq.length) };
+    }).filter(function (x) { return x.s > 0; }).sort(function (a, b) { return b.s - a.s; });
+  }
+  var parId = function (id) { for (var i = 0; i < TWA_DATA.length; i++) if (TWA_DATA[i][0] === id) return TWA_DATA[i]; return null; };
+  var qDe = function (r) { return r[4 + LI()][0]; };
+  var aDe = function (r) { var a = r[4 + LI()][1]; return a || TWA_CENTRALE[LI()]; };
+
+  // ---------- Actions ----------
+  function clic(sel) { var b = document.querySelector(sel); if (b) { b.click(); return true; } return false; }
+  function fermerMenu() { var m = $("menu-client-deroulant"); if (m) m.style.display = "none"; }
+  function action(a, texte) {
+    fermer(); fermerMenu();
+    if (a === "reserver") { clic('nav.onglets button[data-onglet="reserver"]'); setTimeout(function () { var z = $("qr-depart") || $("input-depart"); if (z) { z.scrollIntoView({ behavior: "smooth", block: "center" }); try { z.focus({ preventScroll: true }); } catch (x) {} } }, 120); }
+    else if (a === "guide") { clic('nav.onglets button[data-onglet="reserver"]'); clic("#btn-menu-guide") || clic('#twg-carte [data-tuile]'); }
+    else if (a === "sorties") { clic('nav.onglets button[data-onglet="reserver"]'); clic("#twsv-carte"); }
+    else if (a === "prive") { if (typeof window.__twOuvrirChauffeurPrive === "function") window.__twOuvrirChauffeurPrive(); else clic("#cpm-carte"); }
+    else if (a === "conditions") { if (typeof ouvrirConditionsPaiement === "function") ouvrirConditionsPaiement(); }
+    else if (a === "courses") clic('nav.onglets button[data-onglet="mes-courses"]');
+    else if (a === "facture") clic('nav.onglets button[data-onglet="facture"]');
+    else if (a === "profil") clic('nav.onglets button[data-onglet="profil"]');
+    else if (a === "centrale") {
+      var p = (typeof window.ouvrirChatClient === "function") ? window.ouvrirChatClient(null) : Promise.resolve(clic('nav.onglets button[data-onglet="messages"]'));
+      Promise.resolve(p).catch(function () {}).then(function () {
+        setTimeout(function () {
+          var ta = $("chat-texte"), comp = $("chat-composer");
+          if (texte && ta && (!comp || comp.style.display !== "none")) { ta.value = texte; try { ta.dispatchEvent(new Event("input")); ta.focus(); } catch (x) {} }
+        }, 250);
+      });
+    }
+  }
+
+  // ---------- Interface ----------
+  var dernierFocus = null, dernierTexte = "";
+  function construire() {
+    if ($("twa")) return;
+    var o = document.createElement("div"); o.id = "twa"; o.hidden = true;
+    o.innerHTML = '<div class="twa-fond" data-twa-x></div><section class="twa-sheet" role="dialog" aria-modal="true" aria-labelledby="twa-t">'
+      + '<div class="twa-h"><div><h2 id="twa-t"></h2><small id="twa-s"></small></div><button type="button" class="twa-x" data-twa-x id="twa-x">✕</button></div>'
+      + '<div class="twa-log" id="twa-log" role="log" aria-live="polite"></div>'
+      + '<form class="twa-f" id="twa-f" autocomplete="off"><input id="twa-q" type="text" maxlength="200" enterkeyhint="send"><button type="submit" id="twa-env">➤</button></form></section>';
+    document.body.appendChild(o);
+    o.addEventListener("click", function (ev) {
+      var b = ev.target.closest("[data-twa-x],[data-twa-q],[data-twa-a]"); if (!b) return;
+      if (b.hasAttribute("data-twa-x")) fermer();
+      else if (b.hasAttribute("data-twa-q")) { var r = parId(b.getAttribute("data-twa-q")); if (r) { bulle("moi", E(qDe(r))); repondre(r); } }
+      else action(b.getAttribute("data-twa-a"), b.getAttribute("data-twa-txt") || "");
+    });
+    $("twa-f").addEventListener("submit", function (ev) { ev.preventDefault(); var q = $("twa-q").value.trim(); if (!q) return; $("twa-q").value = ""; demander(q); });
+    o.addEventListener("keydown", function (ev) {
+      if (ev.key === "Escape") { ev.preventDefault(); fermer(); }
+      else if (ev.key === "Tab") { var f = o.querySelectorAll("button,input"), a = f[0], z = f[f.length - 1]; if (ev.shiftKey && document.activeElement === a) { ev.preventDefault(); z.focus(); } else if (!ev.shiftKey && document.activeElement === z) { ev.preventDefault(); a.focus(); } }
+    });
+  }
+  function textes() {
+    if (!$("twa")) return;
+    $("twa-t").textContent = u("titre"); $("twa-s").textContent = u("sous"); $("twa-q").placeholder = u("ph");
+    $("twa-q").setAttribute("aria-label", u("ph")); $("twa-env").setAttribute("aria-label", u("env")); $("twa-x").setAttribute("aria-label", u("fermer"));
+  }
+  function bulle(qui, html) {
+    var d = document.createElement("div"); d.className = "twa-b twa-" + qui; d.innerHTML = html;
+    var log = $("twa-log"); log.appendChild(d); log.scrollTop = log.scrollHeight; return d;
+  }
+  function puces(ids) { return ids.length ? '<div class="twa-puces">' + ids.map(function (id) { var r = parId(id); return r ? '<button type="button" data-twa-q="' + E(id) + '">' + E(qDe(r)) + '</button>' : ""; }).join("") + '</div>' : ""; }
+  function boutons(acts, txt) {
+    return acts.length ? '<div class="twa-acts">' + acts.map(function (a) { return ACT[a] ? '<button type="button" data-twa-a="' + a + '"' + (a === "centrale" && txt ? ' data-twa-txt="' + E(txt) + '"' : "") + '>' + E(ACT[a][LI()]) + '</button>' : ""; }).join("") + '</div>' : "";
+  }
+  function repondre(r, suggestions) {
+    var acts = (r[7] || "").split(",").filter(Boolean);
+    if (r[2] === "C" && acts.indexOf("centrale") < 0) acts.unshift("centrale");
+    var lies = (r[8] || "").split(",").filter(Boolean);
+    (suggestions || []).forEach(function (id) { if (lies.indexOf(id) < 0 && id !== r[0]) lies.push(id); });
+    lies = lies.filter(function (id) { return id !== r[0]; }).slice(0, 3);
+    var txt = r[2] === "C" ? qDe(r) : "";
+    bulle("bot", '<p>' + E(aDe(r)) + '</p>' + boutons(acts, txt) + (lies.length ? '<div class="twa-lab">' + E(u("aussi")) + '</div>' + puces(lies) : ""));
+  }
+  function demander(q) {
+    dernierTexte = q; bulle("moi", E(q));
+    var res = score(q), top = res[0];
+    if (top && (top.s >= 5.5 || (top.s >= 4.5 && (!res[1] || top.s >= res[1].s * 1.12)))) { repondre(top.r, res.slice(1, 4).filter(function (x) { return x.s >= 3.5; }).map(function (x) { return x.r[0]; })); return; }
+    if (top && top.s >= 3.5) { bulle("bot", '<p>' + E(u("peutEtre")) + '</p>' + puces(res.slice(0, 3).map(function (x) { return x.r[0]; })) + '<p class="twa-pt">' + E(u("rien")) + '</p>' + boutons(["centrale"], q)); return; }
+    bulle("bot", '<p>' + E(u("rien")) + '</p>' + boutons(["centrale"], q) + '<p class="twa-pt">' + E(u("urgence")) + '</p>');
+  }
+  function ouvrir() {
+    construire(); fermerMenu(); textes();
+    var o = $("twa"); dernierFocus = document.activeElement;
+    if (!$("twa-log").children.length) bulle("bot", '<p>' + E(u("bonjour")) + '</p>' + puces(POPULAIRES));
+    o.hidden = false; document.documentElement.style.overflow = "hidden";
+    setTimeout(function () { var q = $("twa-q"); if (q) q.focus(); }, 60);
+  }
+  function fermer() {
+    var o = $("twa"); if (!o || o.hidden) return;
+    o.hidden = true; document.documentElement.style.overflow = "";
+    try { if (dernierFocus && dernierFocus.focus) dernierFocus.focus(); } catch (x) {}
+  }
+  window.twAssistantOuvrir = ouvrir;
+
+  // ---------- Points d'entrée : bouton flottant + menu ☰ ----------
+  function majEntrees() {
+    var f = $("twa-fab"); if (f) { f.innerHTML = '<span class="twa-fl">' + E(u("fab")) + '</span><span class="twa-fc">' + E(u("fabC")) + '</span>'; f.setAttribute("aria-label", u("fab")); }
+    var m = $("btn-menu-assistant"); if (m) m.textContent = u("menu");
+    if ($("twa") && !$("twa").hidden) { textes(); $("twa-log").innerHTML = ""; bulle("bot", '<p>' + E(u("bonjour")) + '</p>' + puces(POPULAIRES)); }
+    else if ($("twa")) $("twa-log").innerHTML = "";
+  }
+  function visibilite() {
+    var f = $("twa-fab"), ep = $("ecran-principal"), sr = $("section-reserver");
+    if (f) f.hidden = !(ep && ep.style.display !== "none" && sr && sr.classList.contains("visible"));
+  }
+  function installer() {
+    if (!$("twa-fab")) {
+      var f = document.createElement("button"); f.type = "button"; f.id = "twa-fab"; f.hidden = true;
+      f.addEventListener("click", ouvrir); document.body.appendChild(f);
+    }
+    var menu = $("menu-client-deroulant");
+    if (menu && !$("btn-menu-assistant")) {
+      var b = document.createElement("button"); b.type = "button"; b.id = "btn-menu-assistant";
+      b.style.cssText = "width:100%; padding:12px 16px; background:transparent; border:none; border-bottom:1px solid #eee; color:var(--blanc); font-weight:600; text-align:left; cursor:pointer;";
+      b.addEventListener("click", function (ev) { ev.stopPropagation(); ouvrir(); });
+      menu.insertBefore(b, menu.firstChild);
+    }
+    majEntrees(); visibilite();
+    var ep = $("ecran-principal"), sr = $("section-reserver");
+    if (window.MutationObserver) { var mo = new MutationObserver(visibilite); if (ep) mo.observe(ep, { attributes: true, attributeFilter: ["style"] }); if (sr) mo.observe(sr, { attributes: true, attributeFilter: ["class"] }); }
+  }
+  if (window.__hooksLangue) window.__hooksLangue.push(majEntrees);
+  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", installer); else installer();
+
+  // ---------- Carte « Chauffeur privé » visible sur l'écran principal, juste au-dessus du Guide ----------
+  var essais = 0;
+  (function placerCpm() {
+    var c = $("cpm-carte"), g = $("twg-carte");
+    if (c && g && g.parentNode) { if (c.nextSibling !== g) g.parentNode.insertBefore(c, g); return; }
+    if (++essais < 20) setTimeout(placerCpm, 300);
+  })();
+  // Compteur 1/n de la galerie Mercedes (événement scroll capturé, sans écouteur par image)
+  document.addEventListener("scroll", function (ev) {
+    var g = ev.target; if (!g || !g.classList || !g.classList.contains("cpm-gal-p")) return;
+    clearTimeout(g._t); g._t = setTimeout(function () { var n = g.parentNode.querySelector(".cpm-gal-n"); if (n) n.textContent = (Math.round(g.scrollLeft / (g.clientWidth || 1)) + 1) + "/" + g.children.length; }, 60);
+  }, true);
+})();
+
+// ===== Aperçu « Sorties & voyages » sur l'écran principal (1 appel, pas de polling) =====
+(function () {
+  "use strict";
+  var $ = function (id) { return document.getElementById(id); };
+  var LI = function () { return { fr: 0, nl: 1, en: 2 }[(typeof LANG !== "undefined" && LANG) || "fr"] || 0; };
+  var E = function (s) { return String(s == null ? "" : s).replace(/[&<>"']/g, function (c) { return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]; }); };
+  var T = {
+    titre: ["🚐 Sorties & voyages", "🚐 Uitstappen & reizen", "🚐 Trips & travel"],
+    sous: ["Prochaines sorties en van 7 places", "Volgende uitstappen met busje (7 plaatsen)", "Upcoming trips in our 7-seat van"],
+    tout: ["Voir tout", "Alles bekijken", "See all"],
+    mesure: ["✨ Voyage sur mesure en van", "✨ Reis op maat met busje", "✨ Tailor-made van trip"],
+    vide: ["Prochaines sorties bientôt — demandez un voyage sur mesure", "Binnenkort nieuwe uitstappen — vraag een reis op maat aan", "New trips coming soon — request a tailor-made trip"],
+    aller: ["Aller", "Heen", "Out"], retour: ["Retour", "Terug", "Back"],
+    pp: ["{p} / personne", "{p} / persoon", "{p} / person"],
+    places: ["{n} place(s) disponible(s)", "{n} plaats(en) beschikbaar", "{n} seat(s) available"],
+    complet: ["Complet", "Volzet", "Full"],
+    inscrire: ["Je m'inscris", "Ik schrijf me in", "Sign up"],
+    charg: ["Chargement…", "Laden…", "Loading…"]
+  };
+  var tx = function (k, v) { var s = T[k][LI()]; if (v) s = s.replace(/\{(\w+)\}/g, function (m, x) { return v[x] != null ? v[x] : m; }); return s; };
+  var liste = null, dernier = 0, enCours = false;
+  var dt = function (v) { try { return new Date(v).toLocaleString(typeof LOCALE === "function" ? LOCALE() : "fr-BE", { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }); } catch (x) { return ""; } };
+  var eur = function (n) { return typeof fmtEurC === "function" ? fmtEurC(n) : String(n) + " €"; };
+  function extrait(s) { s = String(s || "").replace(/\s+/g, " ").trim(); return s.length > 110 ? s.slice(0, 107).replace(/\s+\S*$/, "") + "…" : s; }
+  function rendre() {
+    var b = $("twsvh"); if (!b) return;
+    var h = '<div class="twsvh-h"><div><b>' + E(tx("titre")) + '</b><span>' + E(tx("sous")) + '</span></div><button type="button" class="twsvh-tout" data-svh="tout">' + E(tx("tout")) + ' ›</button></div>';
+    if (liste === null) h += '<p class="twsvh-vide">' + E(tx("charg")) + '</p>';
+    else if (!liste.length) h += '<p class="twsvh-vide">' + E(tx("vide")) + '</p>';
+    else h += '<div class="twsvh-piste">' + liste.map(function (s) {
+      var plein = !(Number(s.places_restantes) > 0);
+      return '<div class="twsvh-c"><h3>' + E(s.titre || s.destination) + '</h3>' + (s.destination && s.titre ? '<div class="twsvh-l">📍 ' + E(s.destination) + '</div>' : '')
+        + '<div class="twsvh-l">🕗 ' + E(tx("aller")) + ' : ' + E(dt(s.depart_at)) + '</div>' + (s.retour_at ? '<div class="twsvh-l">↩️ ' + E(tx("retour")) + ' : ' + E(dt(s.retour_at)) + '</div>' : '')
+        + (s.description ? '<p>' + E(extrait(s.description)) + '</p>' : '')
+        + '<div class="twsvh-l"><b>' + E(tx("pp", { p: eur(s.prix_par_personne) })) + '</b> · <span class="twsvh-pl' + (plein ? ' zero' : '') + '">' + E(plein ? tx("complet") : tx("places", { n: s.places_restantes })) + '</span></div>'
+        + (plein ? '' : '<button type="button" class="twsvh-b" data-svh="' + E(s.id) + '">' + E(tx("inscrire")) + '</button>') + '</div>';
+    }).join("") + '</div>';
+    h += '<button type="button" class="twsvh-m" data-svh="mesure">' + E(tx("mesure")) + '</button>';
+    b.innerHTML = h;
+  }
+  async function charger(force) {
+    if (enCours || (!force && liste !== null && Date.now() - dernier < 300000)) return;
+    if (typeof supabase === "undefined" || !supabase || !supabase.rpc) return;
+    enCours = true;
+    try { var r = await supabase.rpc("client_sorties_publiees"); var d = (r && !r.error && Array.isArray(r.data)) ? r.data : [];
+      var now = Date.now();
+      liste = d.filter(function (s) { return s && s.id != null && (!s.depart_at || new Date(s.depart_at).getTime() > now); })
+        .sort(function (a, b) { return new Date(a.depart_at) - new Date(b.depart_at); }).slice(0, 3);
+    } catch (x) { liste = []; }
+    dernier = Date.now(); enCours = false; rendre();
+  }
+  var essais = 0;
+  (function installer() {
+    var g = $("twg-carte");
+    if (!g || !g.parentNode) { if (++essais < 25) setTimeout(installer, 300); return; }
+    if (!$("twsvh")) {
+      var b = document.createElement("div"); b.id = "twsvh"; b.className = "twsvh";
+      g.parentNode.insertBefore(b, g.nextSibling);
+      b.addEventListener("click", function (ev) {
+        var x = ev.target.closest("[data-svh]"); if (!x) return; var v = x.getAttribute("data-svh");
+        if (typeof window.__twSvOuvrir === "function") window.__twSvOuvrir(v === "tout" ? null : v); else { var c = $("twsv-carte"); if (c) c.click(); }
+      });
+    }
+    var vieux = $("twsv-carte"); if (vieux) vieux.classList.add("twsvh-cache");
+    rendre();
+    if (window.IntersectionObserver) { var io = new IntersectionObserver(function (en) { if (en.some(function (e) { return e.isIntersecting; })) { io.disconnect(); charger(); } }, { rootMargin: "200px" }); io.observe($("twsvh")); }
+    else charger();
+  })();
+  document.addEventListener("visibilitychange", function () { if (document.visibilityState === "visible" && liste !== null) charger(); });
+  if (window.__hooksLangue) window.__hooksLangue.push(rendre);
+})();
 </script>
 </body>
 
