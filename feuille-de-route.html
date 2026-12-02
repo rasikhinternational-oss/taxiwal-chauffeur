@@ -1291,7 +1291,8 @@ window.onerror = function(msg, url, line, col, err) {
   #bloc-pauses.ouvert #entete-pauses .ep-chevron{ transform:rotate(180deg); }
   #btn-pause-rapide{ flex-shrink:0; width:auto; margin:0; padding:9px 12px; border:none; border-radius:10px; background:#1d4f86; color:#fff; font-weight:800; font-size:.9rem; white-space:nowrap; }
   #btn-pause-rapide.en-pause{ background:#e8a200; color:#1d1400; }
-  #bloc-pauses.ouvert #btn-pause-rapide{ display:none !important; }
+  /* Un seul bouton Pause : celui de l'en-tête (toujours visible, même action basculerPause). L'ancien #btn-pause reste caché. */
+  #btn-pause{ display:none !important; }
   #contenu-pauses{ display:none; padding:0 12px 12px; }
   #bloc-pauses.ouvert #contenu-pauses{ display:block; }
   #btn-pause-manuelle{ width:100%; margin-top:10px; padding:11px; border-radius:10px; border:1px dashed #1d4f86; background:#f2f6fb; color:#1d4f86; font-weight:700; font-size:.95rem; }
@@ -4576,6 +4577,13 @@ document.getElementById("btn-pause-manuelle").addEventListener("click", () => {
 // Retour sur l'app (iPhone) : le compteur de la pause en cours se remet à l'heure
 document.addEventListener("visibilitychange", () => { if (!document.hidden) afficherPauses(); });
 
+// 🎁 Remise fidélité posée par le serveur sur la course (jamais calculée par le navigateur)
+function twFid(l) {
+  const c = l && l.courses;
+  if (!c || c.fidelite_remise_pct == null || !(Number(c.fidelite_remise_pct) > 0)) return null;
+  return { pct: Number(c.fidelite_remise_pct), max: c.fidelite_remise_eur == null ? Infinity : Number(c.fidelite_remise_eur) };
+}
+function twFidTexte(f) { return "🎁 Fidélité −" + String(f.pct).replace(".", ",") + " %" + (isFinite(f.max) ? " (max " + String(f.max).replace(".", ",") + " €)" : "") + " — encaisser le prix réduit"; }
 async function chargerLignes() {
   const { data, error } = await supabase
     .from("lignes_feuille_route")
@@ -4885,6 +4893,13 @@ function construireLigneHtml(ligne, numeroAffiche) {
   etat.className = "etat-sauvegarde";
   etat.id = `etat-ligne-${ligne.id}`;
   corps.appendChild(etat);
+  if (twFid(ligne)) {
+    const fb = document.createElement("div");
+    fb.className = "tw-fid-banniere";
+    fb.style.cssText = "background:#eaf7ef;border:2px solid #1a8a4a;color:#0f5132;border-radius:12px;padding:10px 12px;margin:8px 0;font-weight:700;";
+    fb.textContent = twFidTexte(twFid(ligne)) + " — Taximètre = prix compteur ; Sommes perçues = prix réduit (rempli tout seul).";
+    corps.appendChild(fb);
+  }
 
   const wrapsParChamp = {};
   const inputsParChamp = {};
@@ -5064,6 +5079,15 @@ function construireLigneHtml(ligne, numeroAffiche) {
       if (champ === "type_course" && valeur === "garage" && !ligne.sommes_texte) maj.sommes_texte = TEXTE_SOMMES_GARAGE;
       if (champ === "type_course" && valeur !== "garage" && ligne.sommes_texte === TEXTE_SOMMES_GARAGE) maj.sommes_texte = null;
       if (champ === "prix_taximetre" && valeur !== null && ligne.motif_sans_prix) maj.motif_sans_prix = null;
+      // 🎁 Fidélité : le taximètre reste le montant légal ; « Sommes perçues » = prix réduit (dans la recette)
+      if (champ === "prix_taximetre" && valeur !== null && twFid(ligne)) {
+        const f = twFid(ligne), px = frNum(valeur);
+        if (px !== null && px > 0) {
+          const percu = Math.round((px - Math.min(px * f.pct / 100, f.max)) * 100) / 100;
+          if (ligne.mode_paiement !== "annulee" && ligne.mode_paiement !== "facture") maj.sommes_percues = percu;
+          if (!ligne.motif_forfait) maj.motif_forfait = "Remise fidélité " + String(f.pct).replace(".", ",") + " %";
+        }
+      }
       // ❌ Annulée : le motif effacé par le prix devient le texte de « Sommes perçues »
       if (champ === "prix_taximetre" && valeur !== null && ligne.mode_paiement === "annulee" && ligne.motif_sans_prix && !ligne.sommes_texte) maj.sommes_texte = texteAnnuleeParDefaut(ligne);
       // ❌ Quitter « Annulée – rien reçu » par la grille des modes : le texte automatique est effacé
@@ -5100,6 +5124,12 @@ function construireLigneHtml(ligne, numeroAffiche) {
         if ("motif_sans_prix" in maj || "prix_taximetre" in maj) {
           inputsParChamp["motif_sans_prix"].value = ligne.motif_sans_prix ?? "";
           inputsParChamp["prix_taximetre"].value = ligne.prix_taximetre ?? "";
+        }
+        if (champ !== "sommes_percues" && "sommes_percues" in maj && inputsParChamp["sommes_percues"]) inputsParChamp["sommes_percues"].value = ligne.sommes_percues ?? "";
+        if (champ !== "motif_forfait" && "motif_forfait" in maj && inputsParChamp["motif_forfait"]) {
+          const sm = inputsParChamp["motif_forfait"], v = ligne.motif_forfait ?? "";
+          if (sm.tagName === "SELECT" && v && ![...sm.options].some(o => o.value === v)) sm.add(new Option("🎁 " + v, v), Math.max(0, sm.options.length - 1));
+          sm.value = v;
         }
         if ("mode_paiement" in maj) synchroniserChampsUber();
         if (champ === "type_course" && div._majGarage) div._majGarage();
@@ -5199,6 +5229,39 @@ function construireLigneHtml(ligne, numeroAffiche) {
     }
   };
   try { div._majAvertIndex(); } catch (e) { console.warn(e); }
+  // Avertissement ORANGE non bloquant : index qui recule (compteur 3 chiffres, 999 → 000 accepté)
+  const reculParChamp = {};
+  CHAMPS_INDEX.forEach(c => {
+    const inp = inputsParChamp[c];
+    if (!inp || ligneVerrouillee) return;
+    const a = document.createElement("div");
+    a.className = "avert-recul-index";
+    a.style.cssText = "color:#b86e00; font-size:.74rem; font-weight:700; line-height:1.25; margin:3px 0 0;";
+    (avertParChamp[c] || inp).insertAdjacentElement("afterend", a);
+    reculParChamp[c] = a;
+  });
+  const valChamp = (c) => {
+    const inp = inputsParChamp[c];
+    if (inp && document.activeElement === inp) return frNum(inp.value);
+    const v = frNum(inp ? inp.value : null);
+    return v !== null ? v : frNum(ligne[c]);
+  };
+  const majRecul = () => {
+    CHAMPS_INDEX.forEach(c => {
+      const a = reculParChamp[c];
+      if (!a) return;
+      const v = valChamp(c);
+      let ref = null, txt = "";
+      if (c === "index_depart") { try { ref = indexDepartSuggere(lignesActuelles, ligne, feuilleActuelle); } catch (_) {} txt = "fin de la course précédente"; }
+      if (c === "embarquement_index") { ref = valChamp("index_depart"); txt = "index de départ"; }
+      if (c === "debarquement_index") { ref = valChamp("embarquement_index"); txt = "index d'embarquement"; if (ref === null) { ref = valChamp("index_depart"); txt = "index de départ"; } }
+      const e = (v !== null && ref !== null && ref !== undefined) ? ecartIndex(ref, v) : null;
+      a.textContent = (e !== null && e < 0) ? "⚠️ Plus petit que l'" + (txt.startsWith("fin") ? "index de " : "") + txt + " (" + formatIndex(ref) + ") — vérifie (tu peux quand même enregistrer)" : "";
+    });
+  };
+  CHAMPS_INDEX.forEach(c => { const inp = inputsParChamp[c]; if (inp && reculParChamp[c]) { inp.addEventListener("input", majRecul); inp.addEventListener("change", () => setTimeout(majRecul, 0)); } });
+  { const ancien = div._majAvertIndex; div._majAvertIndex = () => { ancien(); try { majRecul(); } catch (_) {} }; }
+  try { majRecul(); } catch (e) { console.warn(e); }
 
   const mentionUber = document.createElement("div");
   mentionUber.className = "mention-uber";

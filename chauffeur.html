@@ -465,6 +465,8 @@ window.onerror = function(msg, url, line, col, err) {
   #vehicule-du-jour-chauffeur{ margin:10px 20px 0; border-radius:12px; padding:11px 14px; font-size:.95rem; font-weight:600; }
   #vehicule-du-jour-chauffeur.avec{ background:#e7f5ec; border:1px solid #b7dfc5; color:#1f6b3f; }
   #vehicule-du-jour-chauffeur.sans{ background:#fff4e0; border:1px solid #e9c27a; color:#6b4200; }
+/* Masque fixe sous la barre d'état iPhone (l'heure ne passe plus sur le contenu au défilement) */
+body::before{content:"";position:fixed;top:0;left:0;right:0;height:env(safe-area-inset-top,0px);background:var(--noir);z-index:80;pointer-events:none}
 </style>
 <style id="tw-mobile-safe">
 /* Confort mobile (iPhone + Android) : pas de défilement de côté, pas de zoom au toucher, champs lisibles */
@@ -517,7 +519,7 @@ nav.onglets button.actif .badge-msg{ color:var(--tw-vert-fonce); }
 </style>
 <style id="tw-role-externe">
 /* Partenaires et chauffeurs de partenaires : pas de feuille de route Taxi Wal, captures Uber/Bolt, mode privé, véhicules Taxi Wal */
-body.tw-externe #btn-feuille-route, body.tw-externe #btn-capture-uber, body.tw-externe #btn-capture-bolt,
+body.tw-externe #btn-feuille-route, body.tw-externe #btn-capture-choix, body.tw-externe #btn-capture-uber, body.tw-externe #btn-capture-bolt,
 body.tw-externe #ligne-mode-prive, body.tw-externe #bandeau-mode-prive, body.tw-externe #bloc-photos-vehicule,
 body.tw-externe #vehicule-du-jour-chauffeur, body.tw-externe #bloc-gains-jour, body.tw-externe #horaire-du-jour { display:none !important; }
 </style>
@@ -622,8 +624,9 @@ body.tw-externe #vehicule-du-jour-chauffeur, body.tw-externe #bloc-gains-jour, b
     <button data-onglet="entretien">🔧 Entretien / garage fait</button>
     <button data-onglet="messages">💬 Messages avec la centrale</button>
   </nav>
-  <button type="button" id="btn-capture-uber" onclick="if (window.RappelUber) RappelUber.ouvrir()" style="display:block; width:calc(100% - 32px); margin:10px 16px 0; padding:14px; border:none; border-radius:12px; background:#111; color:#fff; font-weight:800; font-size:1rem;">📸 Envoyer la capture Uber</button>
-  <button type="button" id="btn-capture-bolt" onclick="if (window.RappelBolt) RappelBolt.ouvrir()" style="display:block; width:calc(100% - 32px); margin:8px 16px 0; padding:14px; border:none; border-radius:12px; background:#34D186; color:#06301b; font-weight:800; font-size:1rem;">📸 Capture Bolt</button>
+  <button type="button" id="btn-capture-choix" onclick="twChoixCapture()" style="display:block; width:calc(100% - 32px); margin:10px 16px 0; padding:14px; border:none; border-radius:12px; background:#111; color:#fff; font-weight:800; font-size:1rem;">📸 Envoyer une capture</button>
+  <button type="button" id="btn-capture-uber" onclick="if (window.RappelUber) RappelUber.ouvrir()" style="display:none; width:calc(100% - 32px); margin:10px 16px 0; padding:14px; border:none; border-radius:12px; background:#111; color:#fff; font-weight:800; font-size:1rem;">📸 Envoyer la capture Uber</button>
+  <button type="button" id="btn-capture-bolt" onclick="if (window.RappelBolt) RappelBolt.ouvrir()" style="display:none; width:calc(100% - 32px); margin:8px 16px 0; padding:14px; border:none; border-radius:12px; background:#34D186; color:#06301b; font-weight:800; font-size:1rem;">📸 Capture Bolt</button>
 
   <section id="section-mes-courses" class="visible">
     <div id="liste-courses"></div>
@@ -1980,6 +1983,13 @@ if ("serviceWorker" in navigator) {
 // La centrale attribue chaque jour une voiture au chauffeur (ou il en choisit une libre dans sa feuille de route).
 // Même copie sur le téléphone que la feuille de route (taxiwal_vehicule_du_jour) : affichage hors ligne.
 let vehiculeDuJourChauffeur = null;
+// Choix de la voiture directement depuis l'écran principal (ex-accueil) : ouvre la feuille de route avec ?vehicule=PLAQUE
+// (la feuille décide : si une voiture est déjà choisie aujourd'hui, elle ne change rien et affiche un message).
+function choixVoituresChauffeur(titre) {
+  const V = [["Mercedes", "TXAW769"], ["Renault Trafic", "TXAW084"], ["Toyota Corolla", "TXAQ203"]];
+  return `<div style="margin-top:8px; font-size:.85rem; font-weight:600;">${titre}</div><div style="display:flex; gap:6px; margin-top:4px; flex-wrap:wrap;">`
+    + V.map(([n, p]) => `<a href="feuille-de-route.html?vehicule=${p}" style="flex:1 1 30%; text-align:center; padding:8px 4px; border-radius:10px; background:#fff; border:1px solid #b7c7bd; color:#1f3b2b; text-decoration:none; font-size:.85rem; font-weight:700;">🚗 ${n}</a>`).join("") + `</div>`;
+}
 function afficherVehiculeDuJourChauffeur(v, inconnu) {
   const el = document.getElementById("vehicule-du-jour-chauffeur");
   if (!el) return;
@@ -1987,12 +1997,14 @@ function afficherVehiculeDuJourChauffeur(v, inconnu) {
   if (v && v.vehicule_id) {
     el.className = "avec";
     el.innerHTML = `🚗 Ton véhicule aujourd'hui : <b>${esc(v.nom || "Véhicule")}${v.plaque ? " " + esc(v.plaque) : ""}</b>`;
+    if (v.choisi_par !== "admin") el.innerHTML += choixVoituresChauffeur("Changer de voiture :");
   } else if (inconnu) {
     el.className = "sans";
     el.innerHTML = "🚗 Véhicule du jour : pas de réseau pour le vérifier.";
   } else {
     el.className = "sans";
     el.innerHTML = `🚗 Aucun véhicule — <a href="feuille-de-route.html" style="color:inherit; text-decoration:underline;">choisis ton véhicule en ouvrant une nouvelle feuille de route</a>`;
+    el.innerHTML += choixVoituresChauffeur("Choisis ta voiture :");
   }
 }
 async function chargerVehiculeDuJourChauffeur() {
@@ -2994,6 +3006,16 @@ function construireCarteCourse(course) {
       ${course.prix_precedent != null ? `<div style="font-size:.8rem; margin-top:2px; color:#555;">Prix corrigé par la centrale : <s>${esc(eurosChauffeur(course.prix_precedent))}</s> → ${esc(eurosChauffeur(course.prix))}</div>` : ""}
     </div>` : "";
 
+  function bannierFideliteChauffeur(c) {
+    const pct = Number(c.fidelite_remise_pct);
+    if (c.fidelite_remise_pct == null || !(pct > 0) || c.statut === "annulee") return "";
+    const max = c.fidelite_remise_eur == null ? Infinity : Number(c.fidelite_remise_eur);
+    const f = (n) => String(Math.round(n * 100) / 100).replace(".", ",");
+    const prix = (Number(c.prix) || 0) + (Number(c.surprime) || 0);
+    const reduit = prix > 0 ? Math.round((prix - Math.min(prix * pct / 100, max)) * 100) / 100 : null;
+    return `<div class="tw-fid-chauffeur" style="margin:8px 0; padding:10px 12px; border-radius:10px; background:#eaf7ef; border:2px solid #1a8a4a; color:#0f5132; font-weight:800;">🎁 Fidélité −${f(pct)} %${isFinite(max) ? ` (max ${f(max)} €)` : ""} — encaisser le prix réduit`
+      + `<div style="font-size:.85rem; font-weight:600; margin-top:3px;">${reduit != null && !estTaximetre ? `Prix ${f(prix)} € → à encaisser ${f(reduit)} €. ` : "Taximètre : note le prix du compteur, la feuille de route calcule le prix réduit. "}Remise offerte par Taxi Wal.</div></div>`;
+  }
   div.innerHTML = `
     ${course.notes && course.statut !== "terminee" && course.statut !== "annulee" ? `<div class="note-centrale">⚠️ Message de la centrale :
 ${esc(course.notes)}</div>` : ""}
@@ -3009,6 +3031,7 @@ ${(Array.isArray(course.arrets) ? course.arrets : []).filter(a => a && a.adresse
       ${course.passagers ? `<b>Passagers :</b> ${esc(course.passagers)}<br>` : ""}
       ${course.notes && (course.statut === "terminee" || course.statut === "annulee") ? `<b>Note :</b> ${esc(course.notes)}` : ""}
     </div>
+    ${bannierFideliteChauffeur(course)}
     ${blocEncaisser}
     ${course.code_verification && (course.statut === "assignee" || course.statut === "en_cours") ? `
     <div class="code-verification-chauffeur">🔒 Code client : <b>${esc(course.code_verification)}</b><br><small>Demande ce code au passager avant de démarrer, pour confirmer qu'il s'agit bien de ta course.</small></div>` : ""}
@@ -5345,7 +5368,31 @@ window.RappelBolt = (function () {
 </script>
 <script src="rappel-uber.js"></script>
 <script src="course-alerte.js"></script>
-<script src="accueil-chauffeur.js?v=6" defer></script>
+<script>
+/* 📸 Un seul bouton « Envoyer une capture » → petit choix Uber / Bolt (déclenche les boutons existants) */
+function twChoixCapture() {
+  try {
+    if (document.getElementById("tw-choix-capture")) return;
+    var f = document.createElement("div"); f.id = "tw-choix-capture";
+    f.style.cssText = "position:fixed; inset:0; background:rgba(0,0,0,.5); display:flex; align-items:flex-end; justify-content:center; z-index:9000;";
+    var bs = "display:block; width:100%; margin:0 0 10px; padding:15px; border:none; border-radius:12px; font-weight:800; font-size:1.05rem; cursor:pointer;";
+    f.innerHTML = '<div role="dialog" style="width:100%; max-width:420px; background:#fff; color:#111; border-radius:18px 18px 0 0; padding:16px 16px calc(env(safe-area-inset-bottom) + 16px);">'
+      + '<div style="font-weight:800; font-size:1.1rem; text-align:center; margin-bottom:12px;">📸 Quelle capture ?</div>'
+      + '<button type="button" data-c="btn-capture-uber" style="' + bs + ' background:#111; color:#fff;">🚕 Uber</button>'
+      + '<button type="button" data-c="btn-capture-bolt" style="' + bs + ' background:#34D186; color:#06301b;">🟢 Bolt</button>'
+      + '<button type="button" data-c="" style="' + bs + ' background:transparent; border:1.5px solid #ccc; color:#555; margin:0;">Annuler</button></div>';
+    f.addEventListener("click", function (ev) {
+      var b = ev.target.closest ? ev.target.closest("button") : null;
+      if (ev.target !== f && !b) return;
+      f.remove();
+      var id = b && b.getAttribute("data-c"); var el = id && document.getElementById(id);
+      if (el) el.click();
+    });
+    document.body.appendChild(f);
+  } catch (e) { console.warn("[capture]", e); }
+}
+</script>
+<!-- Accueil sombre (accueil-chauffeur.js) retiré : le chauffeur arrive directement sur l'écran principal. -->
 <script>
 /* Grand bouton « En ligne / Hors ligne » : toute la barre est cliquable, même action que l'interrupteur existant */
 (function(){try{
@@ -5671,6 +5718,26 @@ window.RappelBolt = (function () {
     div.appendChild(box);
   };
 }catch(e){ console.warn("[voix / multi-arrêts]", e); }})();
+
+// 💚 Pourboire reçu (push pendant que la page est ouverte) : petit carillon doux, volume bas
+(function () {
+  if (!navigator.serviceWorker) return;
+  navigator.serviceWorker.addEventListener("message", function (ev) {
+    if (!ev.data || ev.data.type !== "pourboire_recu") return;
+    try {
+      var ctx = new (window.AudioContext || window.webkitAudioContext)();
+      [[880, 0], [1318.5, 0.18]].forEach(function (n) {
+        var o = ctx.createOscillator(), g = ctx.createGain();
+        o.type = "sine"; o.frequency.value = n[0];
+        g.gain.setValueAtTime(0.0001, ctx.currentTime + n[1]);
+        g.gain.exponentialRampToValueAtTime(0.08, ctx.currentTime + n[1] + 0.03);
+        g.gain.exponentialRampToValueAtTime(0.0001, ctx.currentTime + n[1] + 0.6);
+        o.connect(g); g.connect(ctx.destination); o.start(ctx.currentTime + n[1]); o.stop(ctx.currentTime + n[1] + 0.65);
+      });
+      setTimeout(function () { try { ctx.close(); } catch (e) {} }, 1500);
+    } catch (e) {}
+  });
+})();
 </script>
 </body>
 

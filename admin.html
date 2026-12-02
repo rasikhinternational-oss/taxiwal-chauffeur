@@ -6602,7 +6602,7 @@ function construireCarteAdmin(course) {
   entete.style.cssText = "cursor:pointer; display:flex; justify-content:space-between; align-items:flex-start; gap:8px;";
   entete.innerHTML = `
     <div style="flex:1;">
-      ${badgeNumeroResa(course.numero_reservation)}<span class="statut-label">${labelStatutAffiche}${course.motif_annulation ? " · " + esc(course.motif_annulation.split(" — ")[0].replace(/_/g, " ")) : ""}${course.verrouillee ? " · verrouillée" : ""}${course.origine === "chauffeur" ? " · feuille de route" : ""}${course.origine === "client" ? " · 📱 demande client" : ""}${course.chauffeur_id && (course.statut === "assignee" || course.statut === "en_cours") ? (course.accepte_chauffeur ? " · ✅ acceptée par le chauffeur" : " · ⏳ en attente d'acceptation") : ""}</span>${badgeVehicule}${badgeAllerRetour}${badgeTaximetre}${badgeChauffeurPrefere}${badgeNoteClient}${badgeSousTraitant}${badgeMarcheOuvert}${badgeRetourAuto}${badgeService}${badgeHabitue}${badgeModele}${badgeSociete}${aReattribuer ? `<span class="badge-ar" style="background:#b3141b; color:#fff;">❌ Refusée — à réattribuer</span>` : ""}${blocAvertChauffeur ? `<span class="badge-ar" style="background:#b86e00; color:#fff;">⚠️ Message chauffeur</span>` : ""}
+      ${badgeNumeroResa(course.numero_reservation)}<span class="statut-label">${labelStatutAffiche}${course.motif_annulation ? " · " + esc(course.motif_annulation.split(" — ")[0].replace(/_/g, " ")) : ""}${course.verrouillee ? " · verrouillée" : ""}${course.origine === "chauffeur" ? " · feuille de route" : ""}${course.origine === "client" ? " · 📱 demande client" : ""}${course.chauffeur_id && (course.statut === "assignee" || course.statut === "en_cours") ? (course.accepte_chauffeur ? " · ✅ acceptée par le chauffeur" : " · ⏳ en attente d'acceptation") : ""}</span>${badgeVehicule}${badgeAllerRetour}${badgeTaximetre}${badgeChauffeurPrefere}${badgeNoteClient}${badgeSousTraitant}${badgeMarcheOuvert}${badgeRetourAuto}${badgeService}${badgeHabitue}${badgeModele}${badgeSociete}${course.fidelite_remise_pct != null ? `<span class="badge-ar" style="background:#0f5132; color:#fff;" title="Remise fidélité">🎁 Fidélité −${esc(String(course.fidelite_remise_pct).replace(".", ","))} %${course.fidelite_remise_eur != null ? " (max " + esc(String(course.fidelite_remise_eur).replace(".", ",")) + " €)" : ""}</span>` : ""}${aReattribuer ? `<span class="badge-ar" style="background:#b3141b; color:#fff;">❌ Refusée — à réattribuer</span>` : ""}${blocAvertChauffeur ? `<span class="badge-ar" style="background:#b86e00; color:#fff;">⚠️ Message chauffeur</span>` : ""}
       ${blocRefusChauffeur}${blocAvertChauffeur}
       ${demandeCashEnAttente(course) ? `<div class="badge-cash-admin" style="display:inline-block; margin:6px 0; padding:6px 12px; border-radius:999px; background:#1f8a4c; color:#fff; font-weight:900; font-size:.9rem;">💵 Client demande à payer CASH</div>` : ""}
       <h3>${esc(course.client_nom) || "Client"} — ${prixAffiche.startsWith("🚕") ? prixAffiche : esc(prixAffiche)}</h3>
@@ -10342,6 +10342,235 @@ function ouvrirRemarqueExploitantFA(feuille) {
   if (bSuppr) bSuppr.addEventListener("click", () => enregistrer(""));
 }
 
+
+// ================== 🔍 VÉRIFIER LA FEUILLE (règles fixes, sans IA) ==================
+// Compteur d'index 3 chiffres : écart (b - a + 1000) % 1000, > 500 = en arrière.
+function vfEcart(a, b) {
+  const x = frNum(a), y = frNum(b);
+  if (x === null || y === null) return null;
+  const d = ((Math.round(y) % 1000) - (Math.round(x) % 1000) + 1000) % 1000;
+  return d > 500 ? d - 1000 : d;
+}
+function vfEstUber(l) {
+  const m = String(l.mode_paiement || (l.courses && l.courses.mode_paiement) || "").toLowerCase();
+  return /uber|bolt/.test(m) || /uber|bolt/i.test(String(l.type_course || ""));
+}
+// Minutes depuis minuit du jour de service (une heure < début de service - 2 h = lendemain)
+function vfMinutesAbs(h, feuille) {
+  const m = frMinutes(h);
+  if (m === null) return null;
+  const d = frMinutes(feuille && feuille.heure_debut);
+  return (d !== null && m < d - 120) ? m + 1440 : m;
+}
+// feuille, lignes, opts : { sansTaximetre, gpsKm(minDebut, minFin) → km|null }
+// Retour : [{ id, gravite: "corriger"|"verifier"|"info", ligne (n° ou null), message, fix: { table, id, champ, valeur, libelle } | null }]
+function verifierFeuilleRegles(feuille, lignes, opts) {
+  opts = opts || {};
+  const res = [];
+  const add = (id, gravite, ligne, message, fix) => res.push({ id, gravite, ligne, message, fix: fix || null });
+  const L = (typeof trierLignesChrono === "function" ? trierLignesChrono(lignes, feuille) : lignes.slice())
+    .filter(l => l.type_course !== "relais" && l.type_course !== "relais_fin");
+  const gps = typeof opts.gpsKm === "function" ? opts.gpsKm : () => null;
+  const fixL = (l, champ, valeur, libelle) => ({ table: "lignes_feuille_route", id: l.id, champ, valeur, libelle });
+  const fixF = (champ, valeur, libelle) => ({ table: "feuilles_route", id: feuille.id, champ, valeur, libelle });
+  const ecartGps = (kmIdx, kmGps) => kmGps !== null && kmIdx !== null && Math.abs(kmIdx - kmGps) >= 3 && Math.abs(kmIdx - kmGps) > 0.3 * Math.max(kmGps, 1);
+
+  let prec = null;
+  L.forEach((l, i) => {
+    const n = i + 1;
+    const dep = frNum(l.index_depart), emb = frNum(l.embarquement_index), deb = frNum(l.debarquement_index);
+    const mE = vfMinutesAbs(l.embarquement_heure, feuille), mD = vfMinutesAbs(l.debarquement_heure, feuille);
+    // 1. Index qui recule entre deux lignes
+    if (prec && dep !== null && frNum(prec.l.debarquement_index) !== null) {
+      const e = vfEcart(prec.l.debarquement_index, dep);
+      if (e < 0) {
+        const ok = emb === null || vfEcart(prec.l.debarquement_index, emb) >= 0;
+        add(`recul-lignes-${l.id}`, "corriger", n,
+          `L'index de départ (${frIdx(dep)}) est plus petit que la fin de la course n° ${prec.n} (${frIdx(prec.l.debarquement_index)}).`,
+          ok ? fixL(l, "index_depart", Math.round(frNum(prec.l.debarquement_index)) % 1000, `Index de départ → ${frIdx(prec.l.debarquement_index)}`) : null);
+      } else if (e > 0) {
+        // 2. Km à vide vs GPS
+        const kmG = (prec.mD !== null && mE !== null) ? gps(prec.mD, mE) : null;
+        if (ecartGps(e, kmG))
+          add(`vide-gps-${l.id}`, "verifier", n, `Km à vide avant la course : ${e} km selon les index, environ ${Math.round(kmG)} km selon le GPS.`);
+      }
+    }
+    // 1. Index qui recule dans la ligne
+    if (dep !== null && emb !== null && vfEcart(dep, emb) < 0) {
+      const ok = !prec || frNum(prec.l.debarquement_index) === null || vfEcart(prec.l.debarquement_index, emb) >= 0;
+      add(`recul-emb-${l.id}`, "corriger", n, `L'index d'embarquement (${frIdx(emb)}) est plus petit que l'index de départ (${frIdx(dep)}).`,
+        ok ? fixL(l, "index_depart", Math.round(emb) % 1000, `Index de départ → ${frIdx(emb)}`) : null);
+    }
+    if (emb !== null && deb !== null) {
+      const e = vfEcart(emb, deb);
+      if (e < 0) add(`recul-deb-${l.id}`, "corriger", n, `L'index de débarquement (${frIdx(deb)}) est plus petit que l'index d'embarquement (${frIdx(emb)}).`);
+      else if (e > 0) {
+        const kmG = (mE !== null && mD !== null) ? gps(mE, mD) : null;
+        if (ecartGps(e, kmG))
+          add(`course-gps-${l.id}`, "verifier", n, `Distance de la course : ${e} km selon les index, environ ${Math.round(kmG)} km selon le GPS.`);
+      }
+    }
+    // 3. Heures
+    if (mE !== null && mD !== null && mD < mE)
+      add(`heure-inv-${l.id}`, "corriger", n, `Heure de débarquement (${frHHMM(l.debarquement_heure)}) avant l'heure d'embarquement (${frHHMM(l.embarquement_heure)}).`);
+    if (prec && mE !== null) {
+      if (prec.mD !== null && mE < prec.mD && (prec.mE === null || mE >= prec.mE)) {
+        add(`chevauche-${l.id}`, "verifier", n,
+          `La course n° ${n} commence à ${frHHMM(l.embarquement_heure)}, avant la fin de la course n° ${prec.n} (${frHHMM(prec.l.debarquement_heure)}) : les deux courses se chevauchent.`,
+          (prec.mE === null || mE >= prec.mE) ? fixL(prec.l, "debarquement_heure", frHHMM(l.embarquement_heure), `Course n° ${prec.n} : heure de débarquement → ${frHHMM(l.embarquement_heure)}`) : null);
+      } else if (prec.mE !== null && mE < prec.mE) {
+        add(`ordre-${l.id}`, "verifier", n, `L'heure d'embarquement (${frHHMM(l.embarquement_heure)}) est plus tôt que celle de la course n° ${prec.n} (${frHHMM(prec.l.embarquement_heure)}) alors que l'index est plus loin.`);
+      }
+    }
+    if (deb !== null || dep !== null || emb !== null) prec = { l, n, mE, mD };
+  });
+
+  // 4. Compteurs de l'en-tête
+  const nb = L.length, nbHorsUber = L.filter(l => !vfEstUber(l)).length;
+  const kmD = frNum(feuille.index_km_debut), kmF = frNum(feuille.index_km_fin);
+  if (kmD !== null && kmF !== null) {
+    if (kmF < kmD) add("km-recul", "corriger", null, `Compteur voiture : la fin (${kmF}) est plus petite que le début (${kmD}).`);
+    else {
+      const mDeb = frMinutes(feuille.heure_debut), mFin = vfMinutesAbs(feuille.heure_fin, feuille);
+      const kmG = (mDeb !== null && mFin !== null && mFin > mDeb) ? gps(mDeb, mFin) : null;
+      if (ecartGps(kmF - kmD, kmG))
+        add("km-gps", "verifier", null, `Compteur voiture : ${Math.round(kmF - kmD)} km parcourus (fin − début), environ ${Math.round(kmG)} km selon le GPS.`);
+    }
+  }
+  const dernier = [...L].reverse().find(l => frNum(l.debarquement_index) !== null);
+  if (kmF !== null && dernier && vfEcart(dernier.debarquement_index, Math.round(kmF) % 1000) < 0)
+    add("km-fin-dernier", "corriger", null, `Compteur voiture fin (${kmF}) : ses 3 derniers chiffres (${frIdx(Math.round(kmF) % 1000)}) sont plus petits que la fin de la dernière course (${frIdx(dernier.debarquement_index)}).`);
+  const premier = L.find(l => frNum(l.index_depart) !== null);
+  if (kmD !== null && premier && vfEcart(Math.round(kmD) % 1000, premier.index_depart) < 0)
+    add("km-debut-premier", "corriger", null, `Compteur voiture début (${kmD}) : ses 3 derniers chiffres (${frIdx(Math.round(kmD) % 1000)}) sont plus grands que l'index de départ de la course n° 1 (${frIdx(premier.index_depart)}).`);
+
+  if (!opts.sansTaximetre) {
+    const pD = frNum(feuille.prise_en_charge_debut), pF = frNum(feuille.prise_en_charge_fin);
+    if (pD !== null && pF !== null) {
+      if (pF < pD) add("prises-recul", "corriger", null, `Courses (ticket) : la fin (${pF}) est plus petite que le début (${pD}).`);
+      else if (pF - pD !== nb)
+        add("prises-nb", "info", null, `Courses (ticket) : ${pF - pD} prises en charge au taximètre (${pF} − ${pD}), mais ${nb} course(s) sur la feuille (dont ${nb - nbHorsUber} Uber/Bolt). Normal si des courses ont été faites sans taximètre.`);
+    }
+    const cD = frNum(feuille.chutes_debut), cF = frNum(feuille.chutes_fin);
+    if (cD !== null && cF !== null) {
+      const saut = cF - cD, maxPlausible = Math.max(800, nb * 150);
+      if (saut < 0 || saut > maxPlausible) {
+        // Proposition : chiffre en trop / manquant dans la fin
+        const s = String(Math.round(cF)), cands = new Set();
+        for (let k = 0; k < s.length; k++) cands.add(Number(s.slice(0, k) + s.slice(k + 1)));
+        const bons = [...cands].filter(v => v - cD >= 0 && v - cD <= maxPlausible).sort((a, b) => (a - cD) - (b - cD));
+        add("chutes", "corriger", null,
+          saut < 0 ? `Nbre chutes : la fin (${cF}) est plus petite que le début (${cD}).`
+                   : `Nbre chutes : saut de ${saut} chutes en un service (${cD} → ${cF}), impossible. Un chiffre en trop ?${bons.length > 1 ? " Valeurs possibles : " + bons.slice(0, 4).join(", ") + " (voir le ticket)." : ""}`,
+          bons.length === 1 ? fixF("chutes_fin", bons[0], `Nbre chutes fin → ${bons[0]} (à comparer avec le ticket)`) : null);
+      }
+    }
+    const kcD = frNum(feuille.km_en_charge_debut), kcF = frNum(feuille.km_en_charge_fin);
+    if (kcD !== null && kcF !== null) {
+      if (kcF < kcD) add("kmcharge-recul", "corriger", null, `Dist. charge (ticket) : la fin (${kcF}) est plus petite que le début (${kcD}).`);
+      else {
+        let somme = 0, nbS = 0;
+        L.forEach(l => { if (vfEstUber(l)) return; const e = vfEcart(l.embarquement_index, l.debarquement_index); if (e !== null && e >= 0) { somme += e; nbS++; } });
+        const t = kcF - kcD;
+        if (nbS && Math.abs(t - somme) >= 3 && Math.abs(t - somme) > 0.3 * Math.max(somme, 1))
+          add("kmcharge-somme", "verifier", null, `Dist. charge (ticket) : ${Math.round(t)} km au taximètre, mais ${somme} km en additionnant les courses (hors Uber/Bolt).`);
+      }
+    }
+  }
+  return res;
+}
+
+// GPS du chauffeur pour la feuille → fonction km(minDebut, minFin) (minutes depuis minuit du jour de service)
+async function vfChargerGps(feuille) {
+  try {
+    if (!feuille.chauffeur_id || !feuille.date_service) return null;
+    const base = new Date(feuille.date_service + "T00:00:00");
+    const debut = new Date(base.getTime() - 2 * 3600e3), fin = new Date(base.getTime() + 36 * 3600e3);
+    let pts = [], depuis = 0;
+    while (depuis < 20000) {
+      const { data, error } = await supabase.from("trajets_gps").select("latitude, longitude, precision_m, enregistre_le")
+        .eq("chauffeur_id", feuille.chauffeur_id).gte("enregistre_le", debut.toISOString()).lt("enregistre_le", fin.toISOString())
+        .order("enregistre_le", { ascending: true }).range(depuis, depuis + 999);
+      if (error) return null;
+      pts = pts.concat(data || []);
+      if (!data || data.length < 1000) break;
+      depuis += 1000;
+    }
+    pts = pts.filter(p => p.precision_m == null || p.precision_m <= 100)
+      .map(p => ({ latitude: p.latitude, longitude: p.longitude, m: (new Date(p.enregistre_le) - base) / 60000 }));
+    if (pts.length < 2) return null;
+    return (m1, m2) => {
+      const w = pts.filter(p => p.m >= m1 - 1 && p.m <= m2 + 1);
+      if (w.length < 2 || w[0].m > m1 + 5 || w[w.length - 1].m < m2 - 5) return null;   // trou de GPS : on ne juge pas
+      let km = 0;
+      for (let i = 1; i < w.length; i++) { const d = distanceKm(w[i - 1], w[i]); if (d < 5) km += d; }
+      return km;
+    };
+  } catch (_) { return null; }
+}
+
+const vfIgnores = new Map();   // feuille.id → Set(id de constat ignoré) (pour la session)
+async function ouvrirVerificationFeuilleFA(feuille) {
+  const fond = document.createElement("div");
+  fond.className = "vf-fond";
+  fond.style.cssText = "position:fixed; inset:0; z-index:900; background:rgba(0,0,0,.55); display:flex; align-items:center; justify-content:center; padding:14px;";
+  fond.innerHTML = `<div style="background:#fff; border-radius:14px; padding:18px; width:100%; max-width:620px; max-height:90vh; overflow-y:auto;">
+    <div style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
+      <div style="font-weight:800; font-size:1.05rem;">🔍 Vérifier la feuille</div>
+      <button type="button" class="vf-fermer" style="padding:8px 12px; border-radius:8px; border:none; background:#e3e3e0; font-weight:700;">Fermer</button>
+    </div>
+    <div style="font-size:.8rem; color:var(--gris); margin-top:2px;">Contrôles automatiques (index, heures, compteurs, GPS). Rien n'est modifié sans ton clic sur « Accepter ».</div>
+    <div class="vf-corps" style="margin-top:12px;">Analyse en cours…</div></div>`;
+  document.body.appendChild(fond);
+  const fermer = () => { fond.remove(); derniereActiviteFeuilles = 0; chargerFeuillesAdmin(true); };
+  let modifie = false;
+  fond.querySelector(".vf-fermer").addEventListener("click", () => modifie ? fermer() : fond.remove());
+  fond.addEventListener("click", (e) => { if (e.target === fond) (modifie ? fermer() : fond.remove()); });
+  const corps = fond.querySelector(".vf-corps");
+  const ign = vfIgnores.get(feuille.id) || new Set(); vfIgnores.set(feuille.id, ign);
+  const gpsKm = await vfChargerGps(feuille);
+
+  const analyser = async () => {
+    corps.textContent = "Analyse en cours…";
+    const [{ data: lignes, error: e1 }, { data: f2 }] = await Promise.all([
+      supabase.from("lignes_feuille_route").select("*, courses(statut, mode_paiement, date_heure)").eq("feuille_route_id", feuille.id),
+      supabase.from("feuilles_route").select("*").eq("id", feuille.id).maybeSingle()
+    ]);
+    if (e1) { corps.textContent = "Erreur : " + e1.message; return; }
+    if (f2) Object.assign(feuille, f2);
+    const constats = verifierFeuilleRegles(feuille, lignes || [], { sansTaximetre: feuilleSansTaximetreFA(feuille), gpsKm }).filter(c => !ign.has(c.id));
+    const ordre = { corriger: 0, verifier: 1, info: 2 };
+    constats.sort((a, b) => (ordre[a.gravite] - ordre[b.gravite]) || ((a.ligne ?? 0) - (b.ligne ?? 0)));
+    const lib = { corriger: ["À corriger", "#8a5a00", "#fff6e0", "#e8c77a"], verifier: ["À vérifier", "#2f4f6f", "#eef3f8", "#b9cadb"], info: ["Info", "#555", "#f2f2f0", "#cfcfcd"] };
+    const entete = `<div style="font-size:.82rem; color:#444; margin-bottom:8px;">${gpsKm ? "📍 GPS disponible : distances comparées." : "📍 Pas de GPS pour ce jour : distances non comparées."}${feuilleSansTaximetreFA(feuille) ? " · Véhicule sans taximètre : compteurs du ticket non contrôlés." : ""}${ign.size ? ` · ${ign.size} constat(s) ignoré(s) <button type="button" class="vf-reafficher" style="border:none; background:none; text-decoration:underline; color:#2f4f6f; cursor:pointer; font-size:.82rem;">réafficher</button>` : ""}</div>`;
+    if (!constats.length) { corps.innerHTML = entete + `<div style="padding:14px; border-radius:10px; background:#eef6ee; color:#245a2a; font-weight:700;">✅ Aucun problème trouvé.</div>`; }
+    else corps.innerHTML = entete + constats.map((c, k) => {
+      const [t, col, bg, bord] = lib[c.gravite];
+      return `<div style="border:1px solid ${bord}; background:${bg}; border-radius:10px; padding:10px 12px; margin-bottom:8px;">
+        <div style="font-size:.75rem; font-weight:800; color:${col}; text-transform:uppercase;">${t}${c.ligne ? " · course n° " + c.ligne : " · en-tête"}</div>
+        <div style="margin-top:3px; color:#222;">${esc(c.message)}</div>
+        ${c.fix ? `<div style="margin-top:6px; font-size:.85rem; color:#333;">Proposition : <b>${esc(c.fix.libelle)}</b></div>` : ""}
+        <div style="display:flex; gap:8px; margin-top:8px; flex-wrap:wrap;">
+          ${c.fix ? `<button type="button" data-acc="${k}" style="padding:9px 14px; border-radius:8px; border:none; background:var(--vert); color:#fff; font-weight:800;">✅ Accepter</button>` : ""}
+          <button type="button" data-ign="${k}" style="padding:9px 14px; border-radius:8px; border:1px solid #9a9a98; background:#fff; color:#222; font-weight:700;">Ignorer</button>
+        </div></div>`;
+    }).join("");
+    const r = corps.querySelector(".vf-reafficher");
+    if (r) r.addEventListener("click", () => { ign.clear(); analyser(); });
+    corps.querySelectorAll("[data-ign]").forEach(b => b.addEventListener("click", () => { ign.add(constats[+b.dataset.ign].id); analyser(); }));
+    corps.querySelectorAll("[data-acc]").forEach(b => b.addEventListener("click", async () => {
+      const f = constats[+b.dataset.acc].fix;
+      b.disabled = true; b.textContent = "Enregistrement…";
+      const { error } = await supabase.from(f.table).update({ [f.champ]: f.valeur }).eq("id", f.id);
+      if (error) { toastAdmin("Erreur : " + error.message, "#555"); b.disabled = false; b.textContent = "✅ Accepter"; return; }
+      modifie = true;
+      toastAdmin("✅ Corrigé : " + f.libelle);
+      analyser();
+    }));
+  };
+  analyser();
+}
+
 // ---- Suppression d'une feuille de route ----
 // Pour l'instant : PAS de code (choix du gérant). La base garde un code fixe (SUPPRESSION_CODE_FIXE)
 // et vérifie de toute façon is_admin() : seul l'admin peut supprimer.
@@ -11782,6 +12011,7 @@ function construireFeuilleAdmin(feuille, lignes, dateChoisie, chauffeur, numeroF
         <button class="btn-plein-ecran-fa" style="background:#3b82c4; color:#fff; border:none;">🔍 Plein écran</button>
         <button class="btn-imprimer-fa">🖨️ Imprimer / PDF</button>
         <button class="btn-remarque-fa" style="background:#f2f2f0; color:#222; border:1px solid #9a9a98;">📝 Remarque de l'exploitant${feuille.note_exploitant ? " ✓" : ""}</button>
+        <button class="btn-verif-feuille-fa" style="background:#eef3f8; color:#2f4f6f; border:1px solid #b9cadb;">🔍 Vérifier la feuille</button>
         <button class="btn-identite-fa" style="background:#fff6e0; color:#8a5a00; border:1px solid #e8c77a;">✏️ Modifier l'identité</button>
         <button class="btn-supprimer-feuille-fa" style="background:#fff; color:var(--rouge); border:1px solid var(--rouge);">🗑️ Supprimer la feuille</button>
       </div>
@@ -11833,6 +12063,7 @@ function construireFeuilleAdmin(feuille, lignes, dateChoisie, chauffeur, numeroF
   if (badgesSessionCarte) entete.querySelector(".entete-fa-info").appendChild(badgesSessionCarte);
   entete.querySelector(".btn-identite-fa").addEventListener("click", () => ouvrirEditionIdentiteFeuille(feuille, chauffeur));
   entete.querySelector(".btn-remarque-fa").addEventListener("click", () => ouvrirRemarqueExploitantFA(feuille));
+  entete.querySelector(".btn-verif-feuille-fa").addEventListener("click", (e) => { e.stopPropagation(); ouvrirVerificationFeuilleFA(feuille); });
   entete.querySelector(".btn-supprimer-feuille-fa").addEventListener("click", async () => {
     const nom = feuille.profils?.nom || "ce chauffeur";
     const vehTxt = ((feuille.vehicules?.nom || "") + " " + (feuille.plaque || feuille.vehicules?.plaque || "")).trim();
@@ -14576,6 +14807,8 @@ function texteSocieteFacturation(sf) {
   return [sf.nom, sf.numero_tva, [rue.trim(), ville].filter(Boolean).join(", ")].filter(Boolean).join(" · ");
 }
 let societesParClient = new Map();
+let fideliteParClient = new Map();
+let fideliteCycleAdmin = 10;
 async function chargerClientsAdmin() {
   await chargerLeadsSite();
   const conteneur = document.getElementById("liste-clients-admin");
@@ -14605,6 +14838,11 @@ async function chargerClientsAdmin() {
   try {
     const { data: socs } = await supabase.from("societes_clients").select("*").eq("archivee", false);
     (socs || []).forEach(sc => { if (!societesParClient.has(sc.client_id)) societesParClient.set(sc.client_id, []); societesParClient.get(sc.client_id).push(sc); });
+  } catch (e) {}
+  fideliteParClient = new Map();
+  try {
+    const { data: fid } = await supabase.rpc("admin_fidelite_clients");
+    (fid || []).forEach(f => fideliteParClient.set(f.client_id, f));
   } catch (e) {}
   clientsCache = (clients || []).map(cl => ({ ...cl, courses: coursesParClient.get(cl.id) || [] }));
   afficherClientsFiltres(document.getElementById("recherche-client").value.trim().toLowerCase());
@@ -14649,6 +14887,7 @@ function construireCarteClientAdmin(client) {
       <div>Dépensé<b>${totalDepense.toFixed(2)} €</b></div>
       <div>Dernière course<b>${derniereCourseTxt}</b></div>
     </div>
+    ${(() => { const f = fideliteParClient.get(client.id); if (!f) return ""; return `<div class="client-fidelite" style="margin:8px 0; padding:8px 10px; border-radius:10px; background:#eaf7ef; border:1px solid #bfe3cc; color:#0f5132; font-size:.88rem; font-weight:700;">🎁 Fidélité : ${Number(f.faites_total) || 0} course(s) comptée(s) · carte ${Number(f.dans_cycle) || 0}/${esc(String(fideliteCycleAdmin || 10))}${f.recompense_disponible ? " · <span style=\"color:#1a8a4a\">réduction disponible</span>" : ""}${Number(f.recompenses_utilisees) ? " · " + Number(f.recompenses_utilisees) + " remise(s) utilisée(s)" : ""}</div>`; })()}
     <label class="client-habitue-case" style="display:flex; align-items:flex-start; gap:10px; margin:10px 0 4px; padding:10px; border-radius:10px; background:${client.client_habitue ? "#e7f5ec" : "#f4f4f2"}; font-size:.9rem; font-weight:700; color:var(--blanc); cursor:pointer;">
       <input type="checkbox" class="chk-client-habitue" ${client.client_habitue ? "checked" : ""} style="width:22px; height:22px; margin:0; flex:0 0 22px;">
       <span>⭐ Client habitué <small style="display:block; font-weight:500; color:var(--gris);">pas besoin d'attendre un prix pour le Chauffeur privé${!client.client_habitue && coursesTerminees.length ? " — déjà habitué automatiquement (" + coursesTerminees.length + " course(s) terminée(s))" : ""}</small></span>
@@ -16226,6 +16465,36 @@ function badgeChauffeurPriveMercedes(c) {
     });
   });
 })();
+(function installerReglagesFidelite() {
+  const sec = document.getElementById("section-demandes-clients");
+  if (!sec) return;
+  const bloc = document.createElement("details");
+  bloc.id = "fid-reglages";
+  bloc.style.cssText = "background:#fff; border:1px solid #1a8a4a; border-radius:10px; padding:8px 12px; margin:8px 0; color:#111;";
+  bloc.innerHTML = `<summary style="font-weight:800; cursor:pointer;">🎁 Carte de fidélité clients — réglages</summary><div id="fid-corps" style="margin-top:8px;">Chargement…</div>`;
+  sec.insertBefore(bloc, sec.firstChild);
+  bloc.addEventListener("toggle", async () => {
+    if (!bloc.open) return;
+    const z = document.getElementById("fid-corps");
+    const { data } = await supabase.from("parametres_admin").select("valeur").eq("cle", "fidelite").maybeSingle();
+    let c = { actif: true, pourcentage: 20, cycle: 10, plafond_eur: 20 };
+    try { Object.assign(c, JSON.parse((data && data.valeur) || "{}")); } catch (_) {}
+    const champ = "width:80px; padding:8px;";
+    z.innerHTML = `<label style="display:flex; gap:8px; align-items:center; font-weight:700;"><input type="checkbox" id="fid-actif" ${c.actif !== false ? "checked" : ""} style="width:22px; height:22px; margin:0;"> Carte de fidélité active</label>
+      <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap; margin-top:8px;">Toutes les <input type="number" min="1" max="100" id="fid-cycle" value="${Number(c.cycle) || 10}" style="${champ}"> courses → la suivante à −<input type="text" inputmode="decimal" id="fid-pct" value="${esc(String(c.pourcentage).replace(".", ","))}" style="${champ}"> % (max <input type="text" inputmode="decimal" id="fid-max" value="${esc(String(c.plafond_eur).replace(".", ","))}" style="${champ}"> €)</div>
+      <small style="display:block; color:#555; margin-top:6px;">Seules les courses terminées et réellement payées comptent (jamais les annulées, absences, Uber/Bolt). Une remise utilisée sur une course annulée est rendue au client.</small>
+      <button type="button" id="fid-ok" style="width:auto; padding:8px 14px; margin-top:10px;">Enregistrer</button>`;
+    document.getElementById("fid-ok").addEventListener("click", async () => {
+      const n = id => parseFloat(String(document.getElementById(id).value).replace(",", "."));
+      const v = { actif: document.getElementById("fid-actif").checked, pourcentage: n("fid-pct"), cycle: parseInt(document.getElementById("fid-cycle").value, 10), plafond_eur: n("fid-max") };
+      if (!(v.pourcentage > 0 && v.pourcentage <= 100) || !(v.cycle >= 1) || !(v.plafond_eur >= 0)) { alert("Valeurs invalides."); return; }
+      const { error } = await supabase.from("parametres_admin").upsert({ cle: "fidelite", valeur: JSON.stringify(v), updated_at: new Date().toISOString() }, { onConflict: "cle" });
+      if (!error) fideliteCycleAdmin = v.cycle;
+      toastAdmin(error ? "Erreur : " + error.message : "✅ Carte de fidélité enregistrée");
+    });
+  });
+  try { if (supabase && supabase.from) supabase.from("parametres_admin").select("valeur").eq("cle", "fidelite").maybeSingle().then(r => { try { fideliteCycleAdmin = JSON.parse(r.data.valeur).cycle || 10; } catch (_) {} }, () => {}); } catch (_) {}
+})();
 (function installerPhotosVehiculesClient() {
   const sec = document.getElementById("section-demandes-clients");
   if (!sec) return;
@@ -16566,6 +16835,26 @@ function twQRSvg(txt){ var M=twQR(txt), S=M.length, d=""; for(var y=0;y<S;y++)fo
   });
   var nav = document.querySelector('nav button[data-onglet="sorties"]'); if (nav) nav.addEventListener("click", charger);
 }catch(e){ console.warn("[sorties admin]", e); }})();
+
+// 💚 Pourboire reçu (push pendant que la page est ouverte) : petit carillon doux, volume bas
+(function () {
+  if (!navigator.serviceWorker) return;
+  navigator.serviceWorker.addEventListener("message", function (ev) {
+    if (!ev.data || ev.data.type !== "pourboire_recu") return;
+    try {
+      var ctx = new (window.AudioContext || window.webkitAudioContext)();
+      [[880, 0], [1318.5, 0.18]].forEach(function (n) {
+        var o = ctx.createOscillator(), g = ctx.createGain();
+        o.type = "sine"; o.frequency.value = n[0];
+        g.gain.setValueAtTime(0.0001, ctx.currentTime + n[1]);
+        g.gain.exponentialRampToValueAtTime(0.08, ctx.currentTime + n[1] + 0.03);
+        g.gain.exponentialRampToValueAtTime(0.0001, ctx.currentTime + n[1] + 0.6);
+        o.connect(g); g.connect(ctx.destination); o.start(ctx.currentTime + n[1]); o.stop(ctx.currentTime + n[1] + 0.65);
+      });
+      setTimeout(function () { try { ctx.close(); } catch (e) {} }, 1500);
+    } catch (e) {}
+  });
+})();
 </script>
 </body>
 </html>
