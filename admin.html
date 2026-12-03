@@ -1490,18 +1490,32 @@ nav button.actif{ background:var(--tw-vert-fonce); border-color:var(--tw-vert-fo
   <input type="email" id="email-admin" placeholder="ton.email@exemple.com" autocomplete="email">
   <div id="bloc-otp-admin" style="display:none;">
     <label for="otp-admin">Code reçu par email</label>
-    <input type="text" id="otp-admin" inputmode="numeric" placeholder="123456">
+    <input type="text" id="otp-admin" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]*" maxlength="10" placeholder="123456">
   </div>
   <button id="btn-envoyer-code-admin">Recevoir un code</button>
   <button id="btn-valider-code-admin" class="secondaire" style="display:none;">Se connecter</button>
   <p id="erreur-login-admin"></p>
+  <a href="chauffeur.html" id="tw-aller-chauffeur" style="display:none; margin:14px 0 0; padding:15px; border-radius:12px; background:#178a46; color:#fff; font-weight:800; font-size:1.05rem; text-align:center; text-decoration:none;">🚕 Aller à l'espace chauffeur</a>
+  <p style="text-align:center; margin:16px 0 0; font-size:.82rem;"><a href="chauffeur.html" style="color:#555; text-decoration:underline;">Chauffeur ? 🚕 Aller à l'espace chauffeur</a></p>
 </div>
+<script>
+/* App native « Taxi Wal Driver » : si elle rouvre admin.html (dernière page mémorisée), on propose clairement l'espace chauffeur.
+   L'accès admin reste possible (on ne redirige jamais automatiquement). */
+(function(){try{
+  var natif=false;
+  try{ natif=!!(window.Capacitor && window.Capacitor.isNativePlatform && window.Capacitor.isNativePlatform()); }catch(e){}
+  if(!natif && /TaxiWal|Capacitor/i.test(navigator.userAgent||"")) natif=true;
+  try{ if(!natif && localStorage.getItem("taxiwal_app_driver")==="1") natif=true; }catch(e){}
+  window.TW_APP_DRIVER=natif;
+  if(natif){ var b=document.getElementById("tw-aller-chauffeur"); if(b) b.style.display="block"; }
+}catch(e){}})();
+</script>
 
 <div id="app-admin" style="display:none;">
 
 <header>
   <div style="display:flex; align-items:center; gap:12px; margin-bottom:6px; position:relative;">
-    <img src="icon-192.png" alt="Taxi Wal" style="width:40px; height:40px; border-radius:10px; flex-shrink:0;">
+    <img src="logo-taxiwal-96.webp" onerror="this.onerror=null;this.src='icon-192.png'" alt="Taxi Wal" width="40" height="40" style="width:40px; height:40px; border-radius:10px; flex-shrink:0;">
     <h1 style="margin:0; flex:1;">Taxi Wal — Admin</h1>
     <button id="btn-menu-admin" style="width:auto; padding:8px 12px; background:var(--noir); border:1px solid #cfcfcd; border-radius:8px; color:var(--blanc); font-size:1.1rem; cursor:pointer;">☰</button>
     <div id="menu-admin-deroulant" style="display:none; position:absolute; top:46px; right:0; background:var(--noir-2); border:1px solid #cfcfcd; border-radius:10px; box-shadow:0 4px 14px rgba(0,0,0,.15); z-index:20; min-width:180px; overflow:hidden;">
@@ -1536,7 +1550,7 @@ nav button.actif{ background:var(--tw-vert-fonce); border-color:var(--tw-vert-fo
     <button data-onglet="clients">👥 Comptes clients app</button>
   </nav>
   <div id="barre-section-admin">
-    <button type="button" id="btn-retour-menu">← Menu</button>
+    <button type="button" id="btn-retour-menu">← Accueil</button>
     <span id="titre-section-admin"></span>
   </div>
   <button id="btn-installer-app" style="display:none; margin-top:10px; background:var(--vert); border:none; border-radius:8px; color:#fff; padding:10px; font-weight:600; cursor:pointer;">📲 Installer l'application</button>
@@ -2882,13 +2896,18 @@ document.getElementById("btn-envoyer-code-admin").addEventListener("click", asyn
 
   try {
     const { error } = await supabase.auth.signInWithOtp({ email });
-    if (error) { erreur.textContent = "Erreur : " + error.message; btn.disabled = false; btn.textContent = texteOriginal; return; }
+    if (error) {
+      btn.disabled = false; btn.textContent = texteOriginal;
+      if (window.twOtpTropDeDemandes && window.twOtpTropDeDemandes(error, email)) return;
+      erreur.textContent = "Erreur : " + error.message; return;
+    }
 
     document.getElementById("bloc-otp-admin").style.display = "block";
     btn.style.display = "none";
+    btn.disabled = false; btn.textContent = texteOriginal;
     document.getElementById("btn-valider-code-admin").style.display = "block";
-    // iPhone : l'app peut redémarrer pendant qu'on lit le mail → on garde « code envoyé » 15 min
-    try { localStorage.setItem("taxiwal_otp_admin", JSON.stringify({ email, t: Date.now() })); } catch (e) {}
+    // iPhone : l'app peut redémarrer pendant qu'on lit le mail → « code envoyé » gardé 10 min
+    if (window.twOtpEnvoye) window.twOtpEnvoye(email);
   } catch (e) {
     erreur.textContent = "Connexion impossible. Vérifie ta connexion internet et réessaie.";
     btn.disabled = false;
@@ -2898,31 +2917,75 @@ document.getElementById("btn-envoyer-code-admin").addEventListener("click", asyn
 
 document.getElementById("btn-valider-code-admin").addEventListener("click", async () => {
   const email = document.getElementById("email-admin").value.trim();
-  const otp = document.getElementById("otp-admin").value.trim();
+  const otp = document.getElementById("otp-admin").value.replace(/\s/g, "");
   const erreur = document.getElementById("erreur-login-admin");
+  if (!/^\d{6,8}$/.test(otp)) { erreur.textContent = "Tape le code complet (6 à 8 chiffres) reçu par email."; return; }
 
   const { data, error } = await supabase.auth.verifyOtp({ email, token: otp, type: "email" });
   if (error) { erreur.textContent = "Code invalide ou expiré : utilise le DERNIER code reçu."; return; }
 
-  try { localStorage.removeItem("taxiwal_otp_admin"); } catch (e) {}
+  if (window.twOtpEfface) window.twOtpEfface(); else try { localStorage.removeItem("taxiwal_otp_admin"); } catch (e) {}
   await verifierEtDemarrerAdmin();
 });
-// Au redémarrage de l'app (retour depuis Mail) : réafficher directement la case du code
-(function () {
-  try {
-    const o = JSON.parse(localStorage.getItem("taxiwal_otp_admin") || "null");
-    if (!o || !o.email || Date.now() - o.t > 15 * 60000) return;
-    document.getElementById("email-admin").value = o.email;
-    document.getElementById("bloc-otp-admin").style.display = "block";
-    document.getElementById("btn-envoyer-code-admin").style.display = "none";
-    document.getElementById("btn-valider-code-admin").style.display = "block";
-    document.getElementById("erreur-login-admin").textContent = "Code déjà envoyé à " + o.email + " : tape-le ci-dessus.";
-    const lien = document.createElement("button"); lien.type = "button"; lien.className = "secondaire";
-    lien.textContent = "Renvoyer un nouveau code"; lien.style.marginTop = "10px";
-    lien.onclick = () => { try { localStorage.removeItem("taxiwal_otp_admin"); } catch (e) {} location.reload(); };
-    document.getElementById("btn-valider-code-admin").after(lien);
-  } catch (e) {}
-})();
+// Au redémarrage de l'app (retour depuis Mail) : réafficher directement la case du code (10 min, sans renvoi automatique)
+/* iPhone (app Taxi Wal Driver) : la page peut recharger pendant qu'on lit le mail → « code envoyé » gardé 10 min
+   ({email, sentAt}) et, au retour, on réaffiche directement la case du code. Jamais de renvoi automatique. */
+(function(){try{
+  var K="taxiwal_otp_admin", $=function(i){return document.getElementById(i);};
+  var bloc=$("bloc-otp-admin"), em=$("email-admin"), env=$("btn-envoyer-code-admin"), val=$("btn-valider-code-admin"), login=$("ecran-login-admin"), er=$("erreur-login-admin");
+  if(!bloc||!em||!env||!val||!login) return;
+  var timer=null, outils=null;
+  function lire(){ var o=null; try{o=JSON.parse(localStorage.getItem(K)||"null");}catch(e){} if(o&&o.t&&!o.sentAt) o.sentAt=o.t;
+    return (o&&o.email&&Date.now()-o.sentAt<10*60000)?o:null; }
+  function efface(){ try{localStorage.removeItem(K);}catch(e){} clearInterval(timer); }
+  window.twOtpEfface=efface;
+  new MutationObserver(function(){ if(login.style.display==="none") efface(); }).observe(login,{attributes:true,attributeFilter:["style"]});
+  function outilsCode(){
+    if(outils) return outils;
+    outils=document.createElement("div"); outils.id="tw-otp-outils";
+    outils.innerHTML='<p id="tw-otp-info" style="margin:10px 0 0;font-size:.9rem;color:#1d4f86;background:#eef4fb;border:1px solid #bcd3ee;border-radius:10px;padding:9px 12px;"></p>'
+      +'<button type="button" id="tw-otp-renvoyer" style="margin-top:10px;background:#fff;color:#178a46;border:2px solid #178a46;">🔁 Renvoyer le code</button>'
+      +'<button type="button" id="tw-otp-changer" style="margin-top:6px;background:transparent;color:#178a46;border:0;text-decoration:underline;font-weight:700;min-height:44px;">✏️ Changer d\'adresse</button>';
+    val.after(outils);
+    outils.querySelector("#tw-otp-renvoyer").addEventListener("click",function(){
+      if(this.disabled) return;
+      if(er) er.textContent="";
+      env.disabled=false; env.click();   // même envoi que « Recevoir un code »
+    });
+    outils.querySelector("#tw-otp-changer").addEventListener("click",function(){
+      efface(); bloc.style.display="none"; val.style.display="none"; outils.style.display="none";
+      env.style.display="block"; env.disabled=false; var o=$("otp-admin"); if(o) o.value=""; if(er) er.textContent="";
+      try{ em.focus(); em.select(); }catch(e){}
+    });
+    return outils;
+  }
+  function compte(sentAt){
+    var b=outilsCode().querySelector("#tw-otp-renvoyer"); clearInterval(timer);
+    var maj=function(){ var r=Math.ceil(60-(Date.now()-sentAt)/1000);
+      if(r>0){ b.disabled=true; b.style.opacity=".55"; b.textContent="🔁 Renvoyer le code ("+r+" s)"; }
+      else { clearInterval(timer); b.disabled=false; b.style.opacity="1"; b.textContent="🔁 Renvoyer le code"; } };
+    maj(); timer=setInterval(maj,1000);
+  }
+  function montrer(o){
+    em.value=o.email; bloc.style.display="block"; env.style.display="none"; val.style.display="block";
+    var t=outilsCode(); t.style.display="block";
+    t.querySelector("#tw-otp-info").textContent="📩 Code envoyé à "+o.email+". Tape le DERNIER code reçu (regarde aussi dans les spams).";
+    compte(o.sentAt);
+    try{ var c=$("otp-admin"); if(c && !c.value) c.focus(); }catch(e){}
+  }
+  window.twOtpEnvoye=function(email){ var o={email:email,sentAt:Date.now()}; try{localStorage.setItem(K,JSON.stringify(o));}catch(e){} montrer(o); };
+  window.twOtpTropDeDemandes=function(err,email){
+    var m=String((err&&(err.message||err.code))||"")+" "+((err&&err.status)||"");
+    if(!/rate|too many|429|security purposes|seconds/i.test(m)) return false;
+    var o=lire(); if(!o||o.email!==email) o={email:email,sentAt:Date.now()-30000};
+    try{localStorage.setItem(K,JSON.stringify(o));}catch(e){}
+    montrer(o); if(er) er.textContent="Un code vient déjà d'être envoyé : utilise le dernier code reçu.";
+    return true;
+  };
+  var o=lire(); if(!o){ try{localStorage.removeItem(K);}catch(e){} return; }
+  montrer(o);
+}catch(e){}})();
+
 
 async function verifierEtDemarrerAdmin(essai = 0) {
   const erreur = document.getElementById("erreur-login-admin");
@@ -2941,6 +3004,7 @@ async function verifierEtDemarrerAdmin(essai = 0) {
   }
   if (!profil || profil.role !== "admin") {
     erreur.textContent = "Ce compte n'est pas autorisé à accéder à l'administration.";
+    try { document.getElementById("tw-aller-chauffeur").style.display = "block"; } catch (e) {}
     await supabase.auth.signOut({ scope: "local" });
     return;
   }
@@ -8881,6 +8945,8 @@ function etatSuiviChauffeur(p, courseActive) {
   if (p.mode_prive) return { texte: "🔒 Mode privé (position masquée)", fond: "#8a919c" };
   const minutes = p.updated_at ? (Date.now() - new Date(p.updated_at).getTime()) / 60000 : 9999;
   if (p.localisation_refusee) return { texte: "⚠️ Localisation désactivée", fond: "#d97706" };
+  const ci = window.cpInfos && window.cpInfos[p.chauffeur_id];
+  if (ci && CP_ETATS[ci.etat]) return { texte: CP_ETATS[ci.etat].lib + (ci.source === "traceur" ? " · 📡" : ""), fond: CP_ETATS[ci.etat].fond };
   if (minutes > 10) return { texte: "⚫ Hors ligne", fond: "#6b6b6b" };
   if (courseActive) return { texte: "🚕 En course", fond: "#c81e2c" };
   return p.disponible ? { texte: "✅ Libre", fond: "#1f8a4c" } : { texte: "⏸️ Occupé / pas disponible", fond: "#6b6b6b" };
@@ -8892,7 +8958,8 @@ function completerFicheSuivi(div, p, courseActive) {
   const vitesse = p.vitesse_kmh != null ? Math.round(Number(p.vitesse_kmh)) + " km/h" : "—";
   div.insertAdjacentHTML("beforeend", `
     <div class="cc-ligne"><span class="cc-etat-gps" style="background:${etat.fond};">${etat.texte}</span></div>
-    <div class="cc-ligne">🕒 Vu ${esc(p.updated_at ? ageMiseAJour(p.updated_at) : "jamais")} · 🚀 ${esc(vitesse)}</div>
+    <div class="cc-ligne">🕒 Vu ${esc(p.updated_at ? ageMiseAJour(p.updated_at) : "jamais")} · 🚀 ${esc(vitesse)}${p.source_position === "traceur" ? " · 📡 traceur" : ""}</div>
+    <div id="cc-direct-${esc(p.chauffeur_id)}">${typeof cpDirectHtml === "function" && window.cpInfos ? cpDirectHtml(window.cpInfos[p.chauffeur_id]) : ""}</div>
     <div class="cc-ligne cc-contact">${tel ? `📞 <a href="tel:${esc(tel.replace(/\s/g, ""))}">${esc(tel)}</a>` : "📞 —"}${email ? ` · ✉️ <a href="mailto:${esc(email)}">${esc(email)}</a>` : ""}</div>
     ${p.localisation_refusee ? `<div class="cc-ligne" style="color:#d97706;">Le chauffeur a coupé la localisation de son téléphone${p.localisation_refusee_le ? " (" + esc(ageMiseAJour(p.localisation_refusee_le)) + ")" : ""}. Dernière position connue affichée.</div>` : ""}`);
   div.title = "Cliquer pour centrer la carte sur ce chauffeur";
@@ -9253,6 +9320,8 @@ async function chargerCarteInterne() {
     .select("*, profils:chauffeur_id(nom, role, telephone)");
   if (error) { console.error(error); return; }
   await chargerEmailsChauffeurs();
+  // 📡 v73 : traceur de la voiture du chauffeur = source prioritaire (avant la liste ET la carte : même source partout)
+  try { await cpAppliquerTraceurs(positionsBrutes); } catch (e) { console.warn("traceurs", e); }
   // seulement les chauffeurs / sous-traitants, et pas les positions de plus de 24 h
   const positions = (positionsBrutes || []).filter(p =>
     p.profils?.role !== "admin" && p.updated_at && Date.now() - new Date(p.updated_at).getTime() < 24 * 3600e3);
@@ -9270,7 +9339,6 @@ async function chargerCarteInterne() {
   (coursesEnCours || []).filter(estReservationReelle).forEach(c => { coursesParChauffeur[c.chauffeur_id] = c; });
 
   dernieresPositionsCarte = positionsVisibles;
-  afficherListeChauffeursCarte(positions, coursesParChauffeur);
   setTimeout(() => centrerSurChauffeurs(false), 300);
 
   Object.keys(lignesRouteCarte).forEach(chauffeurId => {
@@ -9280,6 +9348,8 @@ async function chargerCarteInterne() {
   // NB : quand les traceurs GPS matériels des voitures seront intégrés, la position du traceur d'un véhicule
   // devra AUSSI être masquée (pas de marqueur) si le chauffeur actuel de ce véhicule est en mode privé.
   try { await cpPreparer(positionsVisibles); } catch (e) { console.warn("carte plan", e); }
+  // fiches du bas : APRÈS le calcul d'état → même source et même état que « Chauffeurs par état »
+  afficherListeChauffeursCarte(positions, coursesParChauffeur);
   for (const p of positionsVisibles) {
     const nom = p.profils?.nom || "Chauffeur";
     const courseActive = coursesParChauffeur[p.chauffeur_id];
@@ -9348,7 +9418,7 @@ async function chargerCarteInterne() {
     });
   }
   cpListeStatuts();
-  cpDessinerPlan().catch(e => console.warn("plan", e));
+  cpDessinerPlan().then(() => cpDessinerTraces()).catch(e => console.warn("plan", e));
 }
 
 setInterval(() => {
@@ -10999,11 +11069,19 @@ async function cpPreparer(positions) {
     const courant = siennes.find(c => c.statut === "en_cours")
       || (rue ? null : siennes.find(c => { const m = (new Date(c.date_heure).getTime() - maintenant) / 60000; return m <= 60 && m >= -45; })) || null;
     const suivante = siennes.find(c => c !== courant && c.statut !== "en_cours" && new Date(c.date_heure).getTime() >= (courant ? new Date(courant.date_heure).getTime() : maintenant - 45 * 60000)) || null;
-    const vid = (courant && courant.vehicule_id) || (mesFeuilles[0] && mesFeuilles[0].vehicule_id) || null;
+    const vid = p.vehicule_traceur || (window.cpTraceurs.vehiculeParChauffeur || {})[id] || (courant && courant.vehicule_id) || (mesFeuilles[0] && mesFeuilles[0].vehicule_id) || null;
     const veh = vid ? (vehiculesCache || []).find(v => v.id === vid) : null;
     // Arrêt en cours : détection sur la dernière heure de positions
     let arret = null;
-    const pts = (rg.data || []).filter(g => g.chauffeur_id === id).map(g => ({ t: new Date(g.enregistre_le).getTime(), lat: g.latitude, lon: g.longitude }));
+    let pts = (rg.data || []).filter(g => g.chauffeur_id === id).map(g => ({ t: new Date(g.enregistre_le).getTime(), lat: g.latitude, lon: g.longitude }));
+    if (p.source_position === "traceur" && p.unit_id) {
+      // voiture suivie par son traceur : l'arrêt se calcule sur les points du traceur (pas sur l'ancien GPS du téléphone)
+      try {
+        const { data: tp } = await supabase.from("traceurs_positions").select("lat, lon, position_at").eq("unit_id", p.unit_id)
+          .gte("position_at", new Date(maintenant - 3600e3).toISOString()).order("position_at", { ascending: true }).limit(3000);
+        pts = (tp || []).filter(r => r.lat != null).map(r => ({ t: new Date(r.position_at).getTime(), lat: Number(r.lat), lon: Number(r.lon) }));
+      } catch (_) { pts = []; }
+    }
     if (pts.length >= 2) {
       const r = akDetecter(pts, { rayonM: 80, minArretMin: 3 });
       const dernier = r.arrets[r.arrets.length - 1], finPts = r.points[r.points.length - 1];
@@ -11015,8 +11093,9 @@ async function cpPreparer(positions) {
     let source = "telephone";
     const feuilleOuverte = mesFeuilles.find(f => !f.heure_fin);
     const vehJour = (feuilleOuverte && feuilleOuverte.vehicule_id) || vid;
-    const t = vehJour ? traceursParVehicule[vehJour] : null;
-    if (t && t.lat != null && t.position_at) {
+    const t = p.source_position === "traceur" ? null : (vehJour ? traceursParVehicule[vehJour] : null);
+    if (p.source_position === "traceur") source = "traceur";
+    if (t && t.lat != null && t.position_at && maintenant - new Date(t.position_at).getTime() < CP_TRACEUR_FRAIS_MIN * 60000) {
       const tT = new Date(t.position_at).getTime(), tP = p.updated_at ? new Date(p.updated_at).getTime() : 0;
       if (!(tP - tT > 2 * 60000)) {
         p.latitude = Number(t.lat); p.longitude = Number(t.lon); p.updated_at = t.position_at;
@@ -11036,6 +11115,161 @@ async function cpPreparer(positions) {
     window.cpInfos[id] = { etat, courant, rue, rueApproche, source, debutCourse, suivante, arret, faites, ageMin, vehicule: veh ? (veh.nom + (veh.plaque ? " (" + veh.plaque + ")" : "")) : "", p };
   }
 }
+// ================== v73 : traceurs prioritaires + trajet en direct de la course ==================
+// Voiture du chauffeur : feuille OUVERTE du jour → voiture du jour (attribution) → feuille la plus récente du jour.
+// Si un traceur existe pour cette voiture et que sa position a moins de 10 min : c'est LA source (position, vitesse, cap).
+const CP_TRACEUR_FRAIS_MIN = 10;
+window.cpTraceurs = { parVehicule: {}, vehiculeParChauffeur: {} };
+async function cpAppliquerTraceurs(positions) {
+  const liste = (positions || []).filter(p => p.profils?.role !== "admin");
+  if (!liste.length) return;
+  const ids = liste.map(p => p.chauffeur_id), jour = dateLocaleISO();
+  let trs = [], fr = [], av = [];
+  try {
+    const r = await Promise.all([
+      supabase.from("traceurs").select("unit_id, nom, vehicule_id, lat, lon, vitesse, cap, position_at").not("vehicule_id", "is", null),
+      supabase.from("feuilles_route").select("chauffeur_id, vehicule_id, heure_fin, created_at").in("chauffeur_id", ids).eq("date_service", jour).order("created_at", { ascending: false }),
+      supabase.from("attributions_vehicules").select("chauffeur_id, vehicule_id, created_at").in("chauffeur_id", ids).eq("date_service", jour).eq("actif", true).order("created_at", { ascending: false })
+    ]);
+    trs = r[0].data || []; fr = r[1].data || []; av = r[2].data || [];
+  } catch (e) { console.warn("traceurs", e); return; }
+  const parVeh = {}; trs.forEach(t => { parVeh[t.vehicule_id] = t; });
+  // rang : 0 = feuille ouverte, 1 = voiture du jour, 2 = feuille récente du jour
+  const choix = {};
+  ids.forEach(id => {
+    const ouverte = fr.find(f => f.chauffeur_id === id && !f.heure_fin && f.vehicule_id);
+    const att = av.find(a => a.chauffeur_id === id && a.vehicule_id);
+    const recente = fr.find(f => f.chauffeur_id === id && f.vehicule_id);
+    if (ouverte) choix[id] = { vid: ouverte.vehicule_id, rang: 0 };
+    else if (att) choix[id] = { vid: att.vehicule_id, rang: 1 };
+    else if (recente) choix[id] = { vid: recente.vehicule_id, rang: 2 };
+  });
+  // Un traceur ne va qu'à UN chauffeur : celui qui a le meilleur rang pour cette voiture
+  const meilleur = {};
+  Object.entries(choix).forEach(([id, c]) => { if (!meilleur[c.vid] || c.rang < meilleur[c.vid].rang) meilleur[c.vid] = { id, rang: c.rang }; });
+  window.cpTraceurs = { parVehicule: parVeh, vehiculeParChauffeur: Object.fromEntries(Object.entries(choix).map(([id, c]) => [id, c.vid])) };
+  const maintenant = Date.now();
+  for (const p of liste) {
+    p.source_position = p.source_position || "telephone";
+    const c = choix[p.chauffeur_id];
+    if (!c || p.mode_prive || !meilleur[c.vid] || meilleur[c.vid].id !== p.chauffeur_id) continue;
+    const t = parVeh[c.vid];
+    if (!t || t.lat == null || t.lon == null || !t.position_at) continue;
+    const tT = new Date(t.position_at).getTime();
+    if (maintenant - tT > CP_TRACEUR_FRAIS_MIN * 60000) continue;
+    const tP = p.updated_at ? new Date(p.updated_at).getTime() : 0;
+    p.position_telephone = { latitude: p.latitude, longitude: p.longitude, updated_at: p.updated_at };
+    if (tT >= tP - 2 * 60000 || maintenant - tP > CP_TRACEUR_FRAIS_MIN * 60000) {
+      p.latitude = Number(t.lat); p.longitude = Number(t.lon); p.updated_at = t.position_at;
+    }
+    p.vitesse_kmh = t.vitesse != null ? Number(t.vitesse) : p.vitesse_kmh;
+    p.cap = t.cap != null ? Number(t.cap) : null;
+    p.source_position = "traceur"; p.unit_id = t.unit_id; p.vehicule_traceur = c.vid;
+    p.localisation_refusee = false;   // la voiture est suivie par son traceur
+  }
+}
+
+// --- Cap → direction en français, et ville « vers » ---
+const CP_VILLES = [["Mons",50.4542,3.9567],["Frameries",50.4069,3.8966],["Quaregnon",50.4386,3.8650],["Pâturages",50.4064,3.8566],["Boussu",50.4344,3.7958],
+  ["Saint-Ghislain",50.4500,3.8183],["Dour",50.3958,3.7792],["Jemappes",50.4500,3.8858],["Hornu",50.4333,3.8297],["Colfontaine",50.4097,3.8486],
+  ["Quiévrain",50.4053,3.6847],["Hensies",50.4333,3.6833],["Bernissart",50.4747,3.6461],["Péruwelz",50.5083,3.5917],["Tournai",50.6056,3.3889],
+  ["Charleroi",50.4108,4.4446],["La Louvière",50.4800,4.1872],["Binche",50.4111,4.1650],["Soignies",50.5786,4.0703],["Ath",50.6292,3.7778],
+  ["Bruxelles",50.8467,4.3525],["Maubeuge",50.2775,3.9734],["Valenciennes",50.3570,3.5235],["Lille",50.6292,3.0573],
+  ["Brussels Airport (Zaventem)",50.9010,4.4844],["Charleroi Airport",50.4592,4.4538]];
+function cpDirection(cap) {
+  if (cap == null || isNaN(cap)) return "";
+  const n = ["nord", "nord-est", "est", "sud-est", "sud", "sud-ouest", "ouest", "nord-ouest"];
+  return n[Math.round((((cap % 360) + 360) % 360) / 45) % 8];
+}
+function cpRelevement(a, b) {
+  const r = Math.PI / 180, y = Math.sin((b.lon - a.lon) * r) * Math.cos(b.lat * r);
+  const x = Math.cos(a.lat * r) * Math.sin(b.lat * r) - Math.sin(a.lat * r) * Math.cos(b.lat * r) * Math.cos((b.lon - a.lon) * r);
+  return (Math.atan2(y, x) / r + 360) % 360;
+}
+function cpVilleDevant(lat, lon, cap) {
+  if (cap == null || isNaN(cap)) return null;
+  const ici = { lat, lon };
+  const cand = CP_VILLES.map(([nom, la, lo]) => {
+    const d = akDistM(ici, { lat: la, lon: lo }) / 1000;
+    let ecart = Math.abs(cpRelevement(ici, { lat: la, lon: lo }) - cap); if (ecart > 180) ecart = 360 - ecart;
+    return { nom, d, ecart };
+  }).filter(v => v.d > 0.8 && v.ecart <= 40);
+  const proche = cand.filter(v => v.d <= 10).sort((a, b) => a.d - b.d)[0];
+  return proche || cand.filter(v => v.d <= 40).sort((a, b) => a.d - b.d)[0] || null;
+}
+
+// --- Adresse (géocodage inverse existant), limité à 1 demande / 30 s par véhicule ---
+const cpRueCache = {};
+async function cpRueActuelle(cle, lat, lon) {
+  const c = cpRueCache[cle];
+  if (c && (Date.now() - c.t < 30000)) return c.adr;
+  cpRueCache[cle] = { t: Date.now(), adr: c ? c.adr : "" };
+  try { const adr = await adresseDepuisCoords(lat, lon); cpRueCache[cle].adr = adr || ""; } catch (e) {}
+  return cpRueCache[cle].adr;
+}
+
+// --- Trajet depuis le départ (traceurs_positions), chargé par morceaux ---
+const cpTraces = {};   // unit_id → { depuis, pts:[{lat,lon,t}], dernier }
+async function cpChargerTrace(unit, depuisMs) {
+  let tr = cpTraces[unit];
+  if (!tr || tr.depuis !== depuisMs) tr = cpTraces[unit] = { depuis: depuisMs, pts: [], dernier: new Date(depuisMs).toISOString() };
+  try {
+    const { data } = await supabase.from("traceurs_positions").select("lat, lon, position_at").eq("unit_id", unit)
+      .gt("position_at", tr.dernier).order("position_at", { ascending: true }).limit(3000);
+    (data || []).forEach(r => { if (r.lat != null && r.lon != null) tr.pts.push({ lat: Number(r.lat), lon: Number(r.lon), t: new Date(r.position_at).getTime() }); });
+    if (data && data.length) tr.dernier = data[data.length - 1].position_at;
+  } catch (e) { console.warn("trace", e); }
+  return tr;
+}
+let cpCoucheTrace = null;
+const cpDepartAdr = {};
+async function cpDessinerTraces() {
+  if (!carteLeaflet) return;
+  const nouvelle = L.layerGroup();
+  const hm = t => new Date(t).toLocaleTimeString("fr-BE", { hour: "2-digit", minute: "2-digit" });
+  for (const [id, i] of Object.entries(window.cpInfos || {})) {
+    const p = i.p;
+    i.direct = null;
+    if (p.mode_prive || i.etat !== "course") continue;
+    const direct = { vitesse: p.vitesse_kmh != null ? Math.round(p.vitesse_kmh) : null, direction: cpDirection(p.cap), source: i.source };
+    const ville = cpVilleDevant(p.latitude, p.longitude, p.cap);
+    if (ville) direct.vers = ville.nom;
+    direct.rue = await cpRueActuelle(p.unit_id || id, p.latitude, p.longitude);
+    if (p.unit_id && i.debutCourse) {
+      const tr = await cpChargerTrace(p.unit_id, i.debutCourse);
+      if (tr.pts.length) {
+        const ll = tr.pts.map(x => [x.lat, x.lon]); ll.push([p.latitude, p.longitude]);
+        L.polyline(ll, { color: "#1d4ed8", weight: 4, opacity: .85 }).addTo(nouvelle);
+        const d0 = tr.pts[0], cle = p.unit_id + "@" + i.debutCourse;
+        if (!cpDepartAdr[cle]) { cpDepartAdr[cle] = "…"; adresseDepuisCoords(d0.lat, d0.lon).then(a => { cpDepartAdr[cle] = a || ""; }).catch(() => {}); }
+        direct.depart = { heure: hm(d0.t), adresse: cpDepartAdr[cle] !== "…" ? cpDepartAdr[cle] : "" };
+        L.marker([d0.lat, d0.lon], { icon: L.divIcon({ className: "", iconSize: [0, 0], html: `<div style="transform:translate(-50%,-50%); background:#1f8a4c; color:#fff; font-weight:800; font-size:11px; padding:3px 7px; border-radius:999px; border:2px solid #fff; box-shadow:0 1px 5px rgba(0,0,0,.4); white-space:nowrap;">🟢 ${esc(hm(d0.t))}${direct.depart.adresse ? " · " + esc(String(direct.depart.adresse).slice(0, 30)) : ""}</div>` }) }).addTo(nouvelle);
+        const km = tr.pts.reduce((s, x, k) => k ? s + akDistM(tr.pts[k - 1], x) / 1000 : 0, 0);
+        direct.km = km;
+      }
+    }
+    if (i.plan && i.plan.dest) direct.eta = { min: i.plan.dest.min, km: i.plan.dest.km };
+    i.direct = direct;
+    const m = marqueurs[id];
+    if (m && m.getPopup()) { const ex = m.getPopup().getContent(); m.setPopupContent(String(ex).replace(/<div class="cp-direct"[\s\S]*?<\/div><!--fin-->/, "") + cpDirectHtml(i)); }
+    const fiche = document.getElementById("cc-direct-" + id);
+    if (fiche) fiche.innerHTML = cpDirectHtml(i);
+  }
+  if (cpCoucheTrace) carteLeaflet.removeLayer(cpCoucheTrace);
+  cpCoucheTrace = nouvelle.addTo(carteLeaflet);
+  cpListeStatuts();
+}
+function cpDirectHtml(i) {
+  const d = i && i.direct; if (!d) return "";
+  const l = [];
+  if (d.depart) l.push(`🟢 Départ ${esc(d.depart.heure)}${d.depart.adresse ? " · " + esc(d.depart.adresse) : ""}${d.km ? ` · ${d.km.toFixed(1).replace(".", ",")} km parcourus` : ""}`);
+  if (d.rue) l.push(`📍 ${esc(d.rue)}`);
+  const dir = [d.direction ? "🧭 cap " + d.direction : "", d.vers ? "vers " + esc(d.vers) : "", d.vitesse != null ? d.vitesse + " km/h" : ""].filter(Boolean).join(" · ");
+  if (dir) l.push(dir);
+  if (d.eta) l.push(`🏁 arrivée ≈ ${cpFmtMin(d.eta.min)} (${d.eta.km.toFixed(1).replace(".", ",")} km)${typeof cpHeureDans === "function" ? " · vers " + cpHeureDans(d.eta.min) : ""}`);
+  return `<div class="cp-direct" style="margin-top:4px; padding:6px 8px; border-radius:8px; background:#eef4fb; border:1px solid #bcd3ee; color:#1d3557; font-size:.8rem; line-height:1.4;">${l.join("<br>")}</div><!--fin-->`;
+}
+
 // Phrase d'état détaillée
 function cpTexteEtat(i) {
   const pl = i.plan;
@@ -11050,14 +11284,15 @@ function cpTexteEtat(i) {
   if (i.etat === "approche") return `🟠 en approche du client${i.rueApproche && i.rueApproche.embarquement_lieu ? " → " + esc(i.rueApproche.embarquement_lieu) : ""}${pl && pl.legs[0] ? ` (arrivée ≈ ${cpFmtMin(pl.legs[0].min)})` : ""}${i.rueApproche && i.rueApproche.index_depart != null ? " · index départ " + esc(String(i.rueApproche.index_depart)) : ""}${i.source === "traceur" ? " · 📡 traceur" : ""}`;
   if (i.etat === "arrete") return `⏸️ arrêté depuis ${cpFmtMin((Date.now() - i.arret.depuis) / 60000)}${i.arret.lieu ? " — " + esc(i.arret.lieu) : ""}${i.p.disponible ? " · disponible" : ""}`;
   if (i.etat === "horsligne") return `⚪ hors ligne depuis ${cpFmtMin(i.ageMin)}`;
-  if (i.etat === "pause") return `⏸️ pause (pas disponible)${i.source === "traceur" ? " · 📡 traceur" : ""}`;
-  return `🔵 disponible${i.source === "traceur" ? " · 📡 traceur" : ""}`;
+  const roule = i.p && i.p.vitesse_kmh != null && i.p.vitesse_kmh >= 8 ? ` · 🚗 en route ${Math.round(i.p.vitesse_kmh)} km/h${cpDirection(i.p.cap) ? " vers le " + cpDirection(i.p.cap) : ""}` : "";
+  if (i.etat === "pause") return `⏸️ pause (pas disponible)${roule}${i.source === "traceur" ? " · 📡 traceur" : ""}`;
+  return `🔵 disponible${roule}${i.source === "traceur" ? " · 📡 traceur" : ""}`;
 }
 function cpPopupExtra(p) {
   const i = window.cpInfos[p.chauffeur_id];
   if (!i) return "";
   const h = d => new Date(d).toLocaleTimeString("fr-BE", { hour: "2-digit", minute: "2-digit" });
-  return `<div style="margin-top:6px; border-top:1px solid #eee; padding-top:6px; font-size:.82rem;">
+  return cpDirectHtml(i) + `<div style="margin-top:6px; border-top:1px solid #eee; padding-top:6px; font-size:.82rem;">
     <span style="display:inline-block; background:${CP_ETATS[i.etat].fond}; color:#fff; border-radius:999px; padding:1px 8px; font-weight:700;">${CP_ETATS[i.etat].lib}</span><br>
     ${i.vehicule ? "🚗 " + esc(i.vehicule) + "<br>" : ""}
     💨 ${p.vitesse_kmh != null ? Math.round(p.vitesse_kmh) + " km/h" : "vitesse —"} · 🕐 ${esc(ageMiseAJour(p.updated_at))}${i.source === "traceur" ? " · 📡 traceur" : ""}<br>
@@ -11136,6 +11371,7 @@ function cpListeStatuts() {
     <div class="cp-ligne" data-ch="${esc(id)}" style="border-left:4px solid ${CP_ETATS[i.etat].fond};">
       <div><b>${esc(i.p.profils?.nom || "Chauffeur")}</b>${i.vehicule ? ` <span style="color:#666; font-size:.78rem;">· ${esc(i.vehicule)}</span>` : ""}</div>
       <div style="font-size:.82rem;">${cpTexteEtat(i)}</div>
+      ${cpDirectHtml(i)}
       ${cpChipsPlan(i)}
       ${cpOuverts.has(id) ? cpCoursesFaites(i) : ""}
     </div>`).join("") || `<div style="color:var(--gris);">Aucun chauffeur visible.</div>`);
@@ -17814,6 +18050,60 @@ function twQRSvg(txt){ var M=twQR(txt), S=M.length, d=""; for(var y=0;y<S;y++)fo
     } catch (e) {}
   });
 })();
+</script>
+<style id="tw-v73-admin-accueil">
+/* v73 — accueil admin : grandes tuiles colorées (2 colonnes), tout le reste dans le menu ☰ */
+header nav{grid-template-columns:1fr 1fr!important;gap:10px!important}
+header nav > button.twa-tuile{min-height:88px!important}
+#app-admin, #app-admin header{max-width:100vw;overflow-x:hidden}
+@media (min-width:900px){ header nav{grid-template-columns:repeat(4,1fr)!important} }
+</style>
+<script src="tw-accueil.js"></script>
+<script>
+/* v73 — Admin : accueil personnalisable (tuiles épinglées) + menu ☰ regroupé (toutes les fonctions, aucune supprimée).
+   Les tuiles sont les boutons d'onglet existants : même gestionnaire, même section plein écran avec « ← Accueil ». */
+(function(){try{
+  var nav=document.querySelector("header nav"); if(!nav||!window.TWAccueil) return;
+  var ong=function(o){ return nav.querySelector('button[data-onglet="'+o+'"]'); };
+  var r=document.getElementById("btn-retour-menu"); if(r) r.textContent="← Accueil";
+  var G={c:"📋 Courses",k:"🗺️ Carte",f:"📒 Feuilles de route",h:"👥 Chauffeurs",l:"🧑‍🤝‍🧑 Clients",s:"🚐 Sorties & guide",m:"💬 Messages"};
+  var it=function(id,label,icon,g,couleur,x){ var o={id:id,label:label,icon:icon,groupe:G[g],couleur:couleur,el:ong(id)}; for(var k in (x||{})) o[k]=x[k]; return o.el||o.action?o:null; };
+  var badgeDe=function(id){ return function(){ var b=ong(id), p=b&&b.querySelector(".badge-demandes"); return p?parseInt(p.textContent,10)||0:0; }; };
+  var items=[
+    it("courses","Courses du jour","🚕","c","#111"),
+    {id:"nouvelle-course",label:"Nouvelle course",icon:"➕",groupe:G.c,couleur:"#178a46",action:function(){ var b=ong("courses"); if(b) b.click(); setTimeout(function(){ var n=document.getElementById("btn-nouvelle-course"); if(n) n.click(); },60); }},
+    it("demandes-clients","Demandes clients","📲","c","#c81e2c"),
+    it("agenda","Agenda","📅","c","#1d4f86"),
+    it("par-chauffeur","Chauffeurs (courses)","👤","h","#334155"),
+    it("evenements","Événements","🎉","c","#7c3aed"),
+    it("carte","Carte chauffeurs","🗺️","k","#0f766e"),
+    it("feuilles","Feuilles de route","📒","f","#9a3412"),
+    it("controle-uber","Contrôle Uber / Bolt","📸","f","#2b2f36"),
+    it("caisse","Caisse","💶","f","#15803d"),
+    it("carburant","Carburant","⛽","f","#d97706"),
+    it("horaires","Horaires","🗓️","h","#2563eb"),
+    it("vehicules-jour","Véhicules du jour","🚗","h","#0369a1"),
+    it("vehicules","Véhicules","🚙","h","#475569"),
+    it("photos-vehicules","Photos véhicules","📷","h","#6d28d9"),
+    it("partenaires","Partenaires","🤝","h","#a16207"),
+    it("carnet","Clients (carnet)","📇","l","#be185d"),
+    it("clients","Comptes clients app","👥","l","#9d174d"),
+    it("paiements","Paiements","💳","l","#1e40af"),
+    it("factures","Factures","🧾","l","#57534e"),
+    it("sorties","Sorties de groupe","🚐","s","#0e7490"),
+    it("guide","Guide","🍽️","s","#15803d"),
+    it("messages","Messages","💬","m","#0f766e")
+  ].filter(Boolean);
+  items.forEach(function(x){ if(x.el && x.el.querySelector(".badge-demandes")) x.badge=null; });
+  var acc=TWAccueil.installer({ app:"admin", grille:nav, menu:document.getElementById("menu-admin-deroulant"), items:items,
+    defaut:["courses","nouvelle-course","carte","feuilles","messages","demandes-clients","par-chauffeur","carnet"],
+    uid:function(){ return supabase.auth.getSession().then(function(r){ return r&&r.data&&r.data.session&&r.data.session.user&&r.data.session.user.id; }); } });
+  window.twAccueilAdmin=acc;
+  try{ supabase.auth.onAuthStateChange(function(ev,s){ if(s&&s.user) acc.utilisateur(s.user.id); }); }catch(e){}
+  var bm=document.getElementById("btn-menu-admin");
+  if(bm) bm.addEventListener("click",function(e){ e.stopImmediatePropagation(); e.preventDefault(); acc.ouvrir(); },true);
+  // ☰ aussi visible dans une section ouverte (menu complet partout)
+}catch(e){ console.warn("[accueil admin v73]",e); }})();
 </script>
 </body>
 </html>

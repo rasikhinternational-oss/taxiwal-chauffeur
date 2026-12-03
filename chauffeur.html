@@ -774,7 +774,7 @@ body.tw-externe #vehicule-du-jour-chauffeur, body.tw-externe #bloc-gains-jour, b
 <body>
 
 <header style="display:flex; align-items:center; gap:12px; position:relative;">
-  <img src="icon-192.png" alt="Taxi Wal" style="width:44px; height:44px; border-radius:12px; flex-shrink:0;">
+  <img src="logo-taxiwal-96.webp" onerror="this.onerror=null;this.src='icon-192.png'" alt="Taxi Wal" width="44" height="44" decoding="async" style="width:44px; height:44px; border-radius:12px; flex-shrink:0;">
   <div style="flex:1;">
     <h1 style="margin:0;">Taxi Wal — Espace Chauffeur</h1>
     <p id="sous-titre" style="margin:2px 0 0;">Connexion requise</p>
@@ -793,7 +793,7 @@ body.tw-externe #vehicule-du-jour-chauffeur, body.tw-externe #bloc-gains-jour, b
 
   <div id="bloc-otp" style="display:none;">
     <label for="otp">Code reçu par email</label>
-    <input type="text" id="otp" inputmode="numeric" placeholder="123456">
+    <input type="text" id="otp" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]*" maxlength="10" placeholder="123456">
   </div>
 
   <button id="btn-envoyer-code">Recevoir un code</button>
@@ -1875,11 +1875,17 @@ document.getElementById("btn-envoyer-code").addEventListener("click", async () =
 
   try {
     const { error } = await supabase.auth.signInWithOtp({ email });
-    if (error) { erreur.textContent = "Erreur : " + error.message; btn.disabled = false; btn.textContent = texteOriginal; return; }
+    if (error) {
+      btn.disabled = false; btn.textContent = texteOriginal;
+      if (window.twOtpTropDeDemandes && window.twOtpTropDeDemandes(error, email)) return;
+      erreur.textContent = "Erreur : " + error.message; return;
+    }
 
     document.getElementById("bloc-otp").style.display = "block";
     btn.style.display = "none";
+    btn.disabled = false; btn.textContent = texteOriginal;
     document.getElementById("btn-valider-code").style.display = "block";
+    if (window.twOtpEnvoye) window.twOtpEnvoye(email);
   } catch (e) {
     erreur.textContent = "Connexion impossible. Vérifie ta connexion internet et réessaie.";
     btn.disabled = false;
@@ -1889,8 +1895,9 @@ document.getElementById("btn-envoyer-code").addEventListener("click", async () =
 
 document.getElementById("btn-valider-code").addEventListener("click", async () => {
   const email = document.getElementById("email").value.trim();
-  const otp = document.getElementById("otp").value.trim();
+  const otp = document.getElementById("otp").value.replace(/\s/g, "");
   const erreur = document.getElementById("erreur-login");
+  if (!/^\d{6,8}$/.test(otp)) { erreur.textContent = "Tape le code complet (6 à 8 chiffres) reçu par email."; return; }
 
   const btnCode = document.getElementById("btn-valider-code");
   if (btnCode.disabled) return;   // double appui : une seule vérification
@@ -1899,7 +1906,8 @@ document.getElementById("btn-valider-code").addEventListener("click", async () =
   try { ({ data, error } = await supabase.auth.verifyOtp({ email, token: otp, type: "email" })); }
   catch (e) { error = e; }
   finally { btnCode.disabled = false; }
-  if (error) { erreur.textContent = "Code invalide."; return; }
+  if (error) { erreur.textContent = "Code invalide ou expiré : utilise le DERNIER code reçu."; return; }
+  if (window.twOtpEfface) window.twOtpEfface();
 
   demarrerEspaceChauffeur();
 });
@@ -2273,22 +2281,35 @@ function choixVoituresChauffeur(titre) {
   return `<div style="margin-top:8px; font-size:.85rem; font-weight:600;">${titre}</div><div style="display:flex; gap:6px; margin-top:4px; flex-wrap:wrap;">`
     + V.map(([n, p]) => `<a href="feuille-de-route.html?vehicule=${p}" style="flex:1 1 30%; text-align:center; padding:8px 4px; border-radius:10px; background:#fff; border:1px solid #b7c7bd; color:#1f3b2b; text-decoration:none; font-size:.85rem; font-weight:700;">🚗 ${n}</a>`).join("") + `</div>`;
 }
+// Voiture du jour : une seule petite ligne (puce) ; « changer » ouvre le choix des voitures (mêmes liens qu'avant)
+function twChoixVoiture(titre) {
+  if (document.getElementById("tw-choix-voiture")) return;
+  const f = document.createElement("div"); f.id = "tw-choix-voiture";
+  f.style.cssText = "position:fixed; inset:0; background:rgba(0,0,0,.5); display:flex; align-items:flex-end; justify-content:center; z-index:9000;";
+  f.innerHTML = `<div role="dialog" style="width:100%; max-width:420px; background:#fff; color:#111; border-radius:18px 18px 0 0; padding:16px 16px calc(env(safe-area-inset-bottom) + 16px);">
+    <div style="font-weight:800; font-size:1.1rem; text-align:center;">🚗 Voiture du jour</div>${choixVoituresChauffeur(titre)}
+    <button type="button" data-x="1" style="display:block; width:100%; margin:14px 0 0; padding:14px; border:1.5px solid #ccc; border-radius:12px; background:transparent; color:#555; font-weight:800;">Annuler</button></div>`;
+  f.addEventListener("click", (ev) => { if (ev.target === f || (ev.target.closest && ev.target.closest("[data-x]"))) f.remove(); });
+  document.body.appendChild(f);
+}
 function afficherVehiculeDuJourChauffeur(v, inconnu) {
   const el = document.getElementById("vehicule-du-jour-chauffeur");
   if (!el) return;
-  el.style.display = "block";
+  el.style.display = "flex";
+  const btn = (txt, titre) => `<button type="button" class="vdj-changer" data-titre="${esc(titre)}">${txt}</button>`;
   if (v && v.vehicule_id) {
     el.className = "avec";
-    el.innerHTML = `🚗 Ton véhicule aujourd'hui : <b>${esc(v.nom || "Véhicule")}${v.plaque ? " " + esc(v.plaque) : ""}</b>`;
-    if (v.choisi_par !== "admin") el.innerHTML += choixVoituresChauffeur("Changer de voiture :");
+    el.innerHTML = `<span class="vdj-txt">🚗 <b>${esc(v.nom || "Véhicule")}${v.plaque ? " · " + esc(v.plaque) : ""}</b></span>`
+      + (v.choisi_par !== "admin" ? btn("changer", "Changer de voiture :") : `<span class="vdj-fixe">par la centrale</span>`);
   } else if (inconnu) {
     el.className = "sans";
-    el.innerHTML = "🚗 Véhicule du jour : pas de réseau pour le vérifier.";
+    el.innerHTML = `<span class="vdj-txt">🚗 Voiture du jour : pas de réseau</span>`;
   } else {
     el.className = "sans";
-    el.innerHTML = `🚗 Aucun véhicule — <a href="feuille-de-route.html" style="color:inherit; text-decoration:underline;">choisis ton véhicule en ouvrant une nouvelle feuille de route</a>`;
-    el.innerHTML += choixVoituresChauffeur("Choisis ta voiture :");
+    el.innerHTML = `<span class="vdj-txt">🚗 Aucune voiture aujourd'hui</span>` + btn("choisir", "Choisis ta voiture :");
   }
+  const b = el.querySelector(".vdj-changer");
+  if (b) b.addEventListener("click", () => twChoixVoiture(b.dataset.titre));
 }
 async function chargerVehiculeDuJourChauffeur() {
   try {
@@ -2407,28 +2428,30 @@ async function demarrerEspaceChauffeur() {
   document.getElementById("ecran-principal").style.display = "block";
   document.getElementById("sous-titre").textContent = "Connecté";
 
-  if ("Notification" in window && Notification.permission === "default") {
-    Notification.requestPermission();
-  }
-  activerNotificationsPushReelles();
-  setTimeout(verifierEtatNotifications, 1500);
-  setTimeout(gererEcranAllume, 2000);
-  chargerHoraireDuJour();
-  chargerVehiculeDuJourChauffeur();
-  activerTempsReelVehiculeDuJour();
-  try { if (window.photosVehiculeDemarrer) window.photosVehiculeDemarrer(); } catch (e) { console.warn("photos véhicule :", e); }
+  // v73 — démarrage rapide : d'abord l'essentiel du jour (courses + voiture), le reste juste après
+  const essentiel = Promise.all([chargerCourses(), chargerVehiculeDuJourChauffeur()]).catch(e => console.warn("démarrage :", e));
+  setInterval(() => { if (document.visibilityState === "visible") chargerCourses(); }, 30000);
   setInterval(() => { if (document.visibilityState === "visible") chargerVehiculeDuJourChauffeur(); }, 120000);
+  activerTempsReelCourses();
+  try { activerSonnerieCentrale(); } catch (e) { console.warn("sonnerie centrale :", e); }
+  await essentiel;
+  setTimeout(() => {
+    if ("Notification" in window && Notification.permission === "default") {
+      try { Notification.requestPermission(); } catch (e) {}
+    }
+    activerNotificationsPushReelles();
+    chargerHoraireDuJour();
+    activerTempsReelVehiculeDuJour();
+    try { if (window.photosVehiculeDemarrer) window.photosVehiculeDemarrer(); } catch (e) { console.warn("photos véhicule :", e); }
+    activerTempsReelFeuilles();
+    try { chmDemarrer(); } catch (e) { console.warn("messages centrale :", e); }
+    try { svcDemarrer(); } catch (e) { console.warn("en service :", e); }
+  }, 400);
+  setTimeout(verifierEtatNotifications, 1800);
+  setTimeout(gererEcranAllume, 2500);
 
   // (plus de feuille créée automatiquement à l'ouverture de l'app : elle est créée quand le
   //  chauffeur ouvre sa feuille de route, donc seulement les jours où il travaille vraiment)
-  await chargerCourses();
-  setInterval(chargerCourses, 30000);
-  activerTempsReelCourses();
-  activerTempsReelFeuilles();
-  try { activerSonnerieCentrale(); } catch (e) { console.warn("sonnerie centrale :", e); }
-  try { chmDemarrer(); } catch (e) { console.warn("messages centrale :", e); }
-  try { svcDemarrer(); } catch (e) { console.warn("en service :", e); }
-
   activerLocalisationAutomatique();
 }
 
@@ -5556,6 +5579,10 @@ async function chargerMesEntretiens() {
 </script>
 <script src="gps-natif.js"></script>
 <script>
+/* Marque « app native Taxi Wal Driver » (lue par admin.html pour proposer « 🚕 Aller à l'espace chauffeur ») */
+(function(){try{ if(window.Capacitor && window.Capacitor.isNativePlatform && window.Capacitor.isNativePlatform()) localStorage.setItem("taxiwal_app_driver","1"); }catch(e){}})();
+</script>
+<script>
 // ================== 📸 CAPTURE BOLT (même principe que la capture Uber) ==================
 // Une capture des gains Bolt par jour → table captures_uber avec plateforme = 'bolt' (bucket « captures-uber »).
 // « Je n'ai pas roulé avec Uber/Bolt aujourd'hui » = ligne captures_uber avec chemin « <chauffeur>/aucune:<plateforme>:<date> ».
@@ -5753,23 +5780,64 @@ function twChoixCapture() {
 }catch(e){}})();
 </script>
 <script>
-/* iPhone : l'app peut redémarrer pendant qu'on lit le mail → on garde « code envoyé » 15 min et on réaffiche la case du code */
+/* iPhone (app Taxi Wal Driver) : la page peut recharger pendant qu'on lit le mail → « code envoyé » gardé 10 min
+   ({email, sentAt}) et, au retour, on réaffiche directement la case du code. Jamais de renvoi automatique. */
 (function(){try{
   var K="taxiwal_otp_"+(location.pathname.split("/").pop()||"index"), $=function(i){return document.getElementById(i);};
-  var bloc=$("bloc-otp"), em=$("email"), env=$("btn-envoyer-code"), val=$("btn-valider-code"), login=$("ecran-login");
+  var bloc=$("bloc-otp"), em=$("email"), env=$("btn-envoyer-code"), val=$("btn-valider-code"), login=$("ecran-login"), er=$("erreur-login");
   if(!bloc||!em||!env||!val||!login) return;
-  new MutationObserver(function(){ if(bloc.style.display==="block"&&em.value.trim()){ try{localStorage.setItem(K,JSON.stringify({email:em.value.trim(),t:Date.now()}));}catch(e){} } })
-    .observe(bloc,{attributes:true,attributeFilter:["style"]});
-  new MutationObserver(function(){ if(login.style.display==="none"){ try{localStorage.removeItem(K);}catch(e){} } })
-    .observe(login,{attributes:true,attributeFilter:["style"]});
-  var o=null; try{o=JSON.parse(localStorage.getItem(K)||"null");}catch(e){}
-  if(!o||!o.email||Date.now()-o.t>15*60000) return;
-  em.value=o.email; bloc.style.display="block"; env.style.display="none"; val.style.display="block";
-  var a=document.createElement("button"); a.type="button"; a.textContent="↻ Renvoyer un nouveau code";
-  a.style.cssText="margin-top:10px;background:none;border:none;color:#178a46;text-decoration:underline;font-weight:700;width:100%;";
-  a.onclick=function(){ try{localStorage.removeItem(K);}catch(e){} bloc.style.display="none"; val.style.display="none"; env.style.display="block"; a.remove(); };
-  val.after(a);
+  var timer=null, outils=null;
+  function lire(){ var o=null; try{o=JSON.parse(localStorage.getItem(K)||"null");}catch(e){} if(o&&o.t&&!o.sentAt) o.sentAt=o.t;
+    return (o&&o.email&&Date.now()-o.sentAt<10*60000)?o:null; }
+  function efface(){ try{localStorage.removeItem(K);}catch(e){} clearInterval(timer); }
+  window.twOtpEfface=efface;
+  new MutationObserver(function(){ if(login.style.display==="none") efface(); }).observe(login,{attributes:true,attributeFilter:["style"]});
+  function outilsCode(){
+    if(outils) return outils;
+    outils=document.createElement("div"); outils.id="tw-otp-outils";
+    outils.innerHTML='<p id="tw-otp-info" style="margin:10px 0 0;font-size:.9rem;color:#1d4f86;background:#eef4fb;border:1px solid #bcd3ee;border-radius:10px;padding:9px 12px;"></p>'
+      +'<button type="button" id="tw-otp-renvoyer" style="margin-top:10px;background:#fff;color:#178a46;border:2px solid #178a46;">🔁 Renvoyer le code</button>'
+      +'<button type="button" id="tw-otp-changer" style="margin-top:6px;background:transparent;color:#178a46;border:0;text-decoration:underline;font-weight:700;min-height:44px;">✏️ Changer d\'adresse</button>';
+    val.after(outils);
+    outils.querySelector("#tw-otp-renvoyer").addEventListener("click",function(){
+      if(this.disabled) return;
+      if(er) er.textContent="";
+      env.disabled=false; env.click();   // même envoi que « Recevoir un code »
+    });
+    outils.querySelector("#tw-otp-changer").addEventListener("click",function(){
+      efface(); bloc.style.display="none"; val.style.display="none"; outils.style.display="none";
+      env.style.display="block"; env.disabled=false; var o=$("otp"); if(o) o.value=""; if(er) er.textContent="";
+      try{ em.focus(); em.select(); }catch(e){}
+    });
+    return outils;
+  }
+  function compte(sentAt){
+    var b=outilsCode().querySelector("#tw-otp-renvoyer"); clearInterval(timer);
+    var maj=function(){ var r=Math.ceil(60-(Date.now()-sentAt)/1000);
+      if(r>0){ b.disabled=true; b.style.opacity=".55"; b.textContent="🔁 Renvoyer le code ("+r+" s)"; }
+      else { clearInterval(timer); b.disabled=false; b.style.opacity="1"; b.textContent="🔁 Renvoyer le code"; } };
+    maj(); timer=setInterval(maj,1000);
+  }
+  function montrer(o){
+    em.value=o.email; bloc.style.display="block"; env.style.display="none"; val.style.display="block";
+    var t=outilsCode(); t.style.display="block";
+    t.querySelector("#tw-otp-info").textContent="📩 Code envoyé à "+o.email+". Tape le DERNIER code reçu (regarde aussi dans les spams).";
+    compte(o.sentAt);
+    try{ var c=$("otp"); if(c && !c.value) c.focus(); }catch(e){}
+  }
+  window.twOtpEnvoye=function(email){ var o={email:email,sentAt:Date.now()}; try{localStorage.setItem(K,JSON.stringify(o));}catch(e){} montrer(o); };
+  window.twOtpTropDeDemandes=function(err,email){
+    var m=String((err&&(err.message||err.code))||"")+" "+((err&&err.status)||"");
+    if(!/rate|too many|429|security purposes|seconds/i.test(m)) return false;
+    var o=lire(); if(!o||o.email!==email) o={email:email,sentAt:Date.now()-30000};
+    try{localStorage.setItem(K,JSON.stringify(o));}catch(e){}
+    montrer(o); if(er) er.textContent="Un code vient déjà d'être envoyé : utilise le dernier code reçu.";
+    return true;
+  };
+  var o=lire(); if(!o){ try{localStorage.removeItem(K);}catch(e){} return; }
+  montrer(o);
 }catch(e){}})();
+
 </script>
 <style id="twg-style">
 /* Guide Taxi Wal (lecture seule) */
@@ -5886,8 +5954,7 @@ function twChoixCapture() {
     setTimeout(function(){ if (duJour) aller(cartes.indexOf(duJour)); else majPts(); }, 50);
     if (!duJour) auto = setInterval(function(){ if (!acc.isConnected) return clearInterval(auto); aller(idx + 1); }, 4000);
   }
-  new MutationObserver(function(){ var a = $("tw-accueil-ch"); if (a) try { habiller(a); } catch (x) { console.warn("[accueil]", x); } })
-    .observe(document.body, { childList: true });
+  // v73 : accueil-chauffeur.js n'est plus chargé → plus d'observateur sur tout le document (habiller() reste inutilisé)
 }catch(e){ console.warn("[guide]", e); }})();
 </script>
 <script>
@@ -6110,6 +6177,151 @@ document.getElementById("rs-dispo").addEventListener("click", async () => {
 setInterval(rsMaj, 15000);
 window.addEventListener("storage", rsMaj);
 setTimeout(rsMaj, 1500);
+</script>
+<style id="tw-v73-une-page">
+/* v73 — écran principal sur UN seul écran de téléphone (390×844) : outils secondaires rangés dans le menu ☰ */
+/* v73 accueil en tuiles */
+body:not(.tw-externe) #ecran-principal .twa-original{display:none!important}
+#twa-barre{display:none}
+#ecran-principal nav.onglets > button.twa-tuile{grid-column:auto!important;min-height:84px!important;padding:10px 6px!important;font-size:.92rem!important;border-radius:16px!important;line-height:1.15!important}
+body.twa-section #twa-barre{display:flex;align-items:center;gap:10px;position:sticky;top:0;z-index:15;margin:0;padding:10px 12px;background:#fff;border-bottom:1px solid #e3e5e8}
+#twa-retour{width:auto!important;margin:0!important;padding:10px 16px!important;border:none!important;border-radius:12px!important;background:#178a46!important;color:#fff!important;font-weight:900!important;font-size:1rem!important}
+#twa-titre{flex:1;min-width:0;font-size:1.02rem;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+body.twa-section:not(.tw-externe) #ecran-principal nav.onglets,
+body.twa-section:not(.tw-externe) #vehicule-du-jour-chauffeur,
+body.twa-section:not(.tw-externe) #rangee-statut,
+body.twa-section:not(.tw-externe) #bloc-gains-jour,
+body.twa-section:not(.tw-externe) #etat-suivi-gps,
+body.twa-section:not(.tw-externe) #horaire-du-jour{display:none!important}
+body:not(.twa-section):not(.tw-externe) #ecran-principal > section{display:none!important}
+#ecran-principal nav.onglets{grid-template-columns:1fr 1fr!important;gap:10px!important;padding:10px 12px 12px!important}
+#ecran-principal #bloc-photos-vehicule:not(.pv-ouvert){display:none!important}
+#ecran-principal #bloc-photos-vehicule.pv-ouvert{margin:8px 12px 0!important}
+#ligne-mode-prive{display:none!important}
+#vehicule-du-jour-chauffeur{display:flex;align-items:center;gap:8px;margin:8px 12px 0!important;padding:5px 6px 5px 12px!important;border-radius:999px!important;font-size:.85rem!important;min-height:0}
+#vehicule-du-jour-chauffeur .vdj-txt{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#vehicule-du-jour-chauffeur .vdj-changer{flex:none;width:auto;margin:0;min-height:32px;padding:4px 12px;border-radius:999px;border:1px solid currentColor;background:#fff;color:inherit;font-weight:800;font-size:.8rem;cursor:pointer}
+#vehicule-du-jour-chauffeur .vdj-fixe{flex:none;font-size:.72rem;font-weight:600;opacity:.75;padding-right:6px}
+#ecran-principal #rangee-statut{margin-top:8px!important}
+#ecran-principal #bloc-gains-jour{margin:8px 12px 0!important;padding:8px 12px!important;font-size:.8rem!important;gap:4px 10px!important}
+#ecran-principal #btn-feuille-route{margin:8px 12px 0!important;padding:12px!important;min-height:0!important}
+#ecran-principal #etat-suivi-gps,#ecran-principal #horaire-du-jour,#ecran-principal #bandeau-suivi-direct{margin:6px 12px 0!important;padding:6px 12px!important;font-size:.8rem!important}
+#ecran-principal #bandeau-mode-prive{margin:6px 12px 0!important;padding:8px 12px!important;font-size:.85rem!important}
+#ecran-principal #bandeau-mode-prive #btn-desactiver-prive{margin-top:6px!important;padding:9px!important;font-size:.9rem!important}
+#ecran-principal #btn-capture-choix{width:calc(100% - 24px)!important;margin:6px 12px 0!important;padding:11px!important;font-size:.95rem!important}
+#ecran-principal #section-mes-courses{margin-top:6px}
+body > header h1{font-size:1.02rem!important;line-height:1.2!important}
+body > header{padding-top:10px!important;padding-bottom:10px!important}
+#menu-chauffeur-deroulant{min-width:250px!important;max-height:calc(100vh - 80px);overflow-y:auto;-webkit-overflow-scrolling:touch}
+#menu-chauffeur-deroulant .tw-m{display:flex;align-items:center;gap:8px;width:100%;padding:12px 16px;background:transparent;border:none;border-bottom:1px solid #eee;color:var(--blanc);font-weight:600;text-align:left;cursor:pointer;font-size:.95rem;min-height:46px}
+#menu-chauffeur-deroulant .tw-m small{margin-left:auto;font-size:.72rem;font-weight:800;padding:2px 8px;border-radius:999px;background:#e4e6ea;color:#3a4250}
+#menu-chauffeur-deroulant .tw-m small.on{background:#3a4250;color:#fff}
+body.tw-externe #menu-chauffeur-deroulant .tw-m-interne{display:none!important}
+</style>
+<script src="tw-accueil.js"></script>
+<script>
+/* v73 — Accueil chauffeur en tuiles (une page, sans défilement) + menu ☰ complet et personnalisable.
+   Chaque tuile / entrée déclenche EXACTEMENT l'action d'origine (même bouton d'onglet, même lien, même fonction). */
+(function(){try{
+  var $=function(i){return document.getElementById(i);};
+  var nav=document.querySelector("#ecran-principal nav.onglets"), principal=$("ecran-principal");
+  if(!nav||!principal||!window.TWAccueil) return;
+  var ong=function(o){ return nav.querySelector('button[data-onglet="'+o+'"]'); };
+  // Barre « ← Accueil » (section ouverte en plein écran)
+  var barre=document.createElement("div"); barre.id="twa-barre";
+  barre.innerHTML='<button type="button" id="twa-retour">← Accueil</button><b id="twa-titre"></b>';
+  principal.insertBefore(barre, principal.firstChild);
+  var titres={};
+  function ouvrirSection(o){
+    var b=ong(o); if(!b) return;
+    document.body.classList.add("twa-section");
+    $("twa-titre").textContent=titres[o]||b.textContent.trim();
+    try{ if(!(history.state&&history.state.twaSection)) history.pushState({twaSection:o},""); else history.replaceState({twaSection:o},""); }catch(e){}
+    window.scrollTo(0,0);
+  }
+  function accueil(){
+    document.body.classList.remove("twa-section");
+    var bp=$("bloc-photos-vehicule"); if(bp) bp.classList.remove("pv-ouvert");
+    window.scrollTo(0,0);
+  }
+  nav.addEventListener("click",function(e){ var b=e.target.closest("button[data-onglet]"); if(b && !document.body.classList.contains("tw-externe")) ouvrirSection(b.dataset.onglet); });
+  $("twa-retour").addEventListener("click",function(){ if(history.state&&history.state.twaSection) history.back(); else accueil(); });
+  window.addEventListener("popstate",function(){ if(document.body.classList.contains("twa-section")) accueil(); });
+  // anciens boutons hors grille : deviennent des tuiles (les originaux sont cachés, jamais supprimés)
+  ["btn-feuille-route","btn-capture-choix"].forEach(function(id){ var x=$(id); if(x) x.classList.add("twa-original"); });
+  function photos(){
+    var bloc=$("bloc-photos-vehicule"), inp=$("pv-input");
+    if(bloc){ bloc.classList.add("pv-ouvert");
+      if(!bloc.querySelector(".pv-fermer")){ var x=document.createElement("button"); x.type="button"; x.className="pv-fermer"; x.textContent="✕";
+        x.setAttribute("aria-label","Fermer"); x.style.cssText="width:auto;min-height:40px;margin:0;padding:0 12px;border:1px solid #ccc;border-radius:10px;background:#fff;color:#555;font-weight:800;";
+        x.addEventListener("click",function(){ bloc.classList.remove("pv-ouvert"); }); bloc.appendChild(x); } }
+    if(inp) inp.click();   // même sélecteur de photos que « 📷 Prendre des photos »
+  }
+  function basculerPrive(){
+    if(typeof definirModePrive!=="function") return;
+    var c=$("case-mode-prive");
+    if(c){ c.checked=!modePrive; c.dispatchEvent(new Event("change",{bubbles:true})); }   // même gestionnaire que l'ancienne case
+    else definirModePrive(!modePrive);
+  }
+  var nbDem=0, origDem=window.twVoixDemandes;
+  window.twVoixDemandes=function(l){ nbDem=(l||[]).length; return origDem&&origDem.apply(this,arguments); };
+  var Q="Au quotidien", O="Outils du véhicule", P="Mon planning", C="Clients";
+  var items=[
+    {id:"feuille",label:"Ma feuille de route",icon:"📋",groupe:Q,couleur:"#178a46",action:function(){ var a=$("btn-feuille-route"); if(a) a.click(); }},
+    {id:"mes-courses",label:"Mes courses",icon:"🚕",groupe:Q,couleur:"#111",el:ong("mes-courses"),
+      badge:function(){ return (typeof dernieresCoursesChauffeur!=="undefined"?dernieresCoursesChauffeur:[]).filter(function(c){return c.statut==="assignee"||c.statut==="en_cours"||c.statut==="confirmee";}).length; }},
+    {id:"demandes-ouvertes",label:"Demandes ouvertes",icon:"📢",groupe:Q,couleur:"#c81e2c",el:ong("demandes-ouvertes"),badge:function(){ return nbDem; }},
+    {id:"agenda",label:"Agenda",icon:"📅",groupe:P,couleur:"#1d4f86",el:ong("agenda")},
+    {id:"messages",label:"Messages centrale",icon:"💬",groupe:Q,couleur:"#0f766e",el:ong("messages")},
+    {id:"capture",label:"Envoyer une capture",icon:"📸",groupe:Q,couleur:"#2b2f36",action:function(){ if(typeof twChoixCapture==="function") twChoixCapture(); }},
+    {id:"prive",label:"Mode privé",icon:"🔒",groupe:"Confidentialité",couleur:"#55595f",garderMenu:true,action:basculerPrive,
+      etat:function(){ return (typeof modePrive!=="undefined"&&modePrive)?"Activé":"Désactivé"; },
+      cache:function(){ return !(typeof peutModePrive!=="undefined"&&peutModePrive); }},
+    {id:"photos",label:"Photos du véhicule",icon:"📸",groupe:O,couleur:"#7c3aed",action:photos},
+    {id:"plein",label:"J'ai fait le plein",icon:"⛽",groupe:O,couleur:"#d97706",el:ong("plein")},
+    {id:"entretien",label:"Entretien / garage fait",icon:"🔧",groupe:O,couleur:"#475569",el:ong("entretien")},
+    {id:"mes-horaires",label:"Mes horaires",icon:"🗓️",groupe:P,couleur:"#2563eb",el:ong("mes-horaires")},
+    {id:"historique-feuilles",label:"Mes feuilles à terminer",icon:"📁",groupe:P,couleur:"#9a3412",el:ong("historique-feuilles")},
+    {id:"demande-client",label:"Demande d'un client",icon:"📝",groupe:C,couleur:"#be185d",el:ong("demande-client")},
+    {id:"guide",label:"Guide Taxi Wal",icon:"🍽️",groupe:C,couleur:"#15803d",action:function(){ if(window.__twGuideOuvrir) window.__twGuideOuvrir(); }}
+  ];
+  items.forEach(function(it){ titres[it.id]=it.icon+" "+it.label; });
+  var menuAncien=$("menu-chauffeur-deroulant");
+  // « 🍽️ Guide » était ajouté dans l'ancien menu : il est maintenant une entrée du menu complet (pas de doublon)
+  if(menuAncien) [].slice.call(menuAncien.children).forEach(function(b){ if(/Guide/.test(b.textContent)) b.remove(); });
+  var acc=TWAccueil.installer({ app:"chauffeur", grille:nav, menu:menuAncien, items:items,
+    defaut:["feuille","mes-courses","demandes-ouvertes","agenda","messages","capture"],
+    uid:function(){ return supabase.auth.getSession().then(function(r){ return r&&r.data&&r.data.session&&r.data.session.user&&r.data.session.user.id; }); } });
+  window.twAccueilChauffeur=acc;
+  supabase.auth.onAuthStateChange&&supabase.auth.onAuthStateChange(function(ev,s){ if(s&&s.user) acc.utilisateur(s.user.id); });
+  // ☰ ouvre le menu complet (au lieu du petit menu déroulant)
+  var bm=$("btn-menu-chauffeur");
+  if(bm) bm.addEventListener("click",function(e){ e.stopImmediatePropagation(); e.preventDefault(); acc.ouvrir(); },true);
+  window.addEventListener("taxiwal-mode-prive",function(){ if(acc.menuOuvert()) acc.ouvrir(); });
+}catch(e){ console.warn("[accueil v73]",e); }})();
+</script>
+<script>
+/* v73 — retour dans l'app : UNE seule resynchronisation (visibilitychange + focus + temps réel arrivaient en même temps
+   et lançaient 3 à 6 fois les mêmes requêtes). Les appels rapprochés sont regroupés ; un appel pendant un chargement
+   relance un seul chargement à la fin (aucune mise à jour perdue). */
+(function(){try{
+  function regrouper(nom, minMs){
+    var f=window[nom]; if(typeof f!=="function"||f.__tw) return;
+    var enCours=null, encore=false, dernier=0;
+    var g=function(){
+      if(enCours){ encore=true; return enCours; }
+      var args=arguments, att=Math.max(0, dernier+minMs-Date.now());
+      enCours=new Promise(function(r){ setTimeout(r, att); }).then(function(){ dernier=Date.now(); return f.apply(window, args); })
+        .finally(function(){ enCours=null; if(encore){ encore=false; g(); } });
+      return enCours;
+    };
+    g.__tw=true; window[nom]=g;
+    try{ eval(nom+"=g"); }catch(e){}
+  }
+  regrouper("chargerCourses", 1200);
+  regrouper("chargerVehiculeDuJourChauffeur", 3000);
+  regrouper("chmCharger", 1500);
+}catch(e){ console.warn("[regrouper]", e); }})();
 </script>
 </body>
 

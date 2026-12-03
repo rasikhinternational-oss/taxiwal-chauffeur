@@ -7,14 +7,14 @@
 // n'est utilisée que s'il n'y a pas de réseau. Une mise à jour sur GitHub arrive donc tout de suite.
 // Les données (Supabase) ne passent JAMAIS par ce cache : c'est la page qui les gère.
 // Changer VERSION à chaque modification de ce fichier (les anciennes copies sont effacées).
-const VERSION = "taxiwal-v72";
-const ATTENTE_RESEAU_PAGE_MS = 4000; // page : au-delà, la copie du téléphone est affichée (si elle existe)
+const VERSION = "taxiwal-v73";
+const ATTENTE_RESEAU_PAGE_MS = 900; // v73 : page / script : au-delà de 0,9 s, la copie du téléphone est affichée (mise à jour en arrière-plan)
 const CACHE_PAGES = VERSION + "-pages";
 const CACHE_FICHIERS = VERSION + "-fichiers";
 const SUPABASE_JS = "https://unpkg.com/@supabase/supabase-js@2.45.4/dist/umd/supabase.js";
 
 const PAGES_A_GARDER = ["./chauffeur.html", "./feuille-de-route.html", "./driver.html", "./index.html", "./", "./gps-natif.js", "./push-natif.js", "./rappel-uber.js", "./course-alerte.js"];
-const FICHIERS_A_GARDER = ["./manifest.json", "./manifest-admin.json", "./icon-192.png", "./icon-512.png"];
+const FICHIERS_A_GARDER = ["./manifest.json", "./manifest-admin.json", "./icon-192.png", "./icon-512.png", "./logo-taxiwal-96.webp"];
 
 self.addEventListener("install", (event) => {
   self.skipWaiting();
@@ -77,7 +77,7 @@ self.addEventListener("fetch", (event) => {
       event.waitUntil(reseau.catch(() => {}));
       // Pages (.html) : réseau très lent (pas de réponse en 4 s) et copie déjà sur le téléphone →
       // on affiche la copie sans attendre (la nouvelle version sera là à la prochaine ouverture)
-      if (estPage) {
+      if (estPage || estCode) {
         const enCache = await caches.match(cle) || await caches.match(req, { ignoreSearch: true });
         if (enCache) {
           let minuterie;

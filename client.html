@@ -333,7 +333,7 @@ fr: {
   "login.renvoiOk": "Nouveau code envoyé ✅ — utilisez le DERNIER code reçu",
   "login.errEmail": "Entre ton adresse email.",
   "login.errEmailFormat": "Adresse e-mail invalide (exemple : nom@exemple.be).",
-  "login.errCode": "Entrez le code complet à 6 chiffres reçu par e-mail.",
+  "login.errCode": "Entrez le code complet (6 à 8 chiffres) reçu par e-mail.",
   "login.changerEmail": "✏️ Changer d'adresse e-mail",
   "login.errMdp": "Entre le mot de passe.",
   "login.mdpFaux": "Mot de passe incorrect.",
@@ -868,7 +868,7 @@ nl: {
   "login.renvoiOk": "Nieuwe code verzonden ✅ — gebruik de LAATSTE ontvangen code",
   "login.errEmail": "Vul uw e-mailadres in.",
   "login.errEmailFormat": "Ongeldig e-mailadres (voorbeeld: naam@voorbeeld.be).",
-  "login.errCode": "Vul de volledige code van 6 cijfers uit de e-mail in.",
+  "login.errCode": "Vul de volledige code (6 tot 8 cijfers) uit de e-mail in.",
   "login.changerEmail": "✏️ E-mailadres wijzigen",
   "login.errMdp": "Vul het wachtwoord in.",
   "login.mdpFaux": "Onjuist wachtwoord.",
@@ -1425,7 +1425,7 @@ en: {
   "login.renvoiOk": "New code sent ✅ — use the LATEST code received",
   "login.errEmail": "Please enter your email address.",
   "login.errEmailFormat": "Invalid email address (example: name@example.com).",
-  "login.errCode": "Enter the full 6-digit code received by email.",
+  "login.errCode": "Enter the full code (6 to 8 digits) received by email.",
   "login.changerEmail": "✏️ Change email address",
   "login.errMdp": "Please enter the password.",
   "login.mdpFaux": "Incorrect password.",
@@ -2945,7 +2945,7 @@ label:has(> #resa-cgv),label:has(> #qr-cgv),label:has(> .cb-fs-conditions),label
   <input type="email" id="email" placeholder="ton.email@exemple.com" data-i18n-placeholder="login.email.ph" autocomplete="email">
   <div id="bloc-otp" style="display:none;">
     <label for="otp" data-i18n="login.code">Code reçu par email</label>
-    <input type="text" id="otp" inputmode="numeric" placeholder="123456">
+    <input type="text" id="otp" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]*" maxlength="10" placeholder="123456">
     <p id="otp-spam-hint" data-i18n-html="login.pasRecu" style="font-size:.92rem; font-weight:600; color:#7a4b00; background:#fff6e0; border:1px solid #f0c36d; border-radius:10px; padding:10px 12px; margin:10px 0 6px;">📩 Pas reçu ? Regardez dans vos <b>spams / courrier indésirable</b> (le mail vient de Taxi Wal).</p>
     <button type="button" id="btn-renvoyer-code" style="margin-top:6px; background:#fff; color:#178a46; border:2px solid #178a46;">🔁 Renvoyer le code</button>
     <p id="renvoi-ok" style="display:none; font-size:.9rem; font-weight:700; color:#178a46; margin:8px 0 0;"></p>
@@ -3563,6 +3563,8 @@ document.getElementById("email").addEventListener("input", () => {
 });
 
 // ---------- CONNEXION (OTP email) ----------
+// Code en attente (iPhone : l'app recharge la page quand on revient de l'app Mail) : { email, sentAt } gardé 10 min
+const TW_OTP_CLE = "taxiwal_otp_" + (location.pathname.split("/").pop() || "index");
 async function envoyerCode(estRenvoi) {
   const btn = document.getElementById("btn-envoyer-code");
   const email = document.getElementById("email").value.trim();
@@ -3597,8 +3599,14 @@ async function envoyerCode(estRenvoi) {
     // 2) Secours : envoi standard
     if (!envoye) {
       const { error } = await supabase.auth.signInWithOtp({ email });
-      if (error) { erreur.textContent = t("erreur", { msg: error.message }); btn.disabled = false; btn.textContent = texteOriginal; return; }
+      if (error) {
+        btn.disabled = false; btn.textContent = texteOriginal;
+        // « Trop de demandes » : un code est déjà parti → on montre la case du code au lieu de bloquer
+        if (window.twOtpTropDeDemandes && window.twOtpTropDeDemandes(error, email)) return;
+        erreur.textContent = t("erreur", { msg: error.message }); return;
+      }
     }
+    try { localStorage.setItem(TW_OTP_CLE, JSON.stringify({ email, sentAt: Date.now() })); } catch (e) {}
     const aide = document.getElementById("aide-code-email");
     const emailAffiche = email.replace(/[<>&"']/g, "");
     if (aide) { aide.dataset.email = emailAffiche; aide.innerHTML = t("login.aideCode", { email: emailAffiche }); }
@@ -3624,12 +3632,12 @@ document.getElementById("btn-envoyer-code").addEventListener("click", () => envo
 
 // Bouton unique « Renvoyer le code » : désactivé 60 s après chaque envoi (limite d'envois)
 let _renvoiTimer = null;
-function demarrerCompteurRenvoi(afficherOk) {
+function demarrerCompteurRenvoi(afficherOk, secondes) {
   const b = document.getElementById("btn-renvoyer-code"), ok = document.getElementById("renvoi-ok");
   if (!b) return;
   if (ok) { ok.textContent = afficherOk ? t("login.renvoiOk") : ""; ok.style.display = afficherOk ? "block" : "none"; }
   clearInterval(_renvoiTimer);
-  let reste = 60;
+  let reste = secondes == null ? 60 : Math.max(0, Math.round(secondes));
   const maj = () => {
     if (reste > 0) { b.disabled = true; b.textContent = t("login.renvoyerAttente", { s: reste }); }
     else { clearInterval(_renvoiTimer); b.disabled = false; b.textContent = t("login.renvoyer"); }
@@ -3651,7 +3659,7 @@ document.getElementById("btn-changer-email").addEventListener("click", () => {
   env.textContent = estCompteDemo(document.getElementById("email").value) ? t("login.connecter") : t("login.recevoir");
   document.getElementById("otp").value = "";
   document.getElementById("erreur-login").textContent = "";
-  try { localStorage.removeItem("taxiwal_otp_" + (location.pathname.split("/").pop() || "index")); } catch (e) {}
+  try { localStorage.removeItem(TW_OTP_CLE); } catch (e) {}
   const em = document.getElementById("email"); em.focus(); em.select();
 });
 
@@ -3660,10 +3668,11 @@ document.getElementById("btn-valider-code").addEventListener("click", async () =
   const otp = document.getElementById("otp").value.replace(/\s/g, "");
   const erreur = document.getElementById("erreur-login");
   erreur.textContent = "";
-  if (!/^\d{6}$/.test(otp)) { erreur.textContent = t("login.errCode"); return; }
+  if (!/^\d{6,8}$/.test(otp)) { erreur.textContent = t("login.errCode"); return; }
 
   const { error } = await supabase.auth.verifyOtp({ email, token: otp, type: "email" });
   if (error) { erreur.textContent = t("login.codeInvalide"); return; }
+  try { localStorage.removeItem(TW_OTP_CLE); } catch (e) {}
 
   await apresConnexion();
 });
@@ -8454,18 +8463,33 @@ var CP_MERCEDES_CONFIG = {
 }catch(e){}})();
 </script>
 <script>
-/* iPhone : l'app peut redémarrer pendant qu'on lit le mail → on garde « code envoyé » 15 min et on réaffiche la case du code */
+/* iPhone : l'app peut redémarrer pendant qu'on lit le mail → « code envoyé » gardé 10 min ({email, sentAt}) :
+   au retour, on réaffiche directement la case du code. Jamais de renvoi automatique. */
 (function(){try{
-  var K="taxiwal_otp_"+(location.pathname.split("/").pop()||"index"), $=function(i){return document.getElementById(i);};
+  var K=TW_OTP_CLE, $=function(i){return document.getElementById(i);};
   var bloc=$("bloc-otp"), em=$("email"), env=$("btn-envoyer-code"), val=$("btn-valider-code"), login=$("ecran-login");
   if(!bloc||!em||!env||!val||!login) return;
-  new MutationObserver(function(){ if(bloc.style.display==="block"&&em.value.trim()){ try{localStorage.setItem(K,JSON.stringify({email:em.value.trim(),t:Date.now()}));}catch(e){} } })
-    .observe(bloc,{attributes:true,attributeFilter:["style"]});
   new MutationObserver(function(){ if(login.style.display==="none"){ try{localStorage.removeItem(K);}catch(e){} } })
     .observe(login,{attributes:true,attributeFilter:["style"]});
-  var o=null; try{o=JSON.parse(localStorage.getItem(K)||"null");}catch(e){}
-  if(!o||!o.email||Date.now()-o.t>15*60000) return;
-  em.value=o.email; bloc.style.display="block"; env.style.display="none"; val.style.display="block";
+  function lire(){ var o=null; try{o=JSON.parse(localStorage.getItem(K)||"null");}catch(e){} if(o&&o.t&&!o.sentAt) o.sentAt=o.t;
+    return (o&&o.email&&Date.now()-o.sentAt<10*60000)?o:null; }
+  function montrer(o){
+    em.value=o.email; bloc.style.display="block"; env.style.display="none"; val.style.display="block";
+    var aide=$("aide-code-email"), ea=String(o.email).replace(/[<>&"']/g,"");
+    if(!aide){ aide=document.createElement("p"); aide.id="aide-code-email"; aide.style.cssText="font-size:.88rem; color:#333; background:#eef4fb; border:1px solid #bcd3ee; border-radius:10px; padding:10px 12px; margin:10px 0;"; bloc.prepend(aide); }
+    aide.dataset.email=ea; try{ aide.innerHTML=t("login.aideCode",{email:ea}); }catch(e){ aide.textContent="Code envoyé à "+ea; }
+    if(typeof demarrerCompteurRenvoi==="function") demarrerCompteurRenvoi(false, 60-(Date.now()-o.sentAt)/1000);
+  }
+  window.twOtpTropDeDemandes=function(err,email){
+    var m=String((err&&(err.message||err.code))||"")+" "+((err&&err.status)||"");
+    if(!/rate|too many|429|security purposes|seconds/i.test(m)) return false;
+    var o=lire(); if(!o||o.email!==email) o={email:email,sentAt:Date.now()-30000};
+    try{localStorage.setItem(K,JSON.stringify(o));}catch(e){}
+    montrer(o); var er=$("erreur-login"); if(er) er.textContent="Un code vient déjà d'être envoyé : utilisez le dernier code reçu (vérifiez aussi les spams).";
+    return true;
+  };
+  var o=lire(); if(!o){ try{localStorage.removeItem(K);}catch(e){} return; }
+  montrer(o);
 }catch(e){}})();
 </script>
 <style id="twg-style">
@@ -10020,6 +10044,30 @@ const TWA_DATA = [
   if (dl) appliquerLangue = function () { var r = dl.apply(this, arguments); if (etat) rendre(etat); return r; };
   setTimeout(charger, 1500);
 })();
+</script>
+<style id="tw-v73-client">
+/* v73 — accueil client : « Nouvelle course » et « Mes courses » à l'écran ; Agenda, Profil, Messages dans le menu ☰ (aucun doublon) */
+#ecran-principal nav.onglets > button[data-onglet="agenda"],
+#ecran-principal nav.onglets > button[data-onglet="profil"],
+#ecran-principal nav.onglets > button[data-onglet="messages"]{display:none!important}
+#ecran-principal nav.onglets{grid-template-columns:1fr 1fr!important}
+#menu-client-deroulant{max-height:calc(100vh - 80px);overflow-y:auto!important;max-width:calc(100vw - 24px)}
+</style>
+<script>
+(function(){try{
+  var menu=document.getElementById("menu-client-deroulant"), nav=document.querySelector("#ecran-principal nav.onglets");
+  if(!menu||!nav) return;
+  var ref=menu.querySelector("[data-ouvrir-conditions]")||menu.firstChild;
+  [["profil","👤 "],["agenda","📅 "]].forEach(function(x){
+    var tab=nav.querySelector('button[data-onglet="'+x[0]+'"]'); if(!tab) return;
+    var b=document.createElement("button"); b.type="button"; b.id="btn-menu-"+x[0];
+    b.style.cssText="width:100%; padding:12px 16px; background:transparent; border:none; border-bottom:1px solid #eee; color:var(--blanc); font-weight:600; text-align:left; cursor:pointer;";
+    var maj=function(){ b.textContent=x[1]+tab.textContent.trim(); }; maj();
+    new MutationObserver(maj).observe(tab,{childList:true,subtree:true,characterData:true});   // langue FR/NL/EN suivie
+    b.addEventListener("click",function(){ menu.style.display="none"; tab.click(); window.scrollTo(0,0); });   // même onglet qu'avant
+    menu.insertBefore(b, ref);
+  });
+}catch(e){ console.warn("[menu client v73]",e); }})();
 </script>
 </body>
 
