@@ -8017,6 +8017,11 @@ document.getElementById("btn-creer-course").addEventListener("click", async () =
   if (tarif.consigne_compteur) courseDeBase.consigne_compteur = tarif.consigne_compteur;
   // Paiement choisi d'un tap (formulaire court) : rien = « plus tard »
   if (ncModePaiement) courseDeBase.mode_paiement = ncModePaiement;
+  // v84 : coordonnées exactes de l'adresse choisie dans la liste (si l'adresse n'a pas été retouchée)
+  [["input-depart", "depart"], ["input-arrivee", "arrivee"]].forEach(([idA, k]) => {
+    const el = document.getElementById(idA), d = el && el.dataset;
+    if (d && d.lat && d.lon && d.adr === el.value) { courseDeBase[k + "_lat"] = Number(d.lat); courseDeBase[k + "_lon"] = Number(d.lon); }
+  });
   // ✅ Course déjà payée d'avance (virement, en ligne, Payconiq…) : forfait + montant reçu = « payé en ligne » (même logique que Bancontact)
   const avance = lirePayeAvanceModale(prixSaisi.prix);
   if (avance && avance.erreur) { erreur.textContent = avance.erreur; try { erreur.scrollIntoView({ block: "center" }); } catch (e) {} return; }
@@ -18554,7 +18559,10 @@ input[type=datetime-local]::-webkit-date-and-time-value, input[type=date]::-webk
     return s.replace(/\s+/g," ").replace(/\s+,/g,",").replace(/,(\s*,)+/g,",").replace(/^,\s*/,"").replace(/,\s*$/,"").trim().replace(/([^.!?])$/,"$1.");
   };
   var ETAPES=[["client","👤 Client"],["tel","📞 Téléphone"],["dep","📍 Départ"],["arr","🏁 Arrivée"],["quand","🕐 Heure"],["type","🏷️ Type"]];
-  var R=window.SpeechRecognition||window.webkitSpeechRecognition, reco=null, final="", inter="";
+  var IOS=/iPhone|iPad|iPod/i.test(navigator.userAgent||"") || (/Macintosh/.test(navigator.userAgent||"") && navigator.maxTouchPoints>1);
+  var NATIF=false; try{ NATIF=!!(window.Capacitor&&window.Capacitor.isNativePlatform&&window.Capacitor.isNativePlatform()); }catch(e){}
+  // iPhone / iPad / app native : la reconnaissance vocale de la page n'a pas accès au micro → dictée du clavier
+  var R=(IOS||NATIF)?null:(window.SpeechRecognition||window.webkitSpeechRecognition), reco=null, final="", inter="";
   function etat(t){ var r={}; try{ r=window.analyserMessageCourse(twNormaliserDictee(t), new Date())||{}; }catch(e){}
     return {client:!!(r.client_nom||twNomDepuisTexte(twNormaliserDictee(t))), tel:!!r.client_telephone, dep:!!r.adresse_depart, arr:!!r.adresse_arrivee, quand:!!(r.date||r.heure), type:!!twTypeDepuisTexte(t)}; }
   function dessiner(){
@@ -18576,6 +18584,7 @@ input[type=datetime-local]::-webkit-date-and-time-value, input[type=date]::-webk
     if(p && p.hidden){ var tb=$("btn-toggle-depuis-message"); if(tb) tb.click(); }
     var b=$("btn-analyser-message"); if(b) b.click();   // même analyse que « Coller un message » (adresses proposées par la carte)
     var ty=twTypeDepuisTexte(t); if(ty) choisirType(ty);
+    if(window.twCorrigerAdresses) window.twCorrigerAdresses();
     var nom=twNomDepuisTexte(twNormaliserDictee(t)), ni=$("input-client-nom");
     if(nom && ni && !ni.value){ ni.value=nom; ni.dispatchEvent(new Event("input",{bubbles:true})); }
     setTimeout(recap,700);
@@ -18590,19 +18599,21 @@ input[type=datetime-local]::-webkit-date-and-time-value, input[type=date]::-webk
       +'<br><small>Rien n\'est enregistré tant que vous n\'avez pas touché « ✅ Créer la course ».</small>';
     rec.style.display="block";
   }
+  function dicteeClavier(deja){
+    var p=$("panneau-depuis-message"); if(p&&p.hidden){ var tb=$("btn-toggle-depuis-message"); if(tb) tb.click(); }
+    var z=$("resultat-analyse-message"); if(z) z.innerHTML='<div class="ram-vide" style="font-size:1.05rem"><b>Touchez le 🎤 du clavier, parlez, puis ✨ Analyser</b><br><small>Exemple : « Client Marie Dupont, zéro quatre sept cinq douze trente-quatre cinquante-six, départ gare de Mons, vers l\'aéroport de Charleroi, demain à 7 heures, assurance »</small></div>';
+    var ta=$("input-message-course"); if(ta){ if(deja && !ta.value) ta.value=deja; ta.style.minHeight="150px"; ta.placeholder="Touchez le 🎤 du clavier et parlez…"; try{ ta.scrollIntoView({block:"center"}); }catch(e){} ta.focus(); }
+  }
   dic.addEventListener("click",function(){
     rec.style.display="none";
-    if(!R){
-      // iPhone (app) : pas de reconnaissance vocale dans la page → grande case + micro du clavier
-      var p=$("panneau-depuis-message"); if(p&&p.hidden){ var tb=$("btn-toggle-depuis-message"); if(tb) tb.click(); }
-      var ta=$("input-message-course"); if(ta){ ta.style.minHeight="140px"; ta.placeholder="Touchez 🎤 sur le clavier et dictez : « client Marie, zéro quatre sept cinq…, départ gare de Mons, vers Charleroi aéroport, demain à 7 h, assurance »"; ta.focus(); }
-      var z=$("resultat-analyse-message"); if(z) z.innerHTML='<div class="ram-vide">🎤 Touchez le <b>micro du clavier</b> et dictez la course, puis appuyez sur <b>✨ Analyser</b>.</div>';
-      return;
-    }
+    if(!R){ dicteeClavier(); return; }
     arreter(); final=""; inter="";
     reco=new R(); reco.lang="fr-BE"; reco.continuous=true; reco.interimResults=true;
     reco.onresult=function(ev){ inter=""; for(var i=ev.resultIndex;i<ev.results.length;i++){ var x=ev.results[i]; if(x.isFinal) final+=" "+x[0].transcript; else inter+=x[0].transcript; } dessiner(); };
-    reco.onerror=function(ev){ pan.querySelector(".nd-texte") && (pan.querySelector(".nd-texte").innerHTML+='<br><small>⚠️ Micro : '+esc(ev.error||"erreur")+'</small>'); };
+    reco.onerror=function(ev){
+      // micro refusé / indisponible : on passe à la dictée du clavier (jamais de code d'erreur affiché)
+      if(/not-allowed|service-not-allowed|audio-capture|network/.test(ev.error||"")){ var t=(final+" "+inter).trim(); arreter(); pan.style.display="none"; R=null; dicteeClavier(t); }
+    };
     reco.onend=function(){ if(reco){ try{ reco.start(); }catch(e){} } };   // continue tant qu'on n'a pas touché Terminer
     pan.style.display="block"; dessiner();
     try{ reco.start(); }catch(e){}
@@ -18610,6 +18621,96 @@ input[type=datetime-local]::-webkit-date-and-time-value, input[type=date]::-webk
   // la grille de type suit aussi « Coller un message »
   var ba=$("btn-analyser-message"); if(ba) ba.addEventListener("click",function(){ var t=$("input-message-course"); var ty=t&&twTypeDepuisTexte(t.value); if(ty) setTimeout(function(){ choisirType(ty); },50); });
 }catch(e){ console.warn("[nouvelle course v81]",e); }})();
+</script>
+<style id="tw-v83-adr">
+.tw-adr-sugg{display:flex;flex-direction:column;gap:6px;margin:4px 0 8px}
+.tw-adr-sugg .t{font-size:.85rem;font-weight:800;color:#1d4f86}
+#modale-contenu .suggestions-geo-message{display:none!important} /* remplacé par la liste unique ci-dessous */
+.tw-adr-carte{height:120px;border-radius:12px;overflow:hidden;border:1px solid #cfd4da}
+.tw-adr-sugg .tw-adr-re{background:#fff!important;border:1.5px dashed #1d4f86!important;color:#1d4f86!important;text-align:center!important}
+.tw-adr-sugg button{width:100%!important;margin:0!important;text-align:left;min-height:52px;padding:10px 12px!important;border-radius:10px!important;border:1.5px solid #bcd3ee!important;background:#eef4fb!important;color:#111!important;font-weight:700!important;font-size:1rem!important}
+.tw-adr-sugg button.best{border-color:#178a46!important;background:#eef8f1!important}
+.tw-adr-sugg button small{display:block;font-weight:600;color:#5a6472}
+</style>
+<script>
+/* v83 — Correction des adresses dictées / collées : carnet clients, gares, adresses récentes (geo_adresses) AVANT la carte.
+   Comparaison sans accents ni majuscules, tolérante aux erreurs de dictée. Rien n'est remplacé sans un toucher. */
+(function(){try{
+  var $=function(i){return document.getElementById(i);};
+  var cand=null, t0=0;
+  var norm=function(s){ return String(s||"").normalize("NFD").replace(/[̀-ͯ]/g,"").toLowerCase().replace(/[^a-z0-9 ]+/g," ").replace(/\b(de|la|le|les|du|des|d|l|a|au|aux|rue|r|avenue|av|place|pl|chaussee|ch|boulevard|bd|chemin)\b/g," $1 ").replace(/\s+/g," ").trim(); };
+  var VIDES={de:1,la:1,le:1,les:1,du:1,des:1,d:1,l:1,a:1,au:1,aux:1,"belgique":1};
+  var toks=function(s){ return norm(s).split(" ").filter(function(w){ return w && !VIDES[w]; }); };
+  function lev(a,b){ if(a===b) return 0; if(Math.abs(a.length-b.length)>2) return 9; var m=[],i,j; for(i=0;i<=b.length;i++) m[i]=[i]; for(j=0;j<=a.length;j++) m[0][j]=j;
+    for(i=1;i<=b.length;i++) for(j=1;j<=a.length;j++) m[i][j]=Math.min(m[i-1][j]+1,m[i][j-1]+1,m[i-1][j-1]+(b[i-1]===a[j-1]?0:1)); return m[b.length][a.length]; }
+  function score(q, c){
+    var A=toks(q), B=toks(c); if(!A.length||!B.length) return 0; var ok=0;
+    A.forEach(function(w){ if(B.some(function(x){ return x===w || (w.length>=4 && (x.indexOf(w)===0||w.indexOf(x)===0)) || (w.length>=5 && lev(w,x)<=1) || (w.length>=8 && lev(w,x)<=2); })) ok++; });
+    var s=ok/A.length; if(/\d/.test(q) && !A.filter(function(w){return /\d/.test(w);}).every(function(w){ return B.indexOf(w)>=0; })) s*=0.7;   // numéro différent
+    return s;
+  }
+  async function candidats(){
+    if(cand && Date.now()-t0<300000) return cand;
+    var L=[];
+    (typeof BASES_TAXIWAL!=="undefined"?Object.values(BASES_TAXIWAL):[]).forEach(function(b){ L.push({a:b.nom, src:"🚉 Gare"}); });
+    try{ var r=await supabase.from("carnet_clients").select("nom, adresse, autre_adresse").limit(2000);
+      (r.data||[]).forEach(function(c){ if(c.adresse) L.push({a:c.adresse, src:"📇 "+(c.nom||"Carnet")}); if(c.autre_adresse) L.push({a:c.autre_adresse, src:"📇 "+(c.nom||"Carnet")}); }); }catch(e){}
+    try{ var g=await supabase.from("geo_adresses").select("adresse").order("maj_at",{ascending:false}).limit(800);
+      (g.data||[]).forEach(function(x){ if(x.adresse) L.push({a:x.adresse, src:"🕘 Récente"}); }); }catch(e){}
+    var vu={}; cand=L.filter(function(x){ var k=norm(x.a); if(vu[k]) return false; vu[k]=1; return true; }); t0=Date.now(); return cand;
+  }
+  // v84 — UNE liste de propositions par champ : adresses connues (carnet, gares, récentes) + recherche carte (photon, Belgique d'abord)
+  var MONS={lat:50.4542,lon:3.9567};
+  async function photon(q){
+    try{ var r=await fetch("https://photon.komoot.io/api/?lang=fr&limit=8&lat="+MONS.lat+"&lon="+MONS.lon+"&q="+encodeURIComponent(q)); var d=await r.json();
+      return (d.features||[]).map(function(f){ var p=f.properties||{}, c=f.geometry&&f.geometry.coordinates;
+        var rue=[p.street||(p.type==="street"?p.name:""), p.housenumber].filter(Boolean).join(" "), nom=(p.name&&p.name!==p.street)?p.name:"";
+        var ville=[p.postcode, p.city||p.town||p.village||p.locality||p.district].filter(Boolean).join(" ");
+        var a=[nom, rue, ville].filter(Boolean).join(", "); return {a:a, lat:c?c[1]:null, lon:c?c[0]:null, pays:p.countrycode, src:"🗺️ Carte"}; })
+        .filter(function(x){ return x.a; }).sort(function(a,b){ return (b.pays==="BE")-(a.pays==="BE"); });
+    }catch(e){ return []; }
+  }
+  var SUIVANT={"input-depart":"input-arrivee","input-arrivee":"input-date"}, cartes={};
+  function apercu(z,x){
+    var m=z.querySelector(".tw-adr-carte"); if(!m||x.lat==null||!window.L) { if(m) m.style.display="none"; return; }
+    m.style.display="block";
+    try{ if(!m._map){ m._map=L.map(m,{zoomControl:false,attributionControl:false,dragging:false,scrollWheelZoom:false,doubleClickZoom:false,touchZoom:false}); L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png",{maxZoom:19}).addTo(m._map); }
+      m._map.setView([x.lat,x.lon],15); if(m._pin) m._pin.remove(); m._pin=L.marker([x.lat,x.lon]).addTo(m._map); setTimeout(function(){ m._map.invalidateSize(); },60); }catch(e){}
+  }
+  window.twCorrigerAdresse=async function(id, force){
+    var inp=$(id); if(!inp) return; var q=(inp.value||"").trim();
+    var z=document.getElementById(id+"-sugg");
+    if(q.length<3){ if(z) z.remove(); return; }
+    if(!z){ z=document.createElement("div"); z.className="tw-adr-sugg"; z.id=id+"-sugg"; inp.after(z); }
+    z.innerHTML='<div class="t">🔍 Recherche des adresses…</div>';
+    var C=await candidats(), connus=C.map(function(x){ return {a:x.a, src:x.src, s:score(q,x.a)}; }).filter(function(x){ return x.s>=0.6; }).sort(function(a,b){ return b.s-a.s; }).slice(0,3);
+    var carte=await photon(q);
+    if((inp.value||"").trim()!==q) return;   // le texte a changé entre-temps
+    var vus={}, L5=[]; connus.concat(carte).forEach(function(x){ var k=norm(x.a); if(!vus[k] && L5.length<5){ vus[k]=1; L5.push(x); } });
+    // coordonnées des adresses connues : géo_adresses / carte
+    z.innerHTML=(L5.length?'<div class="t">Touchez la bonne adresse :</div>'+L5.map(function(x,k){ return '<button type="button" class="'+(k===0?"best":"")+'" data-k="'+k+'"><span>'+(x.src.indexOf("Carte")>=0?"📍":x.src.slice(0,2))+'</span> '+esc(x.a)+'<small>'+esc(x.src)+'</small></button>'; }).join(""):'<div class="t">Aucune adresse trouvée : corrigez le texte puis 🔍.</div>')
+      +'<div class="tw-adr-carte" style="display:none"></div><button type="button" class="tw-adr-re">🔍 Rechercher sur la carte</button>';
+    if(L5[0]) apercu(z,L5[0]);
+    z.onclick=async function(e){
+      var re=e.target.closest(".tw-adr-re"); if(re){ twCorrigerAdresse(id,true); return; }
+      var b=e.target.closest("button[data-k]"); if(!b) return; var x=L5[+b.dataset.k];
+      if(x.lat==null){ var g=await photon(x.a); if(g[0]){ x.lat=g[0].lat; x.lon=g[0].lon; } }
+      inp.value=x.a; inp.dataset.lat=x.lat!=null?x.lat:""; inp.dataset.lon=x.lon!=null?x.lon:""; inp.dataset.adr=x.a;
+      inp.classList.remove("champ-a-verifier");
+      inp.dispatchEvent(new Event("input",{bubbles:true})); inp.dispatchEvent(new Event("change",{bubbles:true}));
+      z.remove();
+      var n=$(SUIVANT[id]); if(n){ try{ n.scrollIntoView({block:"center"}); }catch(x2){} if(n.value && SUIVANT[n.id]) { var s2=document.getElementById(n.id+"-sugg"); if(!s2) n.focus(); } else n.focus(); }
+    };
+    z.addEventListener("mouseover",function(e){ var b=e.target.closest("button[data-k]"); if(b) apercu(z,L5[+b.dataset.k]); });
+  };
+  window.twCorrigerAdresses=function(){ setTimeout(function(){ twCorrigerAdresse("input-depart"); twCorrigerAdresse("input-arrivee"); },400); };
+  var ba=$("btn-analyser-message"); if(ba) ba.addEventListener("click",function(){ window.twCorrigerAdresses(); });
+  ["input-depart","input-arrivee"].forEach(function(id){ var i=$(id); if(!i) return;
+    var minu=null;
+    i.addEventListener("input",function(e){ if(!e.isTrusted) return; delete i.dataset.lat; delete i.dataset.lon; clearTimeout(minu); minu=setTimeout(function(){ twCorrigerAdresse(id); },700); });   // en tapant : propositions après une courte pause
+  });
+  window.__twScoreAdresse=score;
+}catch(e){ console.warn("[adresses v83]",e); }})();
 </script>
 </body>
 </html>
