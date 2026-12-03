@@ -8169,5 +8169,141 @@ window.RappelBolt = (function () {
   } catch (e) { console.warn("pause pilule", e); }
 })();
 </script>
+<style id="tw-v76-fdr">
+/* v76 — barre du haut toujours visible, panneau d'action rapide, mini-barre flottante (écran seulement, jamais imprimé) */
+body{padding-top:calc(env(safe-area-inset-top,0px) + 62px)!important}
+body > header{padding-top:12px!important}
+#fdr-barre{position:fixed;left:0;right:0;top:0;z-index:60;box-sizing:border-box;display:flex;align-items:center;gap:10px;padding:calc(env(safe-area-inset-top,0px) + 8px) 12px 8px;background:#fff;border-bottom:1px solid #e3e5e8;box-shadow:0 2px 10px rgba(0,0,0,.06)}
+#fdr-barre img{width:34px;height:34px;border-radius:9px}
+#fdr-barre b{flex:1;min-width:0;font-size:1rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#fdr-accueil{flex:none;display:inline-flex;align-items:center;min-height:44px;padding:0 16px;border-radius:12px;background:#178a46;color:#fff!important;font-weight:900;font-size:1rem;text-decoration:none;border:none}
+header #btn-retour{display:none!important}
+body > header > h1{display:none!important} /* titre déjà dans la barre du haut */
+body > header{border-bottom:none!important;padding-bottom:4px!important}
+#fdr-rapide{margin:10px 12px 0}
+#fdr-rapide .fr-carte{background:#eef8f1;border:3px solid #178a46;border-radius:16px;padding:12px 14px;box-shadow:0 3px 12px rgba(23,138,70,.15)}
+#fdr-rapide .fr-t{font-weight:900;font-size:1.08rem;color:#14532d}
+#fdr-rapide .fr-l{font-size:.92rem;margin-top:4px;color:#1f2937}
+#fdr-rapide .fr-b{display:flex;gap:8px;margin-top:10px;flex-wrap:wrap}
+#fdr-rapide .fr-b button{flex:1 1 45%;min-height:52px;border:none;border-radius:12px;font-weight:900;font-size:1rem;color:#fff;background:#178a46}
+#fdr-rapide .fr-b button.s{background:#1d4f86}
+#fdr-rapide .fr-nouv{display:block;width:100%;min-height:64px;border:none;border-radius:16px;background:#178a46;color:#fff;font-weight:900;font-size:1.2rem;box-shadow:0 3px 12px rgba(23,138,70,.25)}
+#fdr-mini{position:fixed;left:12px;right:12px;bottom:calc(env(safe-area-inset-bottom,0px) + 54px);z-index:55;display:flex;gap:8px;pointer-events:none}
+#fdr-mini button{pointer-events:auto;min-height:48px;border:none;border-radius:999px;font-weight:900;font-size:.95rem;box-shadow:0 4px 14px rgba(0,0,0,.25)}
+#fdr-mini .n{flex:1;background:#178a46;color:#fff}#fdr-mini .h{flex:none;padding:0 16px;background:#111;color:#fff}
+body.fdr-verrou #fdr-mini .n, body.fdr-verrou #fdr-rapide{display:none}
+@media print{ body{padding-top:0!important} #fdr-barre,#fdr-rapide,#fdr-mini{display:none!important} header #btn-retour{display:none!important} }
+</style>
+<script>
+(function(){try{
+  var $=function(i){return document.getElementById(i);};
+  var hd=document.querySelector("body > header"); if(!hd) return;
+  // 1) Barre du haut : « ← Accueil » toujours visible (retour arrière natif si on vient de chauffeur.html)
+  var barre=document.createElement("div"); barre.id="fdr-barre";
+  barre.innerHTML='<a href="chauffeur.html" id="fdr-accueil">← Accueil</a><b>📋 Feuille de route</b><img src="logo-taxiwal-96.webp" onerror="this.onerror=null;this.src=\'icon-192.png\'" alt="Taxi Wal">';
+  document.body.insertBefore(barre, hd);
+  $("fdr-accueil").addEventListener("click",function(e){
+    try{ if(document.referrer && /chauffeur\.html/.test(document.referrer) && history.length>1){ e.preventDefault(); history.back();
+      setTimeout(function(){ if(/feuille-de-route/.test(location.pathname)) location.href="chauffeur.html"; },700); } }catch(x){}
+  });
+  // 2) Panneau d'action rapide (en premier) : course en cours, sinon « ➕ Nouvelle course »
+  var rapide=document.createElement("div"); rapide.id="fdr-rapide";
+  document.body.insertBefore(rapide, hd);   // la toute première chose sous la barre
+  var ajouter=function(){ var b=$("btn-ajouter-ligne"); if(b && b.style.display!=="none") b.click(); };
+  function divLigne(id){ return document.querySelector('.ligne-course[data-ligne-id="'+id+'"]'); }
+  function boutonDans(div, txt){ return div ? [].slice.call(div.querySelectorAll("button")).filter(function(b){ return b.textContent.indexOf(txt)>=0 && !b.disabled; })[0] : null; }
+  function aller(div, champ){ if(!div) return; try{ div.scrollIntoView({behavior:"smooth",block:"start"}); }catch(e){}
+    var i=champ && div.querySelector('[data-champ="'+champ+'"], input[name="'+champ+'"]'); if(i) setTimeout(function(){ try{ i.focus(); }catch(e){} },500); }
+  var sig="";
+  function rendre(){
+    var L=(typeof lignesActuelles!=="undefined" && Array.isArray(lignesActuelles))?lignesActuelles:[];
+    var st=$("sous-titre"), pret=!(st && /Chargement/.test(st.textContent)) || L.length;
+    if(!pret){ if(sig!=="charge"){ sig="charge"; rapide.innerHTML='<div class="fr-carte" style="border-color:#cfd4da;background:#f4f6f8"><div class="fr-t" style="color:#5a6472">⏳ Chargement de ta feuille…</div><div class="fr-l" style="height:12px;border-radius:6px;background:#e3e6ea;margin-top:10px"></div><div class="fr-l" style="height:12px;width:60%;border-radius:6px;background:#e3e6ea;margin-top:8px"></div></div>'; } return; }
+    var verrou=$("btn-ajouter-ligne") && $("btn-ajouter-ligne").style.display==="none";
+    document.body.classList.toggle("fdr-verrou", !!verrou);
+    var enc=L.filter(function(l){ return l && !l.cloturee && !l.debarquement_heure && (l.embarquement_heure || l.embarquement_index!=null || l.etat_course==="en_charge"); }).slice(-1)[0];
+    var appr=enc?null:L.filter(function(l){ return l && !l.cloturee && !l.embarquement_heure && l.etat_course==="approche"; }).slice(-1)[0];
+    var s=JSON.stringify([verrou, enc&&[enc.id,enc.embarquement_lieu,enc.embarquement_heure,enc.embarquement_index,enc.index_depart], appr&&[appr.id,appr.embarquement_lieu]]);
+    if(s===sig) return; sig=s;
+    var e=function(t){ return String(t==null?"":t).replace(/[&<>"']/g,function(c){return {"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c];}); };
+    if(enc){
+      rapide.innerHTML='<div class="fr-carte"><div class="fr-t">🟢 Course en cours</div>'
+        +'<div class="fr-l">📍 Départ : <b>'+e(enc.embarquement_lieu||"—")+'</b></div>'
+        +'<div class="fr-l">🕐 '+e(enc.embarquement_heure?String(enc.embarquement_heure).slice(0,5):"—")+' · index '+e(enc.embarquement_index!=null?enc.embarquement_index:(enc.index_depart!=null?enc.index_depart:"—"))+'</div>'
+        +'<div class="fr-b"><button type="button" data-a="dep">🏁 Déposer le client</button><button type="button" class="s" data-a="fin">✏️ Terminer la course</button></div></div>';
+      rapide.dataset.id=enc.id;
+    } else if(appr){
+      rapide.innerHTML='<div class="fr-carte"><div class="fr-t">🟠 En route vers le client</div><div class="fr-l">📍 '+e(appr.embarquement_lieu||"—")+'</div>'
+        +'<div class="fr-b"><button type="button" data-a="chercher">🚗 Aller chercher le client</button><button type="button" class="s" data-a="voir">✏️ Ouvrir la course</button></div></div>';
+      rapide.dataset.id=appr.id;
+    } else {
+      rapide.innerHTML='<button type="button" class="fr-nouv" data-a="nouv">➕ Nouvelle course</button>'; rapide.dataset.id="";
+    }
+  }
+  rapide.addEventListener("click",function(ev){
+    var b=ev.target.closest("button[data-a]"); if(!b) return; var a=b.dataset.a, div=divLigne(rapide.dataset.id);
+    if(a==="nouv") return ajouter();
+    if(a==="dep"){ var x=boutonDans(div,"Déposer le client"); if(x) x.click(); else aller(div,"debarquement_lieu"); return; }   // même bouton que sur la ligne
+    if(a==="chercher"){ var y=boutonDans(div,"Aller chercher le client"); if(y) y.click(); else aller(div); return; }
+    aller(div, a==="fin"?"debarquement_heure":null);
+  });
+  // 3) Mini-barre flottante
+  var mini=document.createElement("div"); mini.id="fdr-mini";
+  mini.innerHTML='<button type="button" class="n">➕ Nouvelle course</button><button type="button" class="h">⬆ En haut</button>';
+  document.body.appendChild(mini);
+  mini.querySelector(".n").addEventListener("click",ajouter);
+  mini.querySelector(".h").addEventListener("click",function(){ window.scrollTo({top:0,behavior:"smooth"}); });
+  rendre(); setInterval(rendre,1500);
+  window.scrollTo(0,0);
+}catch(e){ console.warn("[fdr v76]",e); }})();
+</script>
+<script>
+/* v77 — grande bannière courte (≈3 s, jamais bloquante) */
+function twBanniere(texte, bouton, action, duree) {
+  try {
+    var old = document.getElementById("tw-banniere"); if (old) old.remove();
+    var b = document.createElement("div"); b.id = "tw-banniere"; b.setAttribute("role", "status");
+    b.style.cssText = "position:fixed;left:12px;right:12px;top:calc(env(safe-area-inset-top,0px) + 70px);z-index:2147483000;background:#111;color:#fff;border-radius:18px;padding:16px 16px 14px;box-shadow:0 10px 30px rgba(0,0,0,.35);font-weight:900;font-size:1.3rem;line-height:1.25;text-align:center;transition:opacity .3s";
+    b.innerHTML = '<div></div>' + (bouton ? '<button type="button" style="display:block;width:100%;margin-top:12px;min-height:52px;border:none;border-radius:12px;background:#22b35e;color:#fff;font-weight:900;font-size:1.1rem"></button>' : '');
+    b.firstChild.textContent = texte;
+    if (bouton) { var k = b.querySelector("button"); k.textContent = bouton; k.addEventListener("click", function () { b.remove(); try { action(); } catch (e) {} }); }
+    b.addEventListener("click", function (e) { if (e.target === b || e.target === b.firstChild) { b.remove(); if (action) try { action(); } catch (x) {} } });
+    document.body.appendChild(b);
+    setTimeout(function () { b.style.opacity = "0"; setTimeout(function () { b.remove(); }, 350); }, duree || 3500);
+  } catch (e) {}
+}
+/* v77 — rappels conducteur dans la feuille : destination manquante ; client à bord ? (jamais d'écriture automatique) */
+(function(){try{
+  var vusDest = {}, vusBord = {}, presClient = {}, pos = null;
+  function champ(id, c){ var d=document.querySelector('.ligne-course[data-ligne-id="'+id+'"]'); return d && d.querySelector('[data-champ="'+c+'"]'); }
+  function allerChamp(id, c){ var i=champ(id,c); if(!i) return; try{ i.scrollIntoView({behavior:"smooth",block:"center"}); }catch(e){} setTimeout(function(){ try{ i.focus(); }catch(e){} },450); }
+  function hav(a,b){ var R=6371000,r=Math.PI/180,dl=(b.lat-a.lat)*r,dn=(b.lon-a.lon)*r,h=Math.sin(dl/2)*Math.sin(dl/2)+Math.cos(a.lat*r)*Math.cos(b.lat*r)*Math.sin(dn/2)*Math.sin(dn/2); return 2*R*Math.asin(Math.min(1,Math.sqrt(h))); }
+  function hhmm(t){ var d=new Date(t); return String(d.getHours()).padStart(2,"0")+":"+String(d.getMinutes()).padStart(2,"0"); }
+  function lire(){ try{ navigator.geolocation.getCurrentPosition(function(p){ pos={lat:p.coords.latitude,lon:p.coords.longitude,t:Date.now()}; }, function(){}, {maximumAge:30000,timeout:8000}); }catch(e){} }
+  function verifier(){
+    var L=(typeof lignesActuelles!=="undefined"&&Array.isArray(lignesActuelles))?lignesActuelles:[];
+    L.forEach(function(l){
+      if(!l||l.cloturee||l.debarquement_heure) return;
+      var started = l.embarquement_heure || l.embarquement_index!=null || l.etat_course==="en_charge";
+      if(started && !String(l.debarquement_lieu||"").trim() && !vusDest[l.id]){ vusDest[l.id]=1;
+        twBanniere("📍 Note l'adresse de destination","✏️ Écrire la destination",function(){ allerChamp(l.id,"debarquement_lieu"); }); return; }
+      if(!started && l.etat_course==="approche" && String(l.debarquement_lieu||"").trim() && l.embarquement_lat!=null && pos && Date.now()-pos.t<120000){
+        var d=hav({lat:Number(l.embarquement_lat),lon:Number(l.embarquement_lon)},pos);
+        if(d<=150) presClient[l.id]=pos.t;
+        else if(presClient[l.id] && d>300 && !vusBord[l.id]){ vusBord[l.id]=1; var t=presClient[l.id];
+          twBanniere("🚕 Client à bord ?","✔ Oui, depuis "+hhmm(t),function(){
+            var i=champ(l.id,"embarquement_heure"); if(!i||i.value) return allerChamp(l.id,"embarquement_heure");
+            i.value=hhmm(t); i.dispatchEvent(new Event("input",{bubbles:true})); i.dispatchEvent(new Event("change",{bubbles:true}));   // enregistrement par le chemin habituel (index : jamais rempli tout seul)
+            allerChamp(l.id,"embarquement_index");
+          },6000); }
+      }
+    });
+  }
+  if(/#dest/.test(location.hash)) setTimeout(function(){ var L=(typeof lignesActuelles!=="undefined"&&lignesActuelles)||[]; var l=L.filter(function(x){return x&&!x.cloturee&&!x.debarquement_heure;}).slice(-1)[0]; if(l) allerChamp(l.id,"debarquement_lieu"); },2500);
+  setInterval(function(){ if(document.visibilityState!=="visible") return; var L=(typeof lignesActuelles!=="undefined"&&lignesActuelles)||[];
+    if(L.some(function(l){return l&&!l.cloturee&&l.etat_course==="approche"&&!l.embarquement_heure;})) lire(); verifier(); },20000);
+  setTimeout(verifier,3000);
+}catch(e){ console.warn("[rappels v77]",e); }})();
+</script>
 </body>
 </html>

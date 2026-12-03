@@ -11,6 +11,7 @@
     + 'background:var(--twa-c,#178a46)!important;color:#fff!important;font-weight:800!important;font-size:.92rem!important;line-height:1.15!important;text-align:center;box-shadow:0 3px 10px rgba(0,0,0,.14)!important;cursor:pointer;-webkit-tap-highlight-color:transparent}'
     + '.twa-tuile:active{transform:scale(.97)}'
     + '.twa-tuile .twa-i{font-size:1.65rem;line-height:1}'
+    + '.twa-tuile .twa-e{font-size:.68rem;font-weight:900;padding:1px 7px;border-radius:999px;background:rgba(255,255,255,.25)}'
     + '.twa-tuile .twa-b{position:absolute;top:6px;right:8px;min-width:22px;padding:2px 7px;border-radius:999px;background:#fff;color:#c81e2c;font-size:.78rem;font-weight:900;box-shadow:0 1px 4px rgba(0,0,0,.2)}'
     + '.twa-tuile .badge-msg,.twa-tuile .badge-demandes{position:absolute;top:6px;right:8px;margin:0!important;background:#fff!important;color:#c81e2c!important}'
     + 'body:not(.tw-externe) .twa-hors-accueil{display:none!important}'
@@ -39,9 +40,12 @@
     function cle() { return "tw_accueil_" + cfg.app + "_" + uid; }
     function charger() {
       var o = null; try { o = JSON.parse(localStorage.getItem(cle()) || "null"); } catch (e) {}
+      // version de la disposition par défaut : une nouvelle version est appliquée UNE fois, puis reste personnalisable
+      if (o && !Array.isArray(o) && o.ordre) o = (o.v || 0) >= (cfg.version || 0) ? o.ordre : null;
+      else if (Array.isArray(o) && (cfg.version || 0) > 0) o = null;
       ordre = Array.isArray(o) ? o.filter(function (id) { return parId[id]; }) : cfg.defaut.filter(function (id) { return parId[id]; });
     }
-    function sauver() { try { localStorage.setItem(cle(), JSON.stringify(ordre)); } catch (e) {} }
+    function sauver() { try { localStorage.setItem(cle(), JSON.stringify(cfg.version ? { v: cfg.version, ordre: ordre } : ordre)); } catch (e) {} }
 
     // Tuiles : élément existant (bouton d'onglet) ou tuile créée qui déclenche l'action d'origine
     items.forEach(function (it) {
@@ -58,7 +62,7 @@
         if (txt) txt.textContent = " " + it.label + " ";
         var i = document.createElement("span"); i.className = "twa-i"; i.textContent = it.icon; t.insertBefore(i, t.firstChild);
       }
-      t.classList.add("twa-tuile");
+      t.classList.add("twa-tuile"); if (it.petit) t.classList.add("twa-petite");
       t.style.setProperty("--twa-c", it.couleur || "#178a46");
       it.tuile = t;
       if (it.badge) { var b = document.createElement("span"); b.className = "twa-b"; b.style.display = "none"; t.appendChild(b); it.pastille = b; }
@@ -67,7 +71,7 @@
     function appliquer() {
       items.forEach(function (it) {
         var k = ordre.indexOf(it.id);
-        it.tuile.classList.toggle("twa-hors-accueil", k < 0);
+        it.tuile.classList.toggle("twa-hors-accueil", k < 0 || !!(it.cache && it.cache()));
         it.tuile.style.order = k < 0 ? 999 : k;
       });
       // boutons d'onglet ajoutés par d'autres scripts (non listés) : jamais perdus → visibles en fin de grille
@@ -76,6 +80,8 @@
     }
     function badges() {
       items.forEach(function (it) {
+        if (it.cache) it.tuile.classList.toggle("twa-hors-accueil", ordre.indexOf(it.id) < 0 || !!it.cache());
+        if (it.etatTuile) { var e = it.tuile.querySelector(".twa-e"); if (!e) { e = document.createElement("small"); e.className = "twa-e"; it.tuile.appendChild(e); } var v = it.etatTuile(); if (e.textContent !== v) e.textContent = v; }
         if (!it.pastille) return;
         var n = 0; try { n = it.badge() || 0; } catch (e) {}
         it.pastille.textContent = n > 99 ? "99+" : String(n); it.pastille.style.display = n ? "" : "none";

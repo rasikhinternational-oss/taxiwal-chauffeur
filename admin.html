@@ -9290,6 +9290,13 @@ async function chargerCarte() {
         window.minuterieCarteDirect = setTimeout(() => {
           if (document.getElementById("section-carte").classList.contains("visible")) chargerCarte();
         }, 3000);
+      })
+      // v77 : une ligne de feuille modifiée (destination, client à bord, dépose…) → carte à jour en quelques secondes
+      .on("postgres_changes", { event: "*", schema: "public", table: "lignes_feuille_route" }, () => {
+        clearTimeout(window.minuterieCarteLignes);
+        window.minuterieCarteLignes = setTimeout(() => {
+          if (document.getElementById("section-carte").classList.contains("visible")) chargerCarte();
+        }, 1500);
       }).subscribe();
     setTimeout(() => carteLeaflet.invalidateSize(), 200);
   }
@@ -11055,13 +11062,13 @@ async function cpPreparer(positions) {
     // Course « de rue » (prise à la gare…) : bouton « 🏁 Déposer » touché (en_charge) ou embarquement noté, débarquement pas encore
     const tEtat = l => l.etat_course_at ? new Date(l.etat_course_at).getTime() : 0;
     const debutee = l => l.embarquement_index != null || (l.index_depart != null && !!l.embarquement_lieu && l.etat_course !== "approche");
-    const rue = mesLignes.filter(l => !l.cloturee && !l.tDeb && ((l.etat_course === "en_charge" && maintenant - tEtat(l) < 4 * 3600e3)
+    let rue = mesLignes.filter(l => !l.cloturee && !l.tDeb && ((l.etat_course === "en_charge" && maintenant - tEtat(l) < 4 * 3600e3)
         || (debutee(l) && maintenant - new Date(l.etat_course_at || 0).getTime() < 12 * 3600e3 && (l.etat_course === "en_charge" || l.embarquement_index != null || !l.etat_course))
         || (l.tEmb && l.tEmb <= maintenant + 5 * 60000 && maintenant - l.tEmb < 4 * 3600e3)))
       .sort((a, b) => (b.tEmb || tEtat(b)) - (a.tEmb || tEtat(a)))[0] || null;
     if (rue && !rue.tEmb && rue.etat_course_at) rue.tEmb = tEtat(rue);
     // « 🚗 Aller chercher le client » touché sur une ligne de feuille : en approche
-    const rueApproche = rue ? null : (mesLignes.filter(l => !l.cloturee && l.etat_course === "approche" && !l.tEmb && maintenant - tEtat(l) < 2 * 3600e3)
+    let rueApproche = rue ? null : (mesLignes.filter(l => !l.cloturee && l.etat_course === "approche" && !l.tEmb && maintenant - tEtat(l) < 2 * 3600e3)
       .sort((a, b) => tEtat(b) - tEtat(a))[0] || null);
     const faites = mesLignes.filter(l => l.tEmb && l.tDeb).map(l => ({ de: l.tEmb, a: l.tDeb < l.tEmb ? l.tDeb + 86400e3 : l.tDeb, depart: l.embarquement_lieu, arrivee: l.debarquement_lieu }))
       .sort((a, b) => a.de - b.de);
@@ -11087,6 +11094,20 @@ async function cpPreparer(positions) {
       const dernier = r.arrets[r.arrets.length - 1], finPts = r.points[r.points.length - 1];
       if (dernier && finPts && finPts.t - dernier.fin < 2 * 60000 && (p.vitesse_kmh == null || p.vitesse_kmh < 8))
         arret = { depuis: dernier.debut, lieu: akNomLieu(dernier.lat, dernier.lon, cpLieuxGuide) };
+    }
+    // v77 : prise en charge DÉTECTÉE (ligne « approche » non confirmée) : la voiture est passée à < 150 m du client
+    // puis s'en est éloignée de > 300 m → « client à bord (détecté) », route vers la destination. Rien n'est écrit en base.
+    if (!rue && rueApproche && rueApproche.embarquement_lat != null && pts.length) {
+      const cli = { lat: Number(rueApproche.embarquement_lat), lon: Number(rueApproche.embarquement_lon) };
+      const depuis = tEtat(rueApproche) - 60000;
+      let tPres = null, parti = false;
+      for (const x of pts) {
+        if (x.t < depuis) continue;
+        const d = akDistM(cli, x);
+        if (d <= 150) { tPres = x.t; parti = false; }
+        else if (tPres && d > 300) parti = true;
+      }
+      if (tPres && parti) { rue = Object.assign({}, rueApproche, { tEmb: tPres, detecte: true }); rueApproche = null; }
     }
     let ageMin = p.updated_at ? (maintenant - new Date(p.updated_at).getTime()) / 60000 : 9999;
     // 📡 Traceur de la voiture du jour = source PRINCIPALE ; GPS du téléphone en secours (ou s'il est plus récent de > 2 min)
@@ -11279,15 +11300,27 @@ function cpTexteEtat(i) {
     const eta = pl && pl.dest ? `, arrivée ≈ ${cpFmtMin(pl.dest.min)}` : "";
     const hDeb = i.rue && i.rue.tEmb ? ` · départ ${new Date(i.rue.tEmb).toLocaleTimeString("fr-BE", { hour: "2-digit", minute: "2-digit" })}` : "";
     const idx = i.rue && (i.rue.embarquement_index ?? i.rue.index_depart) != null ? ` · index ${esc(String(i.rue.embarquement_index ?? i.rue.index_depart))}` : "";
-    return `🟢 en course${depuis}${dest ? " → " + esc(dest) : " (destination non notée)"}${eta}${i.rue ? " · course de rue" + hDeb + idx : ""}${i.source === "traceur" ? " · 📡 traceur" : ""}`;
+    return `🟢 ${i.rue && i.rue.detecte ? "client à bord (détecté)" : "en course"}${depuis}${dest ? " → " + esc(dest) : " (destination non notée)"}${eta}${i.rue ? " · course de rue" + hDeb + idx : ""}${i.source === "traceur" ? " · 📡 traceur" : ""}`;
   }
-  if (i.etat === "approche") return `🟠 en approche du client${i.rueApproche && i.rueApproche.embarquement_lieu ? " → " + esc(i.rueApproche.embarquement_lieu) : ""}${pl && pl.legs[0] ? ` (arrivée ≈ ${cpFmtMin(pl.legs[0].min)})` : ""}${i.rueApproche && i.rueApproche.index_depart != null ? " · index départ " + esc(String(i.rueApproche.index_depart)) : ""}${i.source === "traceur" ? " · 📡 traceur" : ""}`;
+  if (i.etat === "approche") return `🟠 en approche du client${i.rueApproche && i.rueApproche.embarquement_lieu ? " → " + esc(i.rueApproche.embarquement_lieu) : ""}${i.rueApproche && i.rueApproche.debarquement_lieu ? ", puis → " + esc(i.rueApproche.debarquement_lieu) : ""}${pl && pl.legs[0] ? ` (arrivée ≈ ${cpFmtMin(pl.legs[0].min)})` : ""}${i.rueApproche && i.rueApproche.index_depart != null ? " · index départ " + esc(String(i.rueApproche.index_depart)) : ""}${i.source === "traceur" ? " · 📡 traceur" : ""}`;
   if (i.etat === "arrete") return `⏸️ arrêté depuis ${cpFmtMin((Date.now() - i.arret.depuis) / 60000)}${i.arret.lieu ? " — " + esc(i.arret.lieu) : ""}${i.p.disponible ? " · disponible" : ""}`;
   if (i.etat === "horsligne") return `⚪ hors ligne depuis ${cpFmtMin(i.ageMin)}`;
   const roule = i.p && i.p.vitesse_kmh != null && i.p.vitesse_kmh >= 8 ? ` · 🚗 en route ${Math.round(i.p.vitesse_kmh)} km/h${cpDirection(i.p.cap) ? " vers le " + cpDirection(i.p.cap) : ""}` : "";
   if (i.etat === "pause") return `⏸️ pause (pas disponible)${roule}${i.source === "traceur" ? " · 📡 traceur" : ""}`;
   return `🔵 disponible${roule}${i.source === "traceur" ? " · 📡 traceur" : ""}`;
 }
+// 🔄 Actualiser : positions, états, routes et traces tout de suite (sans attendre les 15 s)
+let cpActualisationEnCours = false;
+async function cpActualiser(btn) {
+  if (cpActualisationEnCours) return;
+  cpActualisationEnCours = true;
+  const txt = btn ? btn.textContent : "";
+  if (btn) { btn.disabled = true; btn.textContent = "⏳ Actualisation…"; }
+  try { Object.keys(cpRueCache).forEach(k => { cpRueCache[k].t = 0; }); await chargerCarte(); }
+  catch (e) { console.warn("actualiser", e); }
+  finally { cpActualisationEnCours = false; if (btn) { btn.disabled = false; btn.textContent = txt; } }
+}
+window.cpActualiser = cpActualiser;
 function cpPopupExtra(p) {
   const i = window.cpInfos[p.chauffeur_id];
   if (!i) return "";
@@ -11298,6 +11331,7 @@ function cpPopupExtra(p) {
     💨 ${p.vitesse_kmh != null ? Math.round(p.vitesse_kmh) + " km/h" : "vitesse —"} · 🕐 ${esc(ageMiseAJour(p.updated_at))}${i.source === "traceur" ? " · 📡 traceur" : ""}<br>
     ${i.courant ? `<b>Course ${h(i.courant.date_heure)}</b> · ${esc(cpPrenom(i.courant.client_nom))}<br>🟢 ${esc(i.courant.adresse_depart || "?")}<br>🏁 ${esc(i.courant.adresse_arrivee || "?")}<br>` : ""}
     ${i.rue ? `<b>Course de rue</b> depuis ${h(i.rue.tEmb)}${i.rue.embarquement_lieu ? " · de " + esc(i.rue.embarquement_lieu) : ""}<br>🏁 ${esc(i.rue.debarquement_lieu || "destination pas encore notée")}<br>` : ""}
+    <button type="button" onclick="cpActualiser(this)" style="width:auto; margin:4px 0; padding:4px 10px; font-size:.78rem; border-radius:8px;">🔄 Actualiser</button><br>
     ${i.suivante ? `🔜 Suivante ${h(i.suivante.date_heure)} · ${esc(cpPrenom(i.suivante.client_nom))} · ${esc(i.suivante.adresse_depart || "?")}` : "🔜 Aucune course suivante"}</div>`;
 }
 async function cpDessinerPlan() {
@@ -11311,11 +11345,11 @@ async function cpDessinerPlan() {
     const ra = i.rueApproche;
     // coordonnées enregistrées (course / ligne de feuille) en priorité, sinon géocodage limité à la Belgique
     const pt = (la, lo, a) => la != null && lo != null ? Promise.resolve({ lat: Number(la), lon: Number(lo) }) : (a ? geocoderAdresse(a) : null);
-    const adrDest = i.rue ? i.rue.debarquement_lieu : ra ? null : c.adresse_arrivee;
+    const adrDest = i.rue ? i.rue.debarquement_lieu : ra ? (ra.debarquement_lieu || null) : c.adresse_arrivee;
     const [pick, dest, proch] = await Promise.all([
       ra ? pt(ra.embarquement_lat, ra.embarquement_lon, ra.embarquement_lieu)
         : (!i.rue && c.statut !== "en_cours") ? pt(c.depart_lat, c.depart_lon, c.adresse_depart) : null,
-      i.rue ? pt(i.rue.debarquement_lat, i.rue.debarquement_lon, adrDest) : adrDest ? pt(c.arrivee_lat, c.arrivee_lon, adrDest) : null,
+      i.rue ? pt(i.rue.debarquement_lat, i.rue.debarquement_lon, adrDest) : ra ? (adrDest ? pt(ra.debarquement_lat, ra.debarquement_lon, adrDest) : null) : adrDest ? pt(c.arrivee_lat, c.arrivee_lon, adrDest) : null,
       i.suivante ? geocoderAdresse(i.suivante.adresse_depart) : null
     ]);
     const etapes = [{ lat: i.p.latitude, lon: i.p.longitude, lib: "chauffeur" }];
@@ -11331,8 +11365,9 @@ async function cpDessinerPlan() {
     }
     const r = await routeEtapes(etapes);
     if (!window.cpInfos[id]) continue;
-    r.legs.forEach((l, k) => L.polyline(l.coords, { color: etapes[k + 1].lib.startsWith("🔜") ? "#7a4fb3" : (etapes[k + 1].lib.startsWith("🟢") ? "#d97706" : "#1f8a4c"), weight: 3, opacity: .85, dashArray: "7 7" }).addTo(nouvelle));
-    const prenom = c ? cpPrenom(c.client_nom) : "client";
+    r.legs.forEach((l, k) => { const vers = etapes[k + 1].lib, depuisClient = etapes[k].lib.startsWith("🟢") && vers.startsWith("🏁");
+      L.polyline(l.coords, { color: vers.startsWith("🔜") ? "#7a4fb3" : (vers.startsWith("🟢") ? "#d97706" : "#1f8a4c"), weight: depuisClient ? 4 : 3, opacity: .85, dashArray: depuisClient ? null : "7 7" }).addTo(nouvelle); });
+    const prenom = c ? cpPrenom(c.client_nom) : (ra && ra.embarquement_lieu ? String(ra.embarquement_lieu).split(",").slice(-1)[0].replace(/\d{4}\s*/, "").trim() || "client" : "client");
     if (pick) L.marker([pick.lat, pick.lon], { icon: epingle("🟢 " + esc(prenom), "#d97706") }).addTo(nouvelle);
     if (dest) L.marker([dest.lat, dest.lon], { icon: epingle("🏁 " + esc(String(adrDest).slice(0, 28)), "#111") }).addTo(nouvelle);
     if (proch) L.marker([proch.lat, proch.lon], { icon: epingle("🔜 " + new Date(i.suivante.date_heure).toLocaleTimeString("fr-BE", { hour: "2-digit", minute: "2-digit" }), "#7a4fb3") }).addTo(nouvelle);
@@ -11390,7 +11425,7 @@ function cpOutilsCarte() {
   const ctl = L.control({ position: "topleft" });
   ctl.onAdd = () => {
     const box = L.DomUtil.create("div", "cp-outils");
-    box.innerHTML = `<button data-o="plein">⛶ Plein écran</button><button data-o="mesure">📏 Mesurer</button><button data-o="ak">🛑 Arrêts &amp; km</button>`;
+    box.innerHTML = `<button data-o="maj">🔄 Actualiser</button><button data-o="plein">⛶ Plein écran</button><button data-o="mesure">📏 Mesurer</button><button data-o="ak">🛑 Arrêts &amp; km</button>`;
     L.DomEvent.disableClickPropagation(box);
     box.querySelector('[data-o="plein"]').addEventListener("click", e => {
       const sec = document.getElementById("section-carte");
@@ -11399,6 +11434,7 @@ function cpOutilsCarte() {
       setTimeout(() => carteLeaflet.invalidateSize(), 150);
     });
     box.querySelector('[data-o="mesure"]').addEventListener("click", e => cpBasculerMesure(e.currentTarget));
+    box.querySelector('[data-o="maj"]').addEventListener("click", e => cpActualiser(e.currentTarget));
     box.querySelector('[data-o="ak"]').addEventListener("click", () => cpAkOuvrir(null));
     return box;
   };
@@ -18053,10 +18089,14 @@ function twQRSvg(txt){ var M=twQR(txt), S=M.length, d=""; for(var y=0;y<S;y++)fo
 </script>
 <style id="tw-v73-admin-accueil">
 /* v73 — accueil admin : grandes tuiles colorées (2 colonnes), tout le reste dans le menu ☰ */
-header nav{grid-template-columns:1fr 1fr!important;gap:10px!important}
-header nav > button.twa-tuile{min-height:88px!important}
+header nav{grid-template-columns:repeat(6,minmax(0,1fr))!important;gap:8px!important}
+header nav > button{grid-column:span 3}
+header nav > button.twa-tuile:not(.twa-petite){min-height:76px!important}
+header nav > button.twa-tuile.twa-petite{grid-column:span 2;min-height:56px!important;padding:6px 4px!important;font-size:.74rem!important;border-radius:14px!important;gap:2px}
+header nav > button.twa-petite .twa-i{font-size:1.25rem}
+header{padding-top:calc(env(safe-area-inset-top,0px) + 12px)!important;padding-bottom:12px!important}
 #app-admin, #app-admin header{max-width:100vw;overflow-x:hidden}
-@media (min-width:900px){ header nav{grid-template-columns:repeat(4,1fr)!important} }
+@media (min-width:900px){ header nav{grid-template-columns:repeat(12,minmax(0,1fr))!important;max-width:1100px;margin-left:auto;margin-right:auto} }
 </style>
 <script src="tw-accueil.js"></script>
 <script>
@@ -18073,30 +18113,34 @@ header nav > button.twa-tuile{min-height:88px!important}
     it("courses","Courses du jour","🚕","c","#111"),
     {id:"nouvelle-course",label:"Nouvelle course",icon:"➕",groupe:G.c,couleur:"#178a46",action:function(){ var b=ong("courses"); if(b) b.click(); setTimeout(function(){ var n=document.getElementById("btn-nouvelle-course"); if(n) n.click(); },60); }},
     it("demandes-clients","Demandes clients","📲","c","#c81e2c"),
-    it("agenda","Agenda","📅","c","#1d4f86"),
+    it("agenda","Agenda","📅","c","#1d4f86",{petit:true}),
     it("par-chauffeur","Chauffeurs (courses)","👤","h","#334155"),
-    it("evenements","Événements","🎉","c","#7c3aed"),
+    it("evenements","Événements","🎉","c","#7c3aed",{petit:true}),
     it("carte","Carte chauffeurs","🗺️","k","#0f766e"),
     it("feuilles","Feuilles de route","📒","f","#9a3412"),
-    it("controle-uber","Contrôle Uber / Bolt","📸","f","#2b2f36"),
-    it("caisse","Caisse","💶","f","#15803d"),
-    it("carburant","Carburant","⛽","f","#d97706"),
-    it("horaires","Horaires","🗓️","h","#2563eb"),
-    it("vehicules-jour","Véhicules du jour","🚗","h","#0369a1"),
-    it("vehicules","Véhicules","🚙","h","#475569"),
-    it("photos-vehicules","Photos véhicules","📷","h","#6d28d9"),
-    it("partenaires","Partenaires","🤝","h","#a16207"),
+    it("controle-uber","Contrôle Uber / Bolt","📸","f","#2b2f36",{petit:true}),
+    it("caisse","Caisse","💶","f","#15803d",{petit:true}),
+    it("carburant","Carburant","⛽","f","#d97706",{petit:true}),
+    it("horaires","Horaires","🗓️","h","#2563eb",{petit:true}),
+    it("vehicules-jour","Véhicules du jour","🚗","h","#0369a1",{petit:true}),
+    it("vehicules","Véhicules","🚙","h","#475569",{petit:true}),
+    it("photos-vehicules","Photos véhicules","📷","h","#6d28d9",{petit:true}),
+    it("partenaires","Partenaires","🤝","h","#a16207",{petit:true}),
     it("carnet","Clients (carnet)","📇","l","#be185d"),
-    it("clients","Comptes clients app","👥","l","#9d174d"),
-    it("paiements","Paiements","💳","l","#1e40af"),
-    it("factures","Factures","🧾","l","#57534e"),
-    it("sorties","Sorties de groupe","🚐","s","#0e7490"),
-    it("guide","Guide","🍽️","s","#15803d"),
-    it("messages","Messages","💬","m","#0f766e")
+    it("clients","Comptes clients app","👥","l","#9d174d",{petit:true}),
+    it("paiements","Paiements","💳","l","#1e40af",{petit:true}),
+    it("factures","Factures","🧾","l","#57534e",{petit:true}),
+    it("sorties","Sorties de groupe","🚐","s","#0e7490",{petit:true}),
+    it("guide","Guide","🍽️","s","#15803d",{petit:true}),
+    it("messages","Messages","💬","m","#0f766e"),
+    (document.getElementById("btn-email-admin")?{petit:true,id:"emails",label:"E-mails",icon:"✉️",groupe:"⚙️ Réglages",couleur:"#64748b",action:function(){ document.getElementById("btn-email-admin").click(); }}:null),
+    (document.getElementById("btn-paiement-en-ligne-admin")?{petit:true,id:"paiement-en-ligne",label:"Paiement en ligne",icon:"🏦",groupe:"⚙️ Réglages",couleur:"#4338ca",action:function(){ document.getElementById("btn-paiement-en-ligne-admin").click(); }}:null)
   ].filter(Boolean);
   items.forEach(function(x){ if(x.el && x.el.querySelector(".badge-demandes")) x.badge=null; });
   var acc=TWAccueil.installer({ app:"admin", grille:nav, menu:document.getElementById("menu-admin-deroulant"), items:items,
-    defaut:["courses","nouvelle-course","carte","feuilles","messages","demandes-clients","par-chauffeur","carnet"],
+    version:2,
+    defaut:["courses","nouvelle-course","carte","feuilles","messages","demandes-clients","par-chauffeur","carnet",
+      "controle-uber","sorties","paiements","vehicules-jour","photos-vehicules","guide","factures","horaires","emails"],
     uid:function(){ return supabase.auth.getSession().then(function(r){ return r&&r.data&&r.data.session&&r.data.session.user&&r.data.session.user.id; }); } });
   window.twAccueilAdmin=acc;
   try{ supabase.auth.onAuthStateChange(function(ev,s){ if(s&&s.user) acc.utilisateur(s.user.id); }); }catch(e){}
