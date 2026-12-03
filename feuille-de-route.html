@@ -3547,6 +3547,13 @@ function choisirFeuilleAncienneOuNouvelle(liste) {
 const APRES_DECONNEXION_COMPTE_ADMIN = () => { location.href = "chauffeur.html"; };
 
 (async () => {
+  // v79 — vitesse : la dernière feuille ouverte sur ce téléphone (copie locale) est connue tout de suite →
+  // ses courses sont demandées en même temps que la vérification du compte (au lieu d'attendre 4 allers-retours).
+  try {
+    const x = JSON.parse(localStorage.getItem("taxiwal_feuille_instantane") || "null"), f0 = x && x.feuille;
+    const idUrl = new URLSearchParams(location.search).get("feuille");
+    if (f0 && f0.id && !f0.verrouillee && (!idUrl || idUrl === f0.id) && (f0.date_service === dateLocaleISO() || !f0.heure_fin)) prechargerLignes(f0.id);
+  } catch (e) {}
   const { data: { user } } = await supabase.auth.getUser();
   if (!user) { document.getElementById("erreur").textContent = "Connecte-toi d'abord depuis l'app chauffeur."; return; }
   // Compte ADMIN : jamais de feuille créée ni de données chauffeur chargées
@@ -3736,10 +3743,14 @@ const APRES_DECONNEXION_COMPTE_ADMIN = () => { location.href = "chauffeur.html";
   }
   dateAAfficher = feuilleActuelle.date_service;
 
-  const { data: vehicules } = await supabase.from("vehicules").select("*").eq("actif", true);
+  try { prechargerLignes(feuilleActuelle.id); } catch (e) {}
+  // v78 : voitures et liste des feuilles demandées en même temps (au lieu de l'une après l'autre)
+  const [{ data: vehicules }] = await Promise.all([
+    supabase.from("vehicules").select("*").eq("actif", true),
+    // Liste du sélecteur : toutes les feuilles de cette date + service de nuit d'hier / feuilles d'aujourd'hui
+    chargerFeuillesFenetre(user.id)
+  ]);
   vehiculesActifsCache = vehicules || [];
-  // Liste du sélecteur : toutes les feuilles de cette date + service de nuit d'hier / feuilles d'aujourd'hui
-  await chargerFeuillesFenetre(user.id);
 
   document.getElementById("sous-titre").textContent = "Feuille du " + dateAAfficher;
   document.getElementById("identite-date").textContent = dateAAfficher.split("-").reverse().join("/");
@@ -4196,14 +4207,18 @@ async function basculerVersFeuille(id) {
 }
 
 async function chargerFeuilleActive(user) {
+  try { prechargerLignes(feuilleActuelle && feuilleActuelle.id); } catch (e) {}
   afficherSelecteurFeuilles();
   await afficherSectionsPassees();
-  await remplirIdentite(user);
-  try { majControleVoitureFeuille(); } catch (e) {}
+  // v78 — vitesse : l'identité (nom, voiture, liste des voitures) se remplit EN MÊME TEMPS que les courses s'affichent
+  const identite = remplirIdentite(user).catch(e => console.warn("identité :", e));
   remplirEntete();
   calculerTotaux();
   ouvrirFermerService(!feuilleActuelle.heure_debut);
   await chargerLignes();
+  await identite;
+  try { majControleVoitureFeuille(); } catch (e) {}
+  remplirEntete();
   appliquerVerrouillage();
   mettreAJourAffichageDate();
   activerMiseAJourEnDirect(user.id);
@@ -4308,14 +4323,19 @@ document.addEventListener("visibilitychange", () => {
 });
 
 async function remplirIdentite(user) {
-  const { data: profil } = await supabase.from("profils").select("nom").eq("id", user.id).maybeSingle();
+  // v79 : nom et voiture demandés EN MÊME TEMPS ; la voiture vient de la liste déjà chargée quand elle y est
+  const cacheV = id => (vehiculesActifsCache || []).find(v => v.id === id) || null;
+  const pProfil = supabase.from("profils").select("nom").eq("id", user.id).maybeSingle();
+  const pVeh = feuilleActuelle.vehicule_id && !cacheV(feuilleActuelle.vehicule_id) ? supabase.from("vehicules").select("*").eq("id", feuilleActuelle.vehicule_id).maybeSingle() : null;
+  const { data: profil } = await pProfil;
   const nomAffiche = feuilleActuelle?.nom_chauffeur_affiche || profil?.nom;
   if (nomAffiche) document.getElementById("identite-chauffeur").textContent = nomAffiche;
 
   let vehiculeId = feuilleActuelle.vehicule_id;
   let vehicule = null;
   if (vehiculeId) {
-    ({ data: vehicule } = await supabase.from("vehicules").select("*").eq("id", vehiculeId).maybeSingle());
+    vehicule = cacheV(vehiculeId);
+    if (!vehicule) ({ data: vehicule } = await (pVeh || supabase.from("vehicules").select("*").eq("id", vehiculeId).maybeSingle()));
   } else {
     // (plus de voiture attitrée) : voiture du jour attribuée par la centrale / choisie le matin
     const vdj = feuilleDuServiceEnCours(feuilleActuelle) ? await chargerVehiculeDuJour(user.id) : null;
@@ -4332,7 +4352,10 @@ async function remplirIdentite(user) {
   // Menu déroulant véhicule : pré-rempli automatiquement (véhicule du jour), mais
   // reste modifiable à tout moment si le mauvais véhicule a été retenu.
   const selectVehicule = document.getElementById("identite-vehicule-select");
-  const { data: tousLesVehicules } = await supabase.from("vehicules").select("*").eq("actif", true).order("nom");
+  // liste des voitures actives : déjà lue au démarrage (même requête) → pas de 2e lecture
+  const { data: tousLesVehicules } = (vehiculesActifsCache && vehiculesActifsCache.length)
+    ? { data: vehiculesActifsCache.slice().sort((a, b) => String(a.nom || "").localeCompare(String(b.nom || ""))) }
+    : await supabase.from("vehicules").select("*").eq("actif", true).order("nom");
   const tousActifs = (tousLesVehicules && tousLesVehicules.length) ? tousLesVehicules : (vehiculesActifsCache || []);
   // TOUTES les voitures actives (règle du patron) ; celles utilisées par un autre chauffeur sont
   // simplement notées « (aussi utilisée par …) ».
@@ -4811,12 +4834,23 @@ function twFid(l) {
   return { pct: Number(c.fidelite_remise_pct), max: c.fidelite_remise_eur == null ? Infinity : Number(c.fidelite_remise_eur) };
 }
 function twFidTexte(f) { return "🎁 Fidélité −" + String(f.pct).replace(".", ",") + " %" + (isFinite(f.max) ? " (max " + String(f.max).replace(".", ",") + " €)" : "") + " — encaisser le prix réduit"; }
+// v78 — vitesse : les lignes de la feuille sont demandées DÈS que la feuille est connue (en même temps que le reste),
+// puis utilisées une seule fois par chargerLignes (les rechargements suivants relisent la base normalement).
+var prechargeLignes = null;   // var : utilisé dès le tout début de la page (avant cette ligne)
+function prechargerLignes(id) {
+  if (!id || (prechargeLignes && prechargeLignes.id === id && Date.now() - prechargeLignes.t < 15000)) return;
+  prechargeLignes = { id, t: Date.now(), p: supabase.from("lignes_feuille_route").select("*, courses(*)").eq("feuille_route_id", id).order("n_ordre", { ascending: true }) };
+  prechargeLignes.p = Promise.resolve(prechargeLignes.p).catch(e => ({ data: null, error: e }));
+}
 async function chargerLignes() {
-  const { data, error } = await supabase
+  let rep = null;
+  if (prechargeLignes && prechargeLignes.id === feuilleActuelle.id && Date.now() - prechargeLignes.t < 15000) { rep = await prechargeLignes.p; prechargeLignes = null; }
+  if (!rep || rep.error) rep = await supabase
     .from("lignes_feuille_route")
     .select("*, courses(*)")
     .eq("feuille_route_id", feuilleActuelle.id)
     .order("n_ordre", { ascending: true });
+  const { data, error } = rep;
 
   if (error) { document.getElementById("erreur").textContent = "Erreur : " + error.message; return; }
   // Toujours dans l'ordre chronologique (heure d'embarquement), même avant la renumérotation en base
@@ -8180,19 +8214,14 @@ body > header{padding-top:12px!important}
 header #btn-retour{display:none!important}
 body > header > h1{display:none!important} /* titre déjà dans la barre du haut */
 body > header{border-bottom:none!important;padding-bottom:4px!important}
-#fdr-rapide{margin:10px 12px 0}
-#fdr-rapide .fr-carte{background:#eef8f1;border:3px solid #178a46;border-radius:16px;padding:12px 14px;box-shadow:0 3px 12px rgba(23,138,70,.15)}
-#fdr-rapide .fr-t{font-weight:900;font-size:1.08rem;color:#14532d}
-#fdr-rapide .fr-l{font-size:.92rem;margin-top:4px;color:#1f2937}
-#fdr-rapide .fr-b{display:flex;gap:8px;margin-top:10px;flex-wrap:wrap}
-#fdr-rapide .fr-b button{flex:1 1 45%;min-height:52px;border:none;border-radius:12px;font-weight:900;font-size:1rem;color:#fff;background:#178a46}
-#fdr-rapide .fr-b button.s{background:#1d4f86}
-#fdr-rapide .fr-nouv{display:block;width:100%;min-height:64px;border:none;border-radius:16px;background:#178a46;color:#fff;font-weight:900;font-size:1.2rem;box-shadow:0 3px 12px rgba(23,138,70,.25)}
-#fdr-mini{position:fixed;left:12px;right:12px;bottom:calc(env(safe-area-inset-bottom,0px) + 54px);z-index:55;display:flex;gap:8px;pointer-events:none}
-#fdr-mini button{pointer-events:auto;min-height:48px;border:none;border-radius:999px;font-weight:900;font-size:.95rem;box-shadow:0 4px 14px rgba(0,0,0,.25)}
-#fdr-mini .n{flex:1;background:#178a46;color:#fff}#fdr-mini .h{flex:none;padding:0 16px;background:#111;color:#fff}
-body.fdr-verrou #fdr-mini .n, body.fdr-verrou #fdr-rapide{display:none}
-@media print{ body{padding-top:0!important} #fdr-barre,#fdr-rapide,#fdr-mini{display:none!important} header #btn-retour{display:none!important} }
+#pause-pilule.dans-barre{position:static!important;box-shadow:none!important;min-height:36px!important;padding:0 10px!important;font-size:.82rem!important;flex:none}
+#fdr-barre:has(#pause-pilule.dans-barre:not([style*="display: none"])) > b{display:none}
+#fdr-nouv-haut{flex:none;width:auto!important;min-height:36px;margin:0!important;padding:0 10px!important;border:1.5px solid #178a46!important;border-radius:10px!important;background:#fff!important;color:#178a46!important;font-weight:800!important;font-size:.85rem!important}
+body.fdr-saisie #fdr-nouv-haut, body.fdr-verrou #fdr-nouv-haut{display:none!important}
+html{scroll-padding-top:calc(env(safe-area-inset-top,0px) + 70px)}
+input, textarea, select{scroll-margin-top:calc(env(safe-area-inset-top,0px) + 74px)}
+
+@media print{ body{padding-top:0!important} #fdr-barre,#fdr-rapide{display:none!important} header #btn-retour{display:none!important} }
 </style>
 <script>
 (function(){try{
@@ -8206,55 +8235,37 @@ body.fdr-verrou #fdr-mini .n, body.fdr-verrou #fdr-rapide{display:none}
     try{ if(document.referrer && /chauffeur\.html/.test(document.referrer) && history.length>1){ e.preventDefault(); history.back();
       setTimeout(function(){ if(/feuille-de-route/.test(location.pathname)) location.href="chauffeur.html"; },700); } }catch(x){}
   });
-  // 2) Panneau d'action rapide (en premier) : course en cours, sinon « ➕ Nouvelle course »
-  var rapide=document.createElement("div"); rapide.id="fdr-rapide";
-  document.body.insertBefore(rapide, hd);   // la toute première chose sous la barre
+  // 2) v78 : PAS de bloc en haut. À l'ouverture, la page va directement (sans animation) là où le chauffeur travaille :
+  //    la ligne ouverte s'il y en a une, sinon le bouton « + Ajouter une course » en fin de liste.
   var ajouter=function(){ var b=$("btn-ajouter-ligne"); if(b && b.style.display!=="none") b.click(); };
-  function divLigne(id){ return document.querySelector('.ligne-course[data-ligne-id="'+id+'"]'); }
-  function boutonDans(div, txt){ return div ? [].slice.call(div.querySelectorAll("button")).filter(function(b){ return b.textContent.indexOf(txt)>=0 && !b.disabled; })[0] : null; }
-  function aller(div, champ){ if(!div) return; try{ div.scrollIntoView({behavior:"smooth",block:"start"}); }catch(e){}
-    var i=champ && div.querySelector('[data-champ="'+champ+'"], input[name="'+champ+'"]'); if(i) setTimeout(function(){ try{ i.focus(); }catch(e){} },500); }
-  var sig="";
-  function rendre(){
-    var L=(typeof lignesActuelles!=="undefined" && Array.isArray(lignesActuelles))?lignesActuelles:[];
-    var st=$("sous-titre"), pret=!(st && /Chargement/.test(st.textContent)) || L.length;
-    if(!pret){ if(sig!=="charge"){ sig="charge"; rapide.innerHTML='<div class="fr-carte" style="border-color:#cfd4da;background:#f4f6f8"><div class="fr-t" style="color:#5a6472">⏳ Chargement de ta feuille…</div><div class="fr-l" style="height:12px;border-radius:6px;background:#e3e6ea;margin-top:10px"></div><div class="fr-l" style="height:12px;width:60%;border-radius:6px;background:#e3e6ea;margin-top:8px"></div></div>'; } return; }
-    var verrou=$("btn-ajouter-ligne") && $("btn-ajouter-ligne").style.display==="none";
-    document.body.classList.toggle("fdr-verrou", !!verrou);
-    var enc=L.filter(function(l){ return l && !l.cloturee && !l.debarquement_heure && (l.embarquement_heure || l.embarquement_index!=null || l.etat_course==="en_charge"); }).slice(-1)[0];
-    var appr=enc?null:L.filter(function(l){ return l && !l.cloturee && !l.embarquement_heure && l.etat_course==="approche"; }).slice(-1)[0];
-    var s=JSON.stringify([verrou, enc&&[enc.id,enc.embarquement_lieu,enc.embarquement_heure,enc.embarquement_index,enc.index_depart], appr&&[appr.id,appr.embarquement_lieu]]);
-    if(s===sig) return; sig=s;
-    var e=function(t){ return String(t==null?"":t).replace(/[&<>"']/g,function(c){return {"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c];}); };
-    if(enc){
-      rapide.innerHTML='<div class="fr-carte"><div class="fr-t">🟢 Course en cours</div>'
-        +'<div class="fr-l">📍 Départ : <b>'+e(enc.embarquement_lieu||"—")+'</b></div>'
-        +'<div class="fr-l">🕐 '+e(enc.embarquement_heure?String(enc.embarquement_heure).slice(0,5):"—")+' · index '+e(enc.embarquement_index!=null?enc.embarquement_index:(enc.index_depart!=null?enc.index_depart:"—"))+'</div>'
-        +'<div class="fr-b"><button type="button" data-a="dep">🏁 Déposer le client</button><button type="button" class="s" data-a="fin">✏️ Terminer la course</button></div></div>';
-      rapide.dataset.id=enc.id;
-    } else if(appr){
-      rapide.innerHTML='<div class="fr-carte"><div class="fr-t">🟠 En route vers le client</div><div class="fr-l">📍 '+e(appr.embarquement_lieu||"—")+'</div>'
-        +'<div class="fr-b"><button type="button" data-a="chercher">🚗 Aller chercher le client</button><button type="button" class="s" data-a="voir">✏️ Ouvrir la course</button></div></div>';
-      rapide.dataset.id=appr.id;
-    } else {
-      rapide.innerHTML='<button type="button" class="fr-nouv" data-a="nouv">➕ Nouvelle course</button>'; rapide.dataset.id="";
-    }
+  var placee=false, tDebut=Date.now();
+  function hBarre(){ return (barre.getBoundingClientRect().height||60)+8; }
+  function placer(){
+    if(placee || Date.now()-tDebut>15000) return;
+    var L=(typeof lignesActuelles!=="undefined" && Array.isArray(lignesActuelles))?lignesActuelles:null;
+    var st=$("sous-titre"); if(!L || (st && /Chargement/.test(st.textContent) && !L.length)) return;
+    if(/#dest/.test(location.hash)) { placee=true; return; }   // le rappel « destination » place lui-même la page
+    if(document.activeElement && /INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName)) { placee=true; return; }
+    var ouv=L.filter(function(l){ return l && !l.cloturee && !l.debarquement_heure; }).slice(-1)[0];
+    var cible=ouv ? document.querySelector('.ligne-course[data-ligne-id="'+ouv.id+'"]') : $("btn-ajouter-ligne");
+    if(!cible || !cible.offsetParent){ if(!ouv && L.length===0 && $("btn-ajouter-ligne") && $("btn-ajouter-ligne").offsetParent) cible=$("btn-ajouter-ligne"); else return; }
+    placee=true;
+    var y=cible.getBoundingClientRect().top+window.scrollY-hBarre();
+    if(!ouv) y=cible.getBoundingClientRect().bottom+window.scrollY-window.innerHeight*0.6;   // bouton visible au milieu, totaux juste en dessous
+    window.scrollTo(0,Math.max(0,y));
   }
-  rapide.addEventListener("click",function(ev){
-    var b=ev.target.closest("button[data-a]"); if(!b) return; var a=b.dataset.a, div=divLigne(rapide.dataset.id);
-    if(a==="nouv") return ajouter();
-    if(a==="dep"){ var x=boutonDans(div,"Déposer le client"); if(x) x.click(); else aller(div,"debarquement_lieu"); return; }   // même bouton que sur la ligne
-    if(a==="chercher"){ var y=boutonDans(div,"Aller chercher le client"); if(y) y.click(); else aller(div); return; }
-    aller(div, a==="fin"?"debarquement_heure":null);
-  });
-  // 3) Mini-barre flottante
-  var mini=document.createElement("div"); mini.id="fdr-mini";
-  mini.innerHTML='<button type="button" class="n">➕ Nouvelle course</button><button type="button" class="h">⬆ En haut</button>';
-  document.body.appendChild(mini);
-  mini.querySelector(".n").addEventListener("click",ajouter);
-  mini.querySelector(".h").addEventListener("click",function(){ window.scrollTo({top:0,behavior:"smooth"}); });
-  rendre(); setInterval(rendre,1500);
-  window.scrollTo(0,0);
+  var minPl=setInterval(function(){ placer(); if(placee||Date.now()-tDebut>15000) clearInterval(minPl); },150);
+  document.addEventListener("touchstart",function(){ placee=true; },{once:true,passive:true});   // le chauffeur a commencé à défiler : on ne bouge plus rien
+  // 3) v78 : plus de barre flottante. « ➕ Course » discret dans la barre du haut, caché quand on tape (clavier ouvert)
+  var nb=document.createElement("button"); nb.type="button"; nb.id="fdr-nouv-haut"; nb.textContent="➕ Course"; nb.setAttribute("aria-label","Nouvelle course");
+  barre.insertBefore(nb, barre.querySelector("b"));
+  nb.addEventListener("click",ajouter);
+  // la pilule « ⏸️ Pause » flottait par-dessus la barre : elle est rangée DANS la barre (même bouton, même action)
+  var pil=$("pause-pilule"); if(pil){ pil.classList.add("dans-barre"); barre.insertBefore(pil, barre.querySelector("img")); }
+  setInterval(function(){ var b=$("btn-ajouter-ligne"); document.body.classList.toggle("fdr-verrou", !b || b.style.display==="none"); },1500);
+  var champTape=function(t){ return t && (t.tagName==="INPUT"||t.tagName==="TEXTAREA"||t.tagName==="SELECT") && t.type!=="checkbox" && t.type!=="radio" && t.type!=="button"; };
+  document.addEventListener("focusin",function(e){ if(champTape(e.target)) document.body.classList.add("fdr-saisie"); });
+  document.addEventListener("focusout",function(){ setTimeout(function(){ if(!champTape(document.activeElement)) document.body.classList.remove("fdr-saisie"); },120); });
 }catch(e){ console.warn("[fdr v76]",e); }})();
 </script>
 <script>
@@ -8304,6 +8315,61 @@ function twBanniere(texte, bouton, action, duree) {
     if(L.some(function(l){return l&&!l.cloturee&&l.etat_course==="approche"&&!l.embarquement_heure;})) lire(); verifier(); },20000);
   setTimeout(verifier,3000);
 }catch(e){ console.warn("[rappels v77]",e); }})();
+</script>
+<style id="tw-v81-type">
+.seg-type{position:static;display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:4px;margin:8px 0 10px;padding:4px;border-radius:14px;background:#eef1f4}
+.seg-type button{min-width:0;width:100%!important;margin:0!important;min-height:40px;padding:3px 1px!important;border:none!important;border-radius:10px!important;background:transparent!important;color:#334155!important;font-weight:800!important;font-size:clamp(.58rem,2.7vw,.82rem)!important;line-height:1.1;white-space:normal;word-break:keep-all;overflow-wrap:normal;hyphens:none}
+.seg-type button.on{background:#fff!important;color:#111!important;box-shadow:0 1px 4px rgba(0,0,0,.15)}
+.seg-type button.on[data-t=assurance]{background:#1d4f86!important;color:#fff!important}
+.seg-type button.on[data-t=uber]{background:#111!important;color:#fff!important}
+.seg-type button.on[data-t=bolt]{background:#34D186!important;color:#06301b!important}
+.seg-type button.on[data-t=forfait]{background:#178a46!important;color:#fff!important}
+.seg-type button:disabled{opacity:.5}
+@media print{ .seg-type{display:none!important} }
+</style>
+<script>
+/* v81 — Type de course toujours visible en haut de chaque ligne : Normale · 🛡️ Assurance · Uber · Bolt · Forfait.
+   Chaque bouton touche le bouton EXISTANT de la ligne (même enregistrement, mêmes règles de compta) :
+   Normale / Forfait → grille « Type de course » ; Assurance → « 🛡️ Facture assurance » ; Uber → « 🚕 Uber (app) » ; Bolt → « 🟢 Bolt en ligne ». */
+(function(){try{
+  function typeDe(l){
+    if(!l) return "normale";
+    if(l.mode_paiement==="uber"||l.mode_paiement==="uber_cash"||l.type_course==="uber") return "uber";
+    if(l.mode_paiement==="bolt"||l.mode_paiement==="bolt_cash"||l.type_course==="bolt") return "bolt";
+    if(l.mode_paiement==="facture" && typeof lirePayeurFacture==="function" && lirePayeurFacture(l.numero_dossier).payeur==="Assurance") return "assurance";
+    if(l.type_course==="forfait") return "forfait";
+    return l.type_course==="normale"||!l.type_course?"normale":"";
+  }
+  function puce(div, t){
+    if(t==="assurance") return div.querySelector('.grille-paiement [data-mode="facture_assurance"]');
+    if(t==="uber") return div.querySelector('.grille-paiement [data-mode="uber"]');
+    if(t==="bolt") return div.querySelector('.grille-paiement [data-mode="bolt"]');
+    var g=div.querySelector('[data-grille="type_course"]'); if(!g) return null;
+    return [].slice.call(g.querySelectorAll("button")).filter(function(b){ return t==="forfait"?/Forfait/.test(b.textContent):/Normale/.test(b.textContent); })[0]||null;
+  }
+  function majLigne(div){
+    var id=div.dataset.ligneId, L=(typeof lignesActuelles!=="undefined"&&lignesActuelles)||[], l=L.filter(function(x){return x.id===id;})[0];
+    if(!l || div.classList.contains("ligne-relais")) return;
+    var seg=div.querySelector(".seg-type");
+    if(!seg){
+      // placé dans la carte de la ligne, juste avant le mode de paiement (flux normal, jamais flottant)
+      var gp=div.querySelector(".grille-paiement"), w=gp&&gp.parentElement; if(!w||!w.parentNode) return;
+      seg=document.createElement("div"); seg.className="seg-type"; seg.setAttribute("role","group"); seg.setAttribute("aria-label","Type de course");
+      seg.innerHTML=[["normale","🚖 Normale"],["assurance","🛡️ Assurance"],["uber","🚕 Uber"],["bolt","🟢 Bolt"],["forfait","💶 Forfait"]].map(function(x){ return '<button type="button" data-t="'+x[0]+'">'+x[1]+'</button>'; }).join("");
+      w.parentNode.insertBefore(seg, w);
+      seg.addEventListener("click",function(ev){
+        var b=ev.target.closest("button[data-t]"); if(!b) return; ev.stopPropagation();
+        if(b.classList.contains("on")) return;
+        var p=puce(div,b.dataset.t);
+        if(p && !p.disabled) p.click();
+        else { var corps=div.querySelector('[data-grille="type_course"]')||div.querySelector(".grille-paiement"); if(corps) try{ corps.scrollIntoView({block:"center"}); }catch(e){} }
+      });
+    }
+    var t=typeDe(l), dis=!!div.querySelector('.grille-paiement [data-mode="cash"]:disabled');
+    [].forEach.call(seg.children,function(b){ b.classList.toggle("on", b.dataset.t===t); b.disabled=dis; b.setAttribute("aria-pressed", b.dataset.t===t?"true":"false"); });
+  }
+  setInterval(function(){ document.querySelectorAll(".ligne-course[data-ligne-id]").forEach(majLigne); },700);
+}catch(e){ console.warn("[type v81]",e); }})();
 </script>
 </body>
 </html>

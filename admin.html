@@ -633,7 +633,13 @@ window.onerror = function(msg, url, line, col, err) {
   .cc-chiffres{ display:grid; grid-template-columns:repeat(4,1fr); gap:6px; margin-top:8px; text-align:center; }
   .cc-chiffres span{ display:block; font-size:.66rem; color:var(--gris); }
   .cc-chiffres b{ font-size:.95rem; }
-  #carte-liste-chauffeurs{ margin-top:14px; }
+  #carte-liste-chauffeurs{ display:none!important; }   /* v78 : doublon de « Chauffeurs par état » (contacts dans la fiche dépliée) */
+  .cp-direct{ margin-top:6px; padding:8px 10px; border-radius:10px; background:#eef4fb; border:1px solid #bcd3ee; color:#0f172a; font-size:.95rem; line-height:1.5; }
+  .cp-direct > div{ margin-bottom:4px; }
+  .cp-direct .cpd-k{ display:block; font-size:.72rem; letter-spacing:.04em; text-transform:uppercase; font-weight:900; color:#1d4f86; }
+  .cp-direct .cpd-p{ font-size:.75rem; color:#8a5a00; font-weight:700; }
+  .cp-groupe{ margin:12px 0 6px; font-size:.8rem; font-weight:900; letter-spacing:.05em; text-transform:uppercase; color:#475569; }
+  .cp-ligne .cp-etat{ display:inline-block; padding:1px 8px; border-radius:999px; color:#fff; font-size:.78rem; font-weight:800; }
   .cc-chauffeur{ cursor:pointer; }
   .cc-chauffeur .cc-contact a{ color:inherit; }
   .cc-chauffeur .cc-etat-gps{ display:inline-block; margin-top:4px; padding:2px 8px; border-radius:999px; font-size:.75rem; font-weight:700; color:#fff; }
@@ -9378,14 +9384,16 @@ async function chargerCarteInterne() {
     const ancienne = ageSec > 120;   // plus de 2 min sans nouvelle position : l'app du chauffeur n'est plus à l'écran
     const villeConnue = cacheVilleChauffeur[p.latitude.toFixed(3) + "," + p.longitude.toFixed(3)] || "";
     const etatCP = window.cpInfos[p.chauffeur_id] && window.cpInfos[p.chauffeur_id].etat;
-    const fondPastille = ancienne && etatCP !== "course" && etatCP !== "approche" ? "#9a9a9a" : (etatCP ? CP_ETATS[etatCP].fond : ({ red: "#c81e2c", green: "#1f8a4c", gray: "#6b6b6b" }[couleur]));
+    // v78 : couleur propre au chauffeur (même couleur que sa trace et sa barre dans la liste) ; gris si hors ligne
+    const fondPastille = etatCP === "horsligne" ? "#9a9a9a" : cpCouleur(p.chauffeur_id);
+    const etatCourt = etatCP ? CP_ETATS[etatCP].lib : (courseActive ? "🚕 En course" : (p.disponible ? "✅ Libre" : "⏸️ Pause"));
     popup += cpPopupExtra(p);
     const icone = L.divIcon({
       className: "",
       iconSize: [0, 0], iconAnchor: [0, 0],
       html: `<div style="position:absolute; transform:translate(-50%,-100%); display:flex; flex-direction:column; align-items:center; pointer-events:auto;">
         <div style="background:${fondPastille}; color:#fff; font-weight:800; font-size:12px; padding:4px 9px; border-radius:999px; white-space:nowrap; box-shadow:0 2px 8px rgba(0,0,0,.35); border:2px solid #fff;">
-          ${courseActive ? "🚕" : (p.disponible ? "✅" : "⏸️")} ${p.localisation_refusee ? "⚠️ " : ""}${esc(nom)}${villeConnue ? " · " + esc(villeConnue) : ""}${ageSec > 45 ? " · " + esc(ageMiseAJour(p.updated_at)) : " · en direct"}
+          ${p.localisation_refusee ? "⚠️ " : ""}${esc(cpPrenom(nom))} · ${etatCourt}${ageSec > 600 ? " · " + esc(ageMiseAJour(p.updated_at)) : ""}
         </div>
         <div style="width:14px; height:14px; margin-top:-2px; border-radius:50%; background:${fondPastille}; border:3px solid #fff; box-shadow:0 1px 5px rgba(0,0,0,.4);"></div>
       </div>`
@@ -9418,13 +9426,14 @@ async function chargerCarteInterne() {
         // on remet l'étiquette avec la ville dès qu'elle est connue
         const el = marqueurs[p.chauffeur_id].getElement && marqueurs[p.chauffeur_id].getElement();
         const badge = el && el.querySelector("div > div > div");
-        if (badge && !badge.textContent.includes(cacheVilleChauffeur[cleV])) badge.textContent = badge.textContent.trim() + " · " + cacheVilleChauffeur[cleV];
+        // v78 : une seule étiquette courte par chauffeur (la ville est dans la liste et la fiche)
       }
       const popupObj = marqueurs[p.chauffeur_id]?.getPopup();
       if (popupObj) popupObj.setContent(popupObj.getContent().replace("chargement…", esc(adresse)));
     });
   }
   cpListeStatuts();
+  cpAppliquerFocus();
   cpDessinerPlan().then(() => cpDessinerTraces()).catch(e => console.warn("plan", e));
 }
 
@@ -11001,7 +11010,8 @@ const CP_ETATS = {
   libre: { lib: "🔵 Disponible", fond: "#2563eb", ordre: 2 },
   pause: { lib: "⏸️ Pause", fond: "#7c6f57", ordre: 3 },
   arrete: { lib: "⏸️ Arrêté", fond: "#55595f", ordre: 3 },
-  horsligne: { lib: "⚪ Hors ligne", fond: "#9a9a9a", ordre: 4 }
+  horsligne: { lib: "⚪ Hors ligne", fond: "#9a9a9a", ordre: 4 },
+  retour: { lib: "🔙 Retour à vide", fond: "#7c3aed", ordre: 1.5 }
 };
 window.cpInfos = {};      // chauffeur_id → { etat, courant, rue, suivante, vehicule, arret, faites, plan, p }
 const cpOuverts = new Set();   // fiches dépliées dans la liste (courses faites aujourd'hui)
@@ -11114,7 +11124,7 @@ async function cpPreparer(positions) {
     let source = "telephone";
     const feuilleOuverte = mesFeuilles.find(f => !f.heure_fin);
     const vehJour = (feuilleOuverte && feuilleOuverte.vehicule_id) || vid;
-    const t = p.source_position === "traceur" ? null : (vehJour ? traceursParVehicule[vehJour] : null);
+    const t = null;   // v78 : le traceur est attribué UNE fois (cpAppliquerTraceurs, un seul chauffeur par voiture)
     if (p.source_position === "traceur") source = "traceur";
     if (t && t.lat != null && t.position_at && maintenant - new Date(t.position_at).getTime() < CP_TRACEUR_FRAIS_MIN * 60000) {
       const tT = new Date(t.position_at).getTime(), tP = p.updated_at ? new Date(p.updated_at).getTime() : 0;
@@ -11131,9 +11141,14 @@ async function cpPreparer(positions) {
     else if (ageMin > 10) etat = "horsligne";
     else if (arret) etat = "arrete";
     else etat = p.disponible === false ? "pause" : "libre";
+    // v78 : la voiture roule (> 15 km/h) sans course ouverte → « retour à vide » (la pause de l'app n'est qu'une info)
+    const dernierDepot = faites.length ? faites[faites.length - 1] : null;
+    if ((etat === "libre" || etat === "pause" || etat === "arrete") && ageMin <= 10 && Number(p.vitesse_kmh) > 15) etat = "retour";
+    const debutFeuille = feuilleOuverte && feuilleOuverte.heure_debut ? cpHeureMs(jour, feuilleOuverte.heure_debut, null) : null;
     // Début de la course en cours : ligne de feuille ouverte, sinon heure prévue
     const debutCourse = rue ? rue.tEmb : (courant && courant.statut === "en_cours" ? new Date(courant.date_heure).getTime() : null);
-    window.cpInfos[id] = { etat, courant, rue, rueApproche, source, debutCourse, suivante, arret, faites, ageMin, vehicule: veh ? (veh.nom + (veh.plaque ? " (" + veh.plaque + ")" : "")) : "", p };
+    const debutTrace = etat === "retour" ? ((dernierDepot && dernierDepot.a) || debutFeuille || (maintenant - 3600e3)) : debutCourse;
+    window.cpInfos[id] = { etat, courant, rue, rueApproche, source, debutCourse, debutTrace, dernierDepot, suivante, arret, faites, ageMin, vehicule: veh ? (veh.nom + (veh.plaque ? " (" + veh.plaque + ")" : "")) : "", p };
   }
 }
 // ================== v73 : traceurs prioritaires + trajet en direct de la course ==================
@@ -11149,26 +11164,38 @@ async function cpAppliquerTraceurs(positions) {
   try {
     const r = await Promise.all([
       supabase.from("traceurs").select("unit_id, nom, vehicule_id, lat, lon, vitesse, cap, position_at").not("vehicule_id", "is", null),
-      supabase.from("feuilles_route").select("chauffeur_id, vehicule_id, heure_fin, created_at").in("chauffeur_id", ids).eq("date_service", jour).order("created_at", { ascending: false }),
+      supabase.from("feuilles_route").select("id, chauffeur_id, vehicule_id, heure_fin, created_at").in("chauffeur_id", ids).eq("date_service", jour).order("created_at", { ascending: false }),
       supabase.from("attributions_vehicules").select("chauffeur_id, vehicule_id, created_at").in("chauffeur_id", ids).eq("date_service", jour).eq("actif", true).order("created_at", { ascending: false })
     ]);
     trs = r[0].data || []; fr = r[1].data || []; av = r[2].data || [];
   } catch (e) { console.warn("traceurs", e); return; }
   const parVeh = {}; trs.forEach(t => { parVeh[t.vehicule_id] = t; });
+  // activité la plus récente de chaque feuille du jour (création, lignes, états de course)
+  const actF = {};
+  fr.forEach(f => { actF[f.id] = new Date(f.created_at).getTime() || 0; });
+  if (fr.length) {
+    try {
+      const { data: lg } = await supabase.from("lignes_feuille_route").select("feuille_route_id, created_at, etat_course_at").in("feuille_route_id", fr.map(f => f.id));
+      (lg || []).forEach(l => { const t = Math.max(new Date(l.created_at).getTime() || 0, l.etat_course_at ? new Date(l.etat_course_at).getTime() : 0); if (t > (actF[l.feuille_route_id] || 0)) actF[l.feuille_route_id] = t; });
+    } catch (_) {}
+  }
   // rang : 0 = feuille ouverte, 1 = voiture du jour, 2 = feuille récente du jour
   const choix = {};
   ids.forEach(id => {
-    const ouverte = fr.find(f => f.chauffeur_id === id && !f.heure_fin && f.vehicule_id);
+    const parAct = (a, b) => (actF[b.id] || 0) - (actF[a.id] || 0);
+    const ouverte = fr.filter(f => f.chauffeur_id === id && !f.heure_fin && f.vehicule_id).sort(parAct)[0];
     const att = av.find(a => a.chauffeur_id === id && a.vehicule_id);
-    const recente = fr.find(f => f.chauffeur_id === id && f.vehicule_id);
-    if (ouverte) choix[id] = { vid: ouverte.vehicule_id, rang: 0 };
-    else if (att) choix[id] = { vid: att.vehicule_id, rang: 1 };
-    else if (recente) choix[id] = { vid: recente.vehicule_id, rang: 2 };
+    const recente = fr.filter(f => f.chauffeur_id === id && f.vehicule_id).sort(parAct)[0];
+    if (ouverte) choix[id] = { vid: ouverte.vehicule_id, rang: 0, t: actF[ouverte.id] || 0 };
+    else if (att) choix[id] = { vid: att.vehicule_id, rang: 1, t: new Date(att.created_at).getTime() || 0 };
+    else if (recente) choix[id] = { vid: recente.vehicule_id, rang: 2, t: actF[recente.id] || 0 };
   });
   // Un traceur ne va qu'à UN chauffeur : celui qui a le meilleur rang pour cette voiture
   const meilleur = {};
-  Object.entries(choix).forEach(([id, c]) => { if (!meilleur[c.vid] || c.rang < meilleur[c.vid].rang) meilleur[c.vid] = { id, rang: c.rang }; });
-  window.cpTraceurs = { parVehicule: parVeh, vehiculeParChauffeur: Object.fromEntries(Object.entries(choix).map(([id, c]) => [id, c.vid])) };
+  // même rang (ex. deux feuilles ouvertes sur la même voiture) : l'activité la plus récente gagne
+  Object.entries(choix).forEach(([id, c]) => { const m = meilleur[c.vid]; if (!m || c.rang < m.rang || (c.rang === m.rang && c.t > m.t)) meilleur[c.vid] = { id, rang: c.rang, t: c.t }; });
+  window.cpTraceurs = { parVehicule: parVeh, vehiculeParChauffeur: Object.fromEntries(Object.entries(choix).map(([id, c]) => [id, c.vid])),
+    proprietaire: Object.fromEntries(Object.entries(meilleur).map(([vid, m]) => [vid, m.id])) };
   const maintenant = Date.now();
   for (const p of liste) {
     p.source_position = p.source_position || "telephone";
@@ -11244,6 +11271,17 @@ async function cpChargerTrace(unit, depuisMs) {
 }
 let cpCoucheTrace = null;
 const cpDepartAdr = {};
+// v78 : une couleur par chauffeur (marqueur, trace, barre dans la liste)
+const CP_COULEURS = ["#2563eb", "#db2777", "#ea580c", "#0d9488", "#7c3aed", "#65a30d", "#0891b2", "#b45309", "#be123c", "#4f46e5"];
+function cpCouleur(id) {
+  window.cpOrdreCouleurs = window.cpOrdreCouleurs || [];
+  let k = window.cpOrdreCouleurs.indexOf(id);
+  if (k < 0) { window.cpOrdreCouleurs.push(id); k = window.cpOrdreCouleurs.length - 1; }
+  return CP_COULEURS[k % CP_COULEURS.length];
+}
+function cpBaseProche(lat, lon, rayonM) {
+  return BASES_RETOUR_CARTE.map(b => Object.assign({ d: akDistM({ lat, lon }, b) }, b)).filter(b => b.d <= rayonM).sort((a, b) => a.d - b.d)[0] || null;
+}
 async function cpDessinerTraces() {
   if (!carteLeaflet) return;
   const nouvelle = L.layerGroup();
@@ -11251,44 +11289,68 @@ async function cpDessinerTraces() {
   for (const [id, i] of Object.entries(window.cpInfos || {})) {
     const p = i.p;
     i.direct = null;
-    if (p.mode_prive || i.etat !== "course") continue;
-    const direct = { vitesse: p.vitesse_kmh != null ? Math.round(p.vitesse_kmh) : null, direction: cpDirection(p.cap), source: i.source };
+    if (p.mode_prive || !(i.etat === "course" || i.etat === "retour" || i.etat === "approche")) continue;
+    const coul = cpCouleur(id);
+    const direct = { etat: i.etat, vitesse: p.vitesse_kmh != null ? Math.round(p.vitesse_kmh) : null, direction: cpDirection(p.cap), source: i.source };
     const ville = cpVilleDevant(p.latitude, p.longitude, p.cap);
     if (ville) direct.vers = ville.nom;
     direct.rue = await cpRueActuelle(p.unit_id || id, p.latitude, p.longitude);
-    if (p.unit_id && i.debutCourse) {
-      const tr = await cpChargerTrace(p.unit_id, i.debutCourse);
+    // destination notée
+    if (i.etat === "course") direct.dest = i.rue ? (i.rue.debarquement_lieu || "") : (i.courant ? i.courant.adresse_arrivee || "" : "");
+    if (i.etat === "approche") direct.dest = i.rueApproche ? (i.rueApproche.embarquement_lieu || "") : (i.courant ? i.courant.adresse_depart || "" : "");
+    const debut = i.debutTrace || i.debutCourse;
+    if (debut) direct.depuisMin = (Date.now() - debut) / 60000;
+    let d0 = null;
+    if (p.unit_id && debut) {
+      const tr = await cpChargerTrace(p.unit_id, debut);
       if (tr.pts.length) {
         const ll = tr.pts.map(x => [x.lat, x.lon]); ll.push([p.latitude, p.longitude]);
-        L.polyline(ll, { color: "#1d4ed8", weight: 4, opacity: .85 }).addTo(nouvelle);
-        const d0 = tr.pts[0], cle = p.unit_id + "@" + i.debutCourse;
-        if (!cpDepartAdr[cle]) { cpDepartAdr[cle] = "…"; adresseDepuisCoords(d0.lat, d0.lon).then(a => { cpDepartAdr[cle] = a || ""; }).catch(() => {}); }
-        direct.depart = { heure: hm(d0.t), adresse: cpDepartAdr[cle] !== "…" ? cpDepartAdr[cle] : "" };
-        L.marker([d0.lat, d0.lon], { icon: L.divIcon({ className: "", iconSize: [0, 0], html: `<div style="transform:translate(-50%,-50%); background:#1f8a4c; color:#fff; font-weight:800; font-size:11px; padding:3px 7px; border-radius:999px; border:2px solid #fff; box-shadow:0 1px 5px rgba(0,0,0,.4); white-space:nowrap;">🟢 ${esc(hm(d0.t))}${direct.depart.adresse ? " · " + esc(String(direct.depart.adresse).slice(0, 30)) : ""}</div>` }) }).addTo(nouvelle);
-        const km = tr.pts.reduce((s, x, k) => k ? s + akDistM(tr.pts[k - 1], x) / 1000 : 0, 0);
-        direct.km = km;
+        L.polyline(ll, { color: coul, weight: 4, opacity: window.cpFocus && window.cpFocus !== id ? .2 : .9, dashArray: i.etat === "retour" ? "2 8" : null, lineCap: "round" }).addTo(nouvelle);
+        d0 = tr.pts[0];
+        direct.km = tr.pts.reduce((s, x, k) => k ? s + akDistM(tr.pts[k - 1], x) / 1000 : 0, 0);
       }
     }
-    if (i.plan && i.plan.dest) direct.eta = { min: i.plan.dest.min, km: i.plan.dest.km };
+    if (!d0 && i.etat === "retour" && i.dernierDepot) d0 = null;
+    if (d0) {
+      const base = cpBaseProche(d0.lat, d0.lon, 300), cle = (p.unit_id || id) + "@" + debut;
+      if (!cpDepartAdr[cle]) { cpDepartAdr[cle] = "…"; if (!base) adresseDepuisCoords(d0.lat, d0.lon).then(a => { cpDepartAdr[cle] = a || ""; }).catch(() => {}); }
+      const lieu = base ? base.nom : (cpDepartAdr[cle] !== "…" ? cpDepartAdr[cle] : "");
+      direct.depart = { heure: hm(d0.t), lieu };
+      L.marker([d0.lat, d0.lon], { icon: L.divIcon({ className: "", iconSize: [0, 0], html: `<div style="transform:translate(-50%,-50%); background:${coul}; color:#fff; font-weight:800; font-size:11px; padding:3px 7px; border-radius:999px; border:2px solid #fff; box-shadow:0 1px 5px rgba(0,0,0,.4); white-space:nowrap;">🟢 ${esc(hm(d0.t))}${lieu ? " · " + esc(String(lieu).slice(0, 26)) : ""}</div>` }) }).addTo(nouvelle);
+    } else if (i.etat === "retour" && i.dernierDepot) {
+      direct.depart = { heure: hm(i.dernierDepot.a), lieu: i.dernierDepot.arrivee || "dernière dépose" };
+    }
+    if (i.plan && i.plan.dest && i.etat === "course") direct.eta = { min: i.plan.dest.min, km: i.plan.dest.km };
+    if (i.plan && i.plan.legs && i.plan.legs[0] && i.etat === "approche") direct.eta = { min: i.plan.legs[0].min, km: i.plan.legs[0].km };
+    if (i.etat === "retour") {
+      const b = BASES_RETOUR_CARTE.map(x => Object.assign({ d: akDistM({ lat: p.latitude, lon: p.longitude }, x) }, x)).sort((a, c) => a.d - c.d)[0];
+      if (b) direct.base = { nom: b.nom, min: (b.d / 1000) * 1.3 / 50 * 60, km: b.d / 1000 * 1.3 };
+    }
     i.direct = direct;
     const m = marqueurs[id];
     if (m && m.getPopup()) { const ex = m.getPopup().getContent(); m.setPopupContent(String(ex).replace(/<div class="cp-direct"[\s\S]*?<\/div><!--fin-->/, "") + cpDirectHtml(i)); }
     const fiche = document.getElementById("cc-direct-" + id);
     if (fiche) fiche.innerHTML = cpDirectHtml(i);
   }
+  try { if (window.cpPassagesCarte) window.cpPassagesCarte(); } catch (_) {}
   if (cpCoucheTrace) carteLeaflet.removeLayer(cpCoucheTrace);
   cpCoucheTrace = nouvelle.addTo(carteLeaflet);
   cpListeStatuts();
 }
+// Infos en GROS (lisibles sur iPhone) : départ, où il va, depuis combien de temps, temps restant
 function cpDirectHtml(i) {
   const d = i && i.direct; if (!d) return "";
-  const l = [];
-  if (d.depart) l.push(`🟢 Départ ${esc(d.depart.heure)}${d.depart.adresse ? " · " + esc(d.depart.adresse) : ""}${d.km ? ` · ${d.km.toFixed(1).replace(".", ",")} km parcourus` : ""}`);
-  if (d.rue) l.push(`📍 ${esc(d.rue)}`);
-  const dir = [d.direction ? "🧭 cap " + d.direction : "", d.vers ? "vers " + esc(d.vers) : "", d.vitesse != null ? d.vitesse + " km/h" : ""].filter(Boolean).join(" · ");
-  if (dir) l.push(dir);
-  if (d.eta) l.push(`🏁 arrivée ≈ ${cpFmtMin(d.eta.min)} (${d.eta.km.toFixed(1).replace(".", ",")} km)${typeof cpHeureDans === "function" ? " · vers " + cpHeureDans(d.eta.min) : ""}`);
-  return `<div class="cp-direct" style="margin-top:4px; padding:6px 8px; border-radius:8px; background:#eef4fb; border:1px solid #bcd3ee; color:#1d3557; font-size:.8rem; line-height:1.4;">${l.join("<br>")}</div><!--fin-->`;
+  const l = [], hm = m => cpHeureDans(m);
+  if (d.depart) l.push(`<div><span class="cpd-k">Départ</span> ${d.depart.lieu ? esc(d.depart.lieu) + " " : ""}à <b>${esc(d.depart.heure)}</b></div>`);
+  if (d.etat === "retour") l.push(`<div><span class="cpd-k">Où il va</span> retour${d.vers ? " direction <b>" + esc(d.vers) + "</b> (estimée)" : ""}</div>`);
+  else if (d.dest) l.push(`<div><span class="cpd-k">${d.etat === "approche" ? "Va chercher" : "Où il va"}</span> <b>${esc(d.dest)}</b></div>`);
+  else l.push(`<div><span class="cpd-k">Où il va</span> ${d.vers ? "direction <b>" + esc(d.vers) + "</b> (estimée)" : "—"} <small class="cpd-p">destination non notée</small></div>`);
+  if (d.depuisMin != null) l.push(`<div><span class="cpd-k">En route depuis</span> <b>${cpFmtMin(d.depuisMin)}</b>${d.km ? ` · ${d.km.toFixed(1).replace(".", ",")} km` : ""}</div>`);
+  if (d.eta) l.push(`<div><span class="cpd-k">Reste</span> <b>${cpFmtMin(d.eta.min)}</b> · arrivée vers <b>${hm(d.eta.min)}</b></div>`);
+  if (d.base) l.push(`<div><span class="cpd-k">Retour base</span> ≈ <b>${cpFmtMin(d.base.min)}</b> jusqu'à ${esc(d.base.nom)}</div>`);
+  const dir = [d.rue ? "📍 " + esc(d.rue) : "", d.direction ? "🧭 " + d.direction : "", d.vitesse != null ? "<b>" + d.vitesse + " km/h</b>" : ""].filter(Boolean).join(" · ");
+  if (dir) l.push(`<div>${dir}</div>`);
+  return `<div class="cp-direct">${l.join("")}</div><!--fin-->`;
 }
 
 // Phrase d'état détaillée
@@ -11303,6 +11365,10 @@ function cpTexteEtat(i) {
     return `🟢 ${i.rue && i.rue.detecte ? "client à bord (détecté)" : "en course"}${depuis}${dest ? " → " + esc(dest) : " (destination non notée)"}${eta}${i.rue ? " · course de rue" + hDeb + idx : ""}${i.source === "traceur" ? " · 📡 traceur" : ""}`;
   }
   if (i.etat === "approche") return `🟠 en approche du client${i.rueApproche && i.rueApproche.embarquement_lieu ? " → " + esc(i.rueApproche.embarquement_lieu) : ""}${i.rueApproche && i.rueApproche.debarquement_lieu ? ", puis → " + esc(i.rueApproche.debarquement_lieu) : ""}${pl && pl.legs[0] ? ` (arrivée ≈ ${cpFmtMin(pl.legs[0].min)})` : ""}${i.rueApproche && i.rueApproche.index_depart != null ? " · index départ " + esc(String(i.rueApproche.index_depart)) : ""}${i.source === "traceur" ? " · 📡 traceur" : ""}`;
+  if (i.etat === "retour") {
+    const v = cpVilleDevant(i.p.latitude, i.p.longitude, i.p.cap), hm = t => new Date(t).toLocaleTimeString("fr-BE", { hour: "2-digit", minute: "2-digit" });
+    return `🔙 retour à vide${v ? " vers " + esc(v.nom) : ""}${i.dernierDepot ? ` (depuis ${esc(i.dernierDepot.arrivee || "la dernière dépose")} à ${hm(i.dernierDepot.a)})` : ""}${i.p.disponible === false ? ` <small style="opacity:.8">· app en pause</small>` : ""}${i.source === "traceur" ? " · 📡 traceur" : ""}`;
+  }
   if (i.etat === "arrete") return `⏸️ arrêté depuis ${cpFmtMin((Date.now() - i.arret.depuis) / 60000)}${i.arret.lieu ? " — " + esc(i.arret.lieu) : ""}${i.p.disponible ? " · disponible" : ""}`;
   if (i.etat === "horsligne") return `⚪ hors ligne depuis ${cpFmtMin(i.ageMin)}`;
   const roule = i.p && i.p.vitesse_kmh != null && i.p.vitesse_kmh >= 8 ? ` · 🚗 en route ${Math.round(i.p.vitesse_kmh)} km/h${cpDirection(i.p.cap) ? " vers le " + cpDirection(i.p.cap) : ""}` : "";
@@ -11401,22 +11467,43 @@ function cpListeStatuts() {
   const box = document.getElementById("cp-statuts");
   if (!box) return;
   const liste = Object.entries(window.cpInfos).filter(([, i]) => !i.p.mode_prive)
-    .sort((a, b) => CP_ETATS[a[1].etat].ordre - CP_ETATS[b[1].etat].ordre || String(a[1].p.profils?.nom || "").localeCompare(String(b[1].p.profils?.nom || "")));
-  box.innerHTML = `<div style="font-weight:800; margin-bottom:6px;">Chauffeurs par état <span style="font-weight:400; color:var(--gris); font-size:.75rem;">· touche un nom pour ses courses du jour</span></div>` + (liste.map(([id, i]) => `
-    <div class="cp-ligne" data-ch="${esc(id)}" style="border-left:4px solid ${CP_ETATS[i.etat].fond};">
-      <div><b>${esc(i.p.profils?.nom || "Chauffeur")}</b>${i.vehicule ? ` <span style="color:#666; font-size:.78rem;">· ${esc(i.vehicule)}</span>` : ""}</div>
-      <div style="font-size:.82rem;">${cpTexteEtat(i)}</div>
+    .sort((a, b) => String(a[1].p.profils?.nom || "").localeCompare(String(b[1].p.profils?.nom || "")));
+  const GROUPES = [["En course", ["course", "approche"]], ["Retour à vide", ["retour"]], ["Disponible", ["libre"]], ["Pause / arrêté", ["pause", "arrete"]], ["Hors ligne", ["horsligne"]]];
+  const ligne = ([id, i]) => {
+    const tel = i.p.profils?.telephone || "", email = (emailsChauffeurs || {})[id] || "";
+    return `<div class="cp-ligne" data-ch="${esc(id)}" style="border-left:6px solid ${cpCouleur(id)};${window.cpFocus && window.cpFocus !== id ? "opacity:.55;" : ""}">
+      <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;"><b style="font-size:1.05rem;">${esc(i.p.profils?.nom || "Chauffeur")}</b>
+        <span class="cp-etat" style="background:${CP_ETATS[i.etat].fond};">${CP_ETATS[i.etat].lib}</span>
+        ${i.vehicule ? `<span style="color:#333; font-size:.85rem; font-weight:600;">🚗 ${esc(i.vehicule)}</span>` : ""}</div>
+      <div style="font-size:.9rem; margin-top:3px;">${cpTexteEtat(i)}</div>
       ${cpDirectHtml(i)}
       ${cpChipsPlan(i)}
-      ${cpOuverts.has(id) ? cpCoursesFaites(i) : ""}
-    </div>`).join("") || `<div style="color:var(--gris);">Aucun chauffeur visible.</div>`);
-  box.querySelectorAll(".cp-ligne").forEach(el => el.addEventListener("click", () => {
+      ${cpOuverts.has(id) ? `<div style="margin-top:6px; font-size:.9rem;">${tel ? `📞 <a href="tel:${esc(tel.replace(/\s/g, ""))}">${esc(tel)}</a>` : "📞 —"}${email ? ` · ✉️ <a href="mailto:${esc(email)}">${esc(email)}</a>` : ""} · 🕐 ${esc(ageMiseAJour(i.p.updated_at))}</div>` + cpCoursesFaites(i) : ""}
+    </div>`;
+  };
+  let h = `<div style="display:flex; align-items:center; gap:8px;"><b style="flex:1;">Chauffeurs par état</b>${window.cpFocus ? `<button type="button" id="cp-tous" style="width:auto; margin:0; padding:6px 12px; border-radius:8px;">👥 Voir tous</button>` : ""}</div>
+    <div style="font-size:.78rem; color:#555;">Touche un chauffeur : zoom sur lui et sa trace, ses courses du jour et son contact.</div>`;
+  GROUPES.forEach(([titre, etats]) => {
+    const l = liste.filter(([, i]) => etats.includes(i.etat));
+    if (l.length) h += `<div class="cp-groupe">${titre} (${l.length})</div>` + l.map(ligne).join("");
+  });
+  box.innerHTML = liste.length ? h : `<div style="color:var(--gris);">Aucun chauffeur visible.</div>`;
+  const tous = box.querySelector("#cp-tous");
+  if (tous) tous.addEventListener("click", e => { e.stopPropagation(); window.cpFocus = null; cpOuverts.clear(); cpAppliquerFocus(); cpListeStatuts(); cpDessinerTraces().catch(() => {}); });
+  box.querySelectorAll(".cp-ligne").forEach(el => el.addEventListener("click", ev => {
+    if (ev.target.closest("a, button")) return;
     const id = el.dataset.ch;
-    if (cpOuverts.has(id)) cpOuverts.delete(id); else cpOuverts.add(id);
-    cpListeStatuts();
+    if (cpOuverts.has(id)) { cpOuverts.delete(id); window.cpFocus = null; }
+    else { cpOuverts.clear(); cpOuverts.add(id); window.cpFocus = id; }
+    cpAppliquerFocus(); cpListeStatuts(); cpDessinerTraces().catch(() => {});
     const m = marqueurs[id];
-    if (cpOuverts.has(id) && m && carteLeaflet) { carteLeaflet.setView(m.getLatLng(), Math.max(carteLeaflet.getZoom(), 14)); m.openPopup(); }
+    if (window.cpFocus && m && carteLeaflet) { carteLeaflet.setView(m.getLatLng(), Math.max(carteLeaflet.getZoom(), 13)); m.openPopup(); }
   }));
+}
+// Chauffeur choisi : les autres marqueurs sont estompés
+function cpAppliquerFocus() {
+  Object.entries(marqueurs || {}).forEach(([id, m]) => { try { m.setOpacity(!window.cpFocus || window.cpFocus === id ? 1 : .3); m.setZIndexOffset(window.cpFocus === id ? 1000 : 0); } catch (_) {} });
+  try { if (coucheTraceurs) coucheTraceurs.eachLayer(l => l.setOpacity && l.setOpacity(window.cpFocus ? .3 : 1)); } catch (_) {}
 }
 
 // ---------- Outils : plein écran, 📏 mesurer, 🛑 arrêts & km ----------
@@ -15409,11 +15496,13 @@ function ilYaTraceur(iso) {
 async function chargerTraceursCarte() {
   if (!carteLeaflet) return;
   const { data, error } = await supabase.from("traceurs")
-    .select("unit_id, nom, lat, lon, vitesse, cap, position_at, vehicule:vehicules(nom, plaque)");
+    .select("unit_id, nom, vehicule_id, lat, lon, vitesse, cap, position_at, vehicule:vehicules(nom, plaque)");
   if (error || !data) return;
   if (!coucheTraceurs) coucheTraceurs = L.layerGroup().addTo(carteLeaflet);
   coucheTraceurs.clearLayers();
-  data.filter(t => t.lat != null && t.lon != null).forEach(t => {
+  const proprios = (window.cpTraceurs && window.cpTraceurs.proprietaire) || {};
+  // v78 : traceur déjà affiché comme position d'un chauffeur → pas de 2e étiquette « voiture » par-dessus
+  data.filter(t => t.lat != null && t.lon != null && !(t.vehicule_id && proprios[t.vehicule_id] && window.cpInfos && window.cpInfos[proprios[t.vehicule_id]])).forEach(t => {
     const prive = /^RASIKH01$/i.test(String(t.nom || "").trim());   // voiture privée : seulement le nom du boîtier
     const nom = prive ? t.nom : ((t.vehicule && t.vehicule.nom) || t.nom || ("Traceur " + t.unit_id));
     const roule = (t.vitesse || 0) > 2;
@@ -18098,6 +18187,63 @@ header{padding-top:calc(env(safe-area-inset-top,0px) + 12px)!important;padding-b
 #app-admin, #app-admin header{max-width:100vw;overflow-x:hidden}
 @media (min-width:900px){ header nav{grid-template-columns:repeat(12,minmax(0,1fr))!important;max-width:1100px;margin-left:auto;margin-right:auto} }
 </style>
+<script>
+/* v79 — 🚉 Passages en gare (journal 24 h, détecté par le serveur ; lecture seule, aucune notification) */
+(function(){try{
+  var nav=document.querySelector("header nav"); if(!nav) return;
+  var b=document.createElement("button"); b.dataset.onglet="passages-gare"; b.textContent="🚉 Passages en gare"; nav.appendChild(b);
+  var sec=document.createElement("section"); sec.id="section-passages-gare";
+  sec.innerHTML='<div style="display:flex;align-items:center;gap:8px;margin-bottom:8px"><b style="flex:1;font-size:1.1rem">🚉 Passages en gare <small style="font-weight:600;color:#555">(dernières 24 h)</small></b><button type="button" id="pg-maj" style="width:auto;margin:0;padding:8px 12px;border-radius:10px">🔄 Actualiser</button></div><div id="pg-liste">Chargement…</div>';
+  var ref=document.getElementById("section-courses"); (ref&&ref.parentNode||document.body).appendChild(sec);
+  b.addEventListener("click",function(){
+    document.querySelectorAll("nav button").forEach(function(x){x.classList.remove("actif");}); b.classList.add("actif");
+    document.querySelectorAll("section").forEach(function(s){s.classList.remove("visible");}); sec.classList.add("visible");
+    if(typeof ouvrirSectionAdminPleinEcran==="function") ouvrirSectionAdminPleinEcran("passages-gare");
+    charger();
+  });
+  sec.querySelector("#pg-maj").addEventListener("click",charger);
+  var hm=function(t){ return t?new Date(t).toLocaleTimeString("fr-BE",{hour:"2-digit",minute:"2-digit"}):"—"; };
+  var n1=function(v){ return v==null?"—":String(Math.round(Number(v)*10)/10).replace(".",","); };
+  async function lire(){
+    var r=await supabase.from("passages_gare").select("id, chauffeur_id, vehicule_id, gare, arrivee_at, depart_at, duree_min, index_estime, km_retour_estime, km_reel, depuis_lieu, profils:chauffeur_id(nom), vehicules:vehicule_id(nom, plaque)")
+      .gte("arrivee_at", new Date(Date.now()-24*3600e3).toISOString()).order("arrivee_at",{ascending:false});
+    return r.error?null:(r.data||[]);
+  }
+  async function charger(){
+    var box=document.getElementById("pg-liste"); var l=await lire();
+    if(!l){ box.textContent="Impossible de charger les passages."; return; }
+    if(!l.length){ box.innerHTML='<div style="color:#555">Aucun passage en gare détecté ces dernières 24 h.</div>'; return; }
+    var par={}; l.forEach(function(p){ var k=p.chauffeur_id||"?"; (par[k]=par[k]||[]).push(p); });
+    box.innerHTML=Object.keys(par).map(function(k){
+      var c=typeof cpCouleur==="function"?cpCouleur(k):"#178a46", L=par[k], nom=(L[0].profils&&L[0].profils.nom)||"Chauffeur inconnu";
+      return '<div style="margin:10px 0 14px;border-left:6px solid '+c+';background:#fff;border-radius:12px;padding:10px 12px;box-shadow:0 1px 4px rgba(0,0,0,.08)">'
+        +'<div style="font-weight:900;font-size:1.05rem;color:'+c+'">'+esc(nom)+' <small style="color:#555;font-weight:600">· '+L.length+' passage(s)</small></div>'
+        +L.map(function(p){
+          return '<div style="border-top:1px solid #eee;padding:8px 0;font-size:.95rem;line-height:1.45">'
+            +'<b>🚉 '+esc(p.gare)+'</b>'+(p.vehicules?' <small style="color:#555">· 🚗 '+esc(p.vehicules.nom||"")+'</small>':'')+'<br>'
+            +'arrivé <b>'+hm(p.arrivee_at)+'</b> · '+(p.depart_at?'reparti <b>'+hm(p.depart_at)+'</b> ('+n1(p.duree_min)+' min)':'<b style="color:#178a46">encore en gare</b>')
+            +(p.index_estime!=null?'<br>index ≈ <b>'+n1(p.index_estime)+'</b>':'')
+            +(p.depuis_lieu?'<br>depuis '+esc(p.depuis_lieu)+(p.km_retour_estime!=null?' · retour estimé ≈ '+n1(p.km_retour_estime)+' km':'')+(p.km_reel!=null?' · traceur ≈ '+n1(p.km_reel)+' km':''):'')
+            +'</div>';
+        }).join("")+'</div>';
+    }).join("");
+  }
+  // 🚉 petits marqueurs sur la carte (passages du jour)
+  var couche=null;
+  window.cpPassagesCarte=async function(){
+    if(typeof carteLeaflet==="undefined"||!carteLeaflet||!window.L) return;
+    if(window.__pgT && Date.now()-window.__pgT<60000) return; window.__pgT=Date.now();   // au plus 1 lecture par minute
+    var l=await lire(); if(!l) return;
+    if(couche) carteLeaflet.removeLayer(couche); couche=L.layerGroup();
+    var G={"Gare de Mons":[50.4536,3.9425],"Gare de Saint-Ghislain":[50.4488,3.8197]}, par={};
+    l.forEach(function(p){ (par[p.gare]=par[p.gare]||[]).push(p); });
+    Object.keys(par).forEach(function(g){ var pos=G[g]; if(!pos) return;
+      L.marker(pos,{icon:L.divIcon({className:"",iconSize:[0,0],html:'<div style="transform:translate(-50%,-50%);background:#fff;border:2px solid #111;border-radius:999px;padding:2px 7px;font-size:12px;font-weight:800;white-space:nowrap;box-shadow:0 1px 4px rgba(0,0,0,.3)">🚉 '+par[g].length+'</div>'})})
+       .bindPopup('<b>🚉 '+esc(g)+'</b><br>'+par[g].slice(0,8).map(function(p){ return esc((p.profils&&p.profils.nom)||"?")+' · '+hm(p.arrivee_at)+(p.depart_at?'→'+hm(p.depart_at):' (en gare)'); }).join("<br>")).addTo(couche); });
+    couche.addTo(carteLeaflet);
+  };
+}catch(e){ console.warn("[passages gare]",e); }})();
+</script>
 <script src="tw-accueil.js"></script>
 <script>
 /* v73 — Admin : accueil personnalisable (tuiles épinglées) + menu ☰ regroupé (toutes les fonctions, aucune supprimée).
@@ -18112,9 +18258,9 @@ header{padding-top:calc(env(safe-area-inset-top,0px) + 12px)!important;padding-b
   var items=[
     it("courses","Courses du jour","🚕","c","#111"),
     {id:"nouvelle-course",label:"Nouvelle course",icon:"➕",groupe:G.c,couleur:"#178a46",action:function(){ var b=ong("courses"); if(b) b.click(); setTimeout(function(){ var n=document.getElementById("btn-nouvelle-course"); if(n) n.click(); },60); }},
-    it("demandes-clients","Demandes clients","📲","c","#c81e2c"),
+    it("demandes-clients","Demandes clients","📲","c","#c81e2c",{petit:true}),
     it("agenda","Agenda","📅","c","#1d4f86",{petit:true}),
-    it("par-chauffeur","Chauffeurs (courses)","👤","h","#334155"),
+    it("par-chauffeur","Courses par chauffeur","👤","h","#334155"),
     it("evenements","Événements","🎉","c","#7c3aed",{petit:true}),
     it("carte","Carte chauffeurs","🗺️","k","#0f766e"),
     it("feuilles","Feuilles de route","📒","f","#9a3412"),
@@ -18126,20 +18272,21 @@ header{padding-top:calc(env(safe-area-inset-top,0px) + 12px)!important;padding-b
     it("vehicules","Véhicules","🚙","h","#475569",{petit:true}),
     it("photos-vehicules","Photos véhicules","📷","h","#6d28d9",{petit:true}),
     it("partenaires","Partenaires","🤝","h","#a16207",{petit:true}),
-    it("carnet","Clients (carnet)","📇","l","#be185d"),
+    it("carnet","Clients (carnet)","📇","l","#be185d",{petit:true}),
     it("clients","Comptes clients app","👥","l","#9d174d",{petit:true}),
     it("paiements","Paiements","💳","l","#1e40af",{petit:true}),
     it("factures","Factures","🧾","l","#57534e",{petit:true}),
     it("sorties","Sorties de groupe","🚐","s","#0e7490",{petit:true}),
     it("guide","Guide","🍽️","s","#15803d",{petit:true}),
     it("messages","Messages","💬","m","#0f766e"),
+    it("passages-gare","Passages en gare","🚉","k","#155e75",{petit:true}),
     (document.getElementById("btn-email-admin")?{petit:true,id:"emails",label:"E-mails",icon:"✉️",groupe:"⚙️ Réglages",couleur:"#64748b",action:function(){ document.getElementById("btn-email-admin").click(); }}:null),
     (document.getElementById("btn-paiement-en-ligne-admin")?{petit:true,id:"paiement-en-ligne",label:"Paiement en ligne",icon:"🏦",groupe:"⚙️ Réglages",couleur:"#4338ca",action:function(){ document.getElementById("btn-paiement-en-ligne-admin").click(); }}:null)
   ].filter(Boolean);
   items.forEach(function(x){ if(x.el && x.el.querySelector(".badge-demandes")) x.badge=null; });
   var acc=TWAccueil.installer({ app:"admin", grille:nav, menu:document.getElementById("menu-admin-deroulant"), items:items,
-    version:2,
-    defaut:["courses","nouvelle-course","carte","feuilles","messages","demandes-clients","par-chauffeur","carnet",
+    version:3,
+    defaut:["courses","par-chauffeur","nouvelle-course","carte","feuilles","messages","demandes-clients","carnet",
       "controle-uber","sorties","paiements","vehicules-jour","photos-vehicules","guide","factures","horaires","emails"],
     uid:function(){ return supabase.auth.getSession().then(function(r){ return r&&r.data&&r.data.session&&r.data.session.user&&r.data.session.user.id; }); } });
   window.twAccueilAdmin=acc;
@@ -18148,6 +18295,233 @@ header{padding-top:calc(env(safe-area-inset-top,0px) + 12px)!important;padding-b
   if(bm) bm.addEventListener("click",function(e){ e.stopImmediatePropagation(); e.preventDefault(); acc.ouvrir(); },true);
   // ☰ aussi visible dans une section ouverte (menu complet partout)
 }catch(e){ console.warn("[accueil admin v73]",e); }})();
+</script>
+<style id="tw-v78-admin">
+/* v78 — champs date/heure : jamais plus larges que la carte (iPhone), valeur bien visible */
+input[type=datetime-local], input[type=date], input[type=time]{width:100%!important;max-width:100%!important;min-width:0!important;box-sizing:border-box!important;-webkit-appearance:none;appearance:none;display:block;min-height:48px;text-align:left;background-color:#fff;color:#111}
+input[type=datetime-local]::-webkit-date-and-time-value, input[type=date]::-webkit-date-and-time-value, input[type=time]::-webkit-date-and-time-value{text-align:left;min-height:1.3em}
+#modale-contenu, #modale-contenu *{box-sizing:border-box}
+#modale-contenu input, #modale-contenu select, #modale-contenu textarea{max-width:100%;min-width:0}
+#modale-contenu{overflow-x:hidden;padding-top:0!important;max-height:calc(100vh - env(safe-area-inset-top,0px) - 10px)!important}
+.tw-dt-lisible{display:block;margin:4px 2px 8px;font-size:.85rem;font-weight:800;color:#178a46}
+.tw-dt-lisible:empty{display:none}
+#modale-tete{position:sticky;top:0;z-index:3;display:flex;align-items:center;justify-content:space-between;gap:10px;margin:0 -20px 8px;padding:12px 20px 10px;background:var(--noir-2,#fff);border-bottom:1px solid #e3e5e8}
+#modale-tete h2{margin:0!important}
+#modale-fermer{flex:none;width:44px!important;height:44px;margin:0!important;padding:0!important;border:none!important;border-radius:50%!important;background:#111!important;color:#fff!important;font-size:1.2rem!important;font-weight:900!important;line-height:44px}
+</style>
+<script>
+/* v78 — Nouvelle course : ✕ en haut, toucher le fond, geste « retour » ; confirmation si des champs ont été remplis */
+(function(){try{
+  var m=document.getElementById("modale"), c=document.getElementById("modale-contenu"); if(!m||!c) return;
+  var h2=c.querySelector("h2");
+  var tete=document.createElement("div"); tete.id="modale-tete";
+  var x=document.createElement("button"); x.type="button"; x.id="modale-fermer"; x.textContent="✕"; x.setAttribute("aria-label","Fermer");
+  if(h2){ h2.parentNode.insertBefore(tete,h2); tete.appendChild(h2); } else c.insertBefore(tete,c.firstChild);
+  tete.appendChild(x);
+  var modifie=false;
+  c.addEventListener("input",function(e){ if(e.isTrusted) modifie=true; },true);
+  c.addEventListener("change",function(e){ if(e.isTrusted) modifie=true; },true);
+  async function demander(){
+    if(!modifie) return true;
+    try{ if(typeof confirmerDansPageFA==="function") return !!(await confirmerDansPageFA("Abandonner cette course ?","Abandonner","Continuer")); }catch(e){}
+    return window.confirm("Abandonner cette course ?");
+  }
+  function fermer(){ m.classList.remove("visible"); }
+  async function essayer(){ if(await demander()) { fermer(); if(history.state&&history.state.twModale) try{ history.back(); }catch(e){} } }
+  x.addEventListener("click",essayer);
+  m.addEventListener("click",function(e){ if(e.target===m) essayer(); });
+  var ann=document.getElementById("btn-annuler-modale");
+  if(ann) ann.addEventListener("click",async function(e){ e.stopImmediatePropagation(); e.preventDefault(); await essayer(); },true);
+  // ouverture / fermeture suivies : entrée d'historique pour le geste « retour » du téléphone
+  var etait=false;
+  new MutationObserver(function(){
+    var v=m.classList.contains("visible");
+    if(v&&!etait){ modifie=false; try{ history.pushState({twModale:1},""); }catch(e){} majDates(); }
+    if(!v&&etait&&history.state&&history.state.twModale){ try{ history.back(); }catch(e){} }
+    etait=v;
+  }).observe(m,{attributes:true,attributeFilter:["class"]});
+  window.addEventListener("popstate",async function(){
+    if(!m.classList.contains("visible")) return;
+    if(await demander()) { etait=false; fermer(); }
+    else try{ history.pushState({twModale:1},""); }catch(e){}
+  });
+  // date choisie en clair sous le champ (« jeu. 3 déc. · 15:00 »)
+  function lisible(i){
+    var s=i.nextElementSibling&&i.nextElementSibling.classList.contains("tw-dt-lisible")?i.nextElementSibling:null;
+    if(!s){ s=document.createElement("span"); s.className="tw-dt-lisible"; i.after(s); }
+    var d=i.value?new Date(i.value):null;
+    s.textContent=d&&!isNaN(d)?"📅 "+d.toLocaleDateString("fr-BE",{weekday:"short",day:"numeric",month:"short"})+" · "+d.toLocaleTimeString("fr-BE",{hour:"2-digit",minute:"2-digit"}):"";
+  }
+  function majDates(){ c.querySelectorAll('input[type=datetime-local]').forEach(function(i){ lisible(i); if(!i._twL){ i._twL=1; i.addEventListener("input",function(){lisible(i);}); i.addEventListener("change",function(){lisible(i);}); } }); }
+  majDates(); setInterval(function(){ if(m.classList.contains("visible")) majDates(); },1500);
+}catch(e){ console.warn("[modale v78]",e); }})();
+</script>
+<style id="tw-v81-nc">
+#nc-type{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:4px;margin:6px 0 10px;padding:4px;border-radius:14px;background:#eef1f4}
+#nc-type button{min-width:0;width:100%!important;margin:0!important;min-height:48px;padding:4px 2px!important;border:none!important;border-radius:10px!important;background:transparent!important;color:#334155!important;font-weight:800!important;font-size:clamp(.68rem,3.2vw,.88rem)!important;line-height:1.1;white-space:normal}
+#nc-type button.on{background:#fff!important;color:#111!important;box-shadow:0 1px 4px rgba(0,0,0,.15)}
+#nc-type button.on[data-t=assurance]{background:#1d4f86!important;color:#fff!important}
+#nc-type button.on[data-t=uber]{background:#111!important;color:#fff!important}
+#nc-type button.on[data-t=bolt]{background:#34D186!important;color:#06301b!important}
+#nc-type button.on[data-t=forfait]{background:#178a46!important;color:#fff!important}
+#nc-prix-verrou{display:none;margin:4px 2px 0;font-size:.82rem;font-weight:700;color:#1d4f86}
+#nc-prix-verrou a{color:#1d4f86;text-decoration:underline;cursor:pointer}
+#nc-dicter{display:block;width:100%!important;margin:4px 0 8px!important;min-height:58px;border:none!important;border-radius:14px!important;background:#c81e2c!important;color:#fff!important;font-weight:900!important;font-size:1.15rem!important;box-shadow:0 3px 10px rgba(200,30,44,.25)}
+#nc-dictee{display:none;margin:0 0 10px;padding:12px;border-radius:14px;background:#111;color:#fff}
+#nc-dictee .nd-etapes{display:flex;flex-wrap:wrap;gap:5px;margin-bottom:8px}
+#nc-dictee .nd-etapes span{padding:3px 9px;border-radius:999px;background:#2b2f36;font-size:.78rem;font-weight:800;color:#cbd5e1}
+#nc-dictee .nd-etapes span.ok{background:#178a46;color:#fff}
+#nc-dictee .nd-etapes span.cour{background:#fbbf24;color:#111}
+#nc-dictee .nd-texte{min-height:60px;font-size:1.05rem;line-height:1.4;white-space:pre-wrap}
+#nc-dictee .nd-texte i{opacity:.6}
+#nc-dictee .nd-b{display:flex;gap:8px;margin-top:10px}
+#nc-dictee .nd-b button{flex:1;width:auto!important;margin:0!important;min-height:48px;border:none!important;border-radius:12px!important;font-weight:900!important}
+#nc-recap{display:none;margin:0 0 10px;padding:12px;border-radius:14px;background:#eef8f1;border:2px solid #178a46;font-size:.95rem;line-height:1.5}
+</style>
+<script>
+/* v81 — Nouvelle course : type toujours visible + 🎤 dictée (moteur vocal du navigateur uniquement ; rien n'est enregistré sans « Créer la course ») */
+(function(){try{
+  var $=function(i){return document.getElementById(i);};
+  var c=$("modale-contenu"), m=$("modale"); if(!c||!m) return;
+  var tete=$("modale-tete")||c.firstElementChild;
+  // ---- 1) Type de course ----
+  var seg=document.createElement("div"); seg.id="nc-type"; seg.setAttribute("role","group"); seg.setAttribute("aria-label","Type de course");
+  seg.innerHTML=[["normale","🚖 Normale"],["assurance","🛡️ Assurance"],["uber","🚕 Uber"],["bolt","🟢 Bolt"],["forfait","💶 Forfait"]].map(function(x){ return '<button type="button" data-t="'+x[0]+'">'+x[1]+'</button>'; }).join("");
+  var dic=document.createElement("button"); dic.type="button"; dic.id="nc-dicter"; dic.textContent="🎤 Dicter la course";
+  var pan=document.createElement("div"); pan.id="nc-dictee";
+  var rec=document.createElement("div"); rec.id="nc-recap";
+  tete.after(dic); dic.after(pan); pan.after(rec); rec.after(seg);
+  var prix=$("input-prix"), verrou=document.createElement("div"); verrou.id="nc-prix-verrou";
+  verrou.innerHTML='🛡️ Assurance : le client ne paie rien (0 €), facture à l\'assurance. <a id="nc-prix-modifier">modifier</a>';
+  if(prix) prix.after(verrou);
+  var typeActuel="normale";
+  function cliquer(sel){ var b=document.querySelector(sel); if(b) b.click(); }
+  function notes(){ return $("input-notes"); }
+  function marqueAssurance(on){
+    var n=notes(); if(!n) return; var tag="🛡️ Assurance (facture)";
+    if(on && n.value.indexOf(tag)<0) n.value=(tag+(n.value?" · "+n.value:""));
+    if(!on && n.value.indexOf(tag)>=0) n.value=n.value.replace(tag+" · ","").replace(tag,"");
+  }
+  function verrouPrix(on){
+    if(!prix) return;
+    prix.readOnly=on; prix.style.background=on?"#eef1f4":""; verrou.style.display=on?"block":"none";
+    if(on){ prix.value="0"; prix.dispatchEvent(new Event("input",{bubbles:true})); }
+  }
+  function choisirType(t){
+    var avant=typeActuel; typeActuel=t;
+    if(avant==="assurance" && t!=="assurance"){ verrouPrix(false); if(prix.value==="0") prix.value=""; marqueAssurance(false); }
+    if(t==="normale"){ cliquer('#nc-puces-tarif [data-tarif="taximetre"]'); if(avant==="uber"||avant==="bolt"){ ncModePaiement=null; if(typeof ncRendrePaiement==="function") ncRendrePaiement(); } }
+    if(t==="forfait"){ cliquer('#nc-puces-tarif [data-tarif="forfait"]'); }
+    if(t==="uber"){ cliquer('#nc-puces-paiement [data-mode="uber"]'); }
+    if(t==="bolt"){ ncModePaiement="bolt"; if(typeof ncRendrePaiement==="function") ncRendrePaiement(); }
+    if(t==="assurance"){ cliquer('#nc-puces-paiement [data-mode="facture"]'); verrouPrix(true); marqueAssurance(true); }
+    rendreType();
+  }
+  function rendreType(){ [].forEach.call(seg.children,function(b){ var on=b.dataset.t===typeActuel; b.classList.toggle("on",on); b.setAttribute("aria-pressed",on?"true":"false"); }); }
+  seg.addEventListener("click",function(e){ var b=e.target.closest("button[data-t]"); if(b) choisirType(b.dataset.t); });
+  document.addEventListener("click",function(e){ if(e.target&&e.target.id==="nc-prix-modifier"){ prix.readOnly=false; prix.style.background=""; verrou.style.display="none"; prix.focus(); } });
+  // à chaque ouverture : remise à zéro
+  new MutationObserver(function(){ if(m.classList.contains("visible") && !m.__v81){ m.__v81=1; typeActuel="normale"; verrouPrix(false); rendreType(); pan.style.display="none"; rec.style.display="none"; arreter(); }
+    if(!m.classList.contains("visible")){ m.__v81=0; arreter(); } }).observe(m,{attributes:true,attributeFilter:["class"]});
+  rendreType();
+  // nom dit à voix haute : « client Marie Dupont », « Madame Leclercq », « Monsieur Dubois »
+  window.twNomDepuisTexte=function(t){ var m=String(t||"").match(/\b(?:[Cc]liente?|[Nn]om|[Mm]adame|[Mm]onsieur|[Mm]me|[Mm]r)\s*(?::|est|c'est)?\s*([A-ZÀ-Ý][\p{L}'’-]+(?:\s+[A-ZÀ-Ý][\p{L}'’-]+)?)/u);
+    return m && !/^(Client|Course|Uber|Bolt|Gare|Rue)$/.test(m[1]) ? m[1].trim() : ""; };
+  window.twTypeDepuisTexte=function(t){ t=String(t||"").toLowerCase();
+    if(/\bassurance|mutuelle|ethias|axa|ag insurance|dossier assurance\b/.test(t)) return "assurance";
+    if(/\buber\b/.test(t)) return "uber"; if(/\bbolt\b/.test(t)) return "bolt"; if(/\bforfait\b/.test(t)) return "forfait"; return null; };
+  // ---- 2) Dictée ----
+  window.twNormaliserDictee=function(s){
+    s=" "+String(s||"")+" ";
+    var U={"zéro":0,"zero":0,"un":1,"une":1,"deux":2,"trois":3,"quatre":4,"cinq":5,"six":6,"sept":7,"huit":8,"neuf":9};
+    // suites de chiffres dictés (« zéro quatre sept cinq … ») → 0475…
+    s=s.replace(/(?:\b(?:zéro|zero|un|deux|trois|quatre|cinq|six|sept|huit|neuf)\b[\s,.-]*){4,}/gi,function(x){ return " "+x.toLowerCase().match(/zéro|zero|un|deux|trois|quatre|cinq|six|sept|huit|neuf/g).map(function(w){return U[w];}).join("")+" "; });
+    // nombres en lettres (10 à 99) juste après des chiffres de téléphone : « 0475 douze trente-quatre » → 04751234
+    var D={"dix":10,"onze":11,"douze":12,"treize":13,"quatorze":14,"quinze":15,"seize":16,"vingt":20,"trente":30,"quarante":40,"cinquante":50,"soixante":60,"septante":70,"quatre-vingt":80,"quatre-vingts":80,"nonante":90};
+    var U2={"un":1,"une":1,"deux":2,"trois":3,"quatre":4,"cinq":5,"six":6,"sept":7,"huit":8,"neuf":9};
+    function nb(w){ w=w.toLowerCase().replace(/-et-/,"-"); if(D[w]!=null) return D[w]; var m=w.match(/^(vingt|trente|quarante|cinquante|soixante|septante|quatre-vingts?|nonante)-(un|une|deux|trois|quatre|cinq|six|sept|huit|neuf|dix|onze)$/); if(m) return D[m[1]]+(U2[m[2]]!=null?U2[m[2]]:D[m[2]]); if(w==="dix-sept")return 17; if(w==="dix-huit")return 18; if(w==="dix-neuf")return 19; return null; }
+    var mot="(?:[a-zà-ü]+(?:-et)?(?:-[a-zà-ü]+)*)";
+    for(var k=0;k<5;k++) s=s.replace(new RegExp("(\\d{4,})[\\s,]+("+mot+")\\b","gi"),function(x,d,w){ var n=nb(w); return n!=null&&n>=10?d+String(n).padStart(2,"0"):x; });
+    s=s.replace(/(\d)\s+(?=\d{2}\b)/g,"$1");                          // « 0475 12 34 56 » → 0475123456
+    var N={"une":1,"deux":2,"trois":3,"quatre":4,"cinq":5,"six":6,"sept":7,"huit":8,"neuf":9,"dix":10,"onze":11,"douze":12,"quinze":15,"vingt":20,"trente":30,"quarante":40,"quarante-cinq":45,"cinquante":50,"midi":12,"minuit":0};
+    s=s.replace(/\b(\d{1,2})\s*heures?\s*(\d{1,2})?\b/gi,function(x,h,mi){ return h+"h"+(mi?String(mi).padStart(2,"0"):""); });
+    s=s.replace(/\b(\d{1,2})\s*h\s+(\d{2})\b/gi,"$1h$2");
+    s=s.replace(/\b(une|deux|trois|quatre|cinq|six|sept|huit|neuf|dix)\s+(personnes?|passagers?|valises?|bagages?)\b/gi,function(x,n,w){ return N[n.toLowerCase()]+" "+w; });
+    s=s.replace(/\bdans\s+(une?|\d+|un quart d'heure|une demi-heure)\s*(heures?|minutes?|min)?\b/gi,function(x,n,u){
+      var min=/quart/.test(n)?15:/demi/.test(n)?30:(n==="un"||n==="une")?1:Number(n); if(u&&/heure/.test(u)) min*=60; if(!u&&!/quart|demi/.test(n)) min=min;
+      var d=new Date(Date.now()+min*60000); return " aujourd'hui "+d.getHours()+"h"+String(d.getMinutes()).padStart(2,"0")+" "; });
+    s=s.replace(/\bce soir\b/gi,"aujourd'hui").replace(/\bce matin\b/gi,"aujourd'hui").replace(/\bcet après-midi\b/gi,"aujourd'hui");
+    s=s.replace(/\bmaintenant\b/gi,function(){ var d=new Date(); d.setMinutes(Math.ceil(d.getMinutes()/5)*5); return " aujourd'hui "+d.getHours()+"h"+String(d.getMinutes()).padStart(2,"0")+" "; });
+    s=s.replace(/\b(?:téléphone|numéro|tel|tél)\s*(?:est|:)?\s*/gi,"tél ");
+    s=s.replace(/\b(?:destination|arrivée)\s*(?:est|:)?\s*/gi," vers ").replace(/\bdépart\s*(?:est|:|de)?\s*/gi," de ");
+    s=s.replace(/\b(?:client|cliente|nom)\s*(?:est|:|c'est)?\s+/gi,"Client : ");
+    // le moment (« aujourd'hui 20h36 », « demain à 7h ») est placé en tête : « Course <moment> de … vers … » (forme la mieux lue)
+    var quand=[]; s=s.replace(/\b(?:aujourd'hui|demain)(?:\s+à)?\s+\d{1,2}h\d{0,2}\b/gi,function(x){ quand.push(x); return " "; });
+    // mots de TYPE (lus à part par twTypeDepuisTexte) retirés du texte du trajet ; phrase qui commence par « de … » → « Course de … »
+    s=s.replace(/\b(?:uber|bolt|forfait|assurance(?:\s+[A-Z][\w-]+)?)\b\s*,?/gi," ").replace(/^[\s,]+/,"");
+    s=s.replace(/^\s*course\s+/i,"").replace(/^[\s,]+/,"");
+    if(quand.length) s="Course "+quand.join(" ")+" "+s;
+    else if(/^(?:de|depuis|du|des)\s/i.test(s)) s="Course "+s;
+    s=s.replace(/\b([A-ZÀ-Ý][\wÀ-ÿ'-]+)\s+gare\b/g,"gare de $1");   // « Mons gare » → « gare de Mons »
+    return s.replace(/\s+/g," ").replace(/\s+,/g,",").replace(/,(\s*,)+/g,",").replace(/^,\s*/,"").replace(/,\s*$/,"").trim().replace(/([^.!?])$/,"$1.");
+  };
+  var ETAPES=[["client","👤 Client"],["tel","📞 Téléphone"],["dep","📍 Départ"],["arr","🏁 Arrivée"],["quand","🕐 Heure"],["type","🏷️ Type"]];
+  var R=window.SpeechRecognition||window.webkitSpeechRecognition, reco=null, final="", inter="";
+  function etat(t){ var r={}; try{ r=window.analyserMessageCourse(twNormaliserDictee(t), new Date())||{}; }catch(e){}
+    return {client:!!(r.client_nom||twNomDepuisTexte(twNormaliserDictee(t))), tel:!!r.client_telephone, dep:!!r.adresse_depart, arr:!!r.adresse_arrivee, quand:!!(r.date||r.heure), type:!!twTypeDepuisTexte(t)}; }
+  function dessiner(){
+    var e=etat(final+" "+inter), cour=null;
+    var h='<div class="nd-etapes">'+ETAPES.map(function(x){ var ok=e[x[0]]; if(!ok&&!cour&&x[0]!=="type") cour=x[0]; return '<span class="'+(ok?"ok":(cour===x[0]?"cour":""))+'">'+x[1]+'</span>'; }).join("")+'</div>';
+    var aide={client:"Dites le nom du client…",tel:"Dites le téléphone (zéro quatre…)",dep:"Dites « départ … » ou « de … »",arr:"Dites « vers … » ou « destination … »",quand:"Dites l'heure : maintenant, dans 30 minutes, demain à 7 h…"}[cour]||"C'est complet : touchez ✅ Terminer";
+    pan.innerHTML=h+'<div style="font-weight:800;color:#fbbf24;margin-bottom:6px">'+aide+'</div><div class="nd-texte">'+esc(final)+' <i>'+esc(inter)+'</i></div>'
+      +'<div class="nd-b"><button type="button" id="nd-fin" style="background:#178a46;color:#fff">✅ Terminer</button><button type="button" id="nd-stop" style="background:#555;color:#fff">✕ Annuler</button></div>';
+    $("nd-fin").onclick=terminer; $("nd-stop").onclick=function(){ arreter(); pan.style.display="none"; };
+  }
+  function arreter(){ try{ if(reco){ reco.onend=null; reco.stop(); } }catch(e){} reco=null; }
+  function terminer(){
+    arreter(); var t=(final+" "+inter).trim(); pan.style.display="none"; if(!t) return;
+    appliquer(t);
+  }
+  function appliquer(t){
+    var ta=$("input-message-course"), p=$("panneau-depuis-message");
+    if(ta){ ta.value=twNormaliserDictee(t); }
+    if(p && p.hidden){ var tb=$("btn-toggle-depuis-message"); if(tb) tb.click(); }
+    var b=$("btn-analyser-message"); if(b) b.click();   // même analyse que « Coller un message » (adresses proposées par la carte)
+    var ty=twTypeDepuisTexte(t); if(ty) choisirType(ty);
+    var nom=twNomDepuisTexte(twNormaliserDictee(t)), ni=$("input-client-nom");
+    if(nom && ni && !ni.value){ ni.value=nom; ni.dispatchEvent(new Event("input",{bubbles:true})); }
+    setTimeout(recap,700);
+  }
+  function recap(){
+    var v=function(i){ var e=$(i); return e&&e.value?esc(e.value):'<b style="color:#c2410c">à compléter</b>'; };
+    var d=$("input-date"), dt=d&&d.value?new Date(d.value):null;
+    rec.innerHTML='<b>📝 Récapitulatif — vérifiez avant de créer</b><br>👤 '+v("input-client-nom")+' · 📞 '+v("input-client-tel")
+      +'<br>📍 '+v("input-depart")+'<br>🏁 '+v("input-arrivee")
+      +'<br>🕐 '+(dt&&!isNaN(dt)?dt.toLocaleDateString("fr-BE",{weekday:"short",day:"numeric",month:"short"})+" · "+dt.toLocaleTimeString("fr-BE",{hour:"2-digit",minute:"2-digit"}):'<b style="color:#c2410c">à compléter</b>')
+      +' · 🏷️ '+({normale:"Normale",assurance:"🛡️ Assurance",uber:"Uber",bolt:"Bolt",forfait:"Forfait"}[typeActuel])
+      +'<br><small>Rien n\'est enregistré tant que vous n\'avez pas touché « ✅ Créer la course ».</small>';
+    rec.style.display="block";
+  }
+  dic.addEventListener("click",function(){
+    rec.style.display="none";
+    if(!R){
+      // iPhone (app) : pas de reconnaissance vocale dans la page → grande case + micro du clavier
+      var p=$("panneau-depuis-message"); if(p&&p.hidden){ var tb=$("btn-toggle-depuis-message"); if(tb) tb.click(); }
+      var ta=$("input-message-course"); if(ta){ ta.style.minHeight="140px"; ta.placeholder="Touchez 🎤 sur le clavier et dictez : « client Marie, zéro quatre sept cinq…, départ gare de Mons, vers Charleroi aéroport, demain à 7 h, assurance »"; ta.focus(); }
+      var z=$("resultat-analyse-message"); if(z) z.innerHTML='<div class="ram-vide">🎤 Touchez le <b>micro du clavier</b> et dictez la course, puis appuyez sur <b>✨ Analyser</b>.</div>';
+      return;
+    }
+    arreter(); final=""; inter="";
+    reco=new R(); reco.lang="fr-BE"; reco.continuous=true; reco.interimResults=true;
+    reco.onresult=function(ev){ inter=""; for(var i=ev.resultIndex;i<ev.results.length;i++){ var x=ev.results[i]; if(x.isFinal) final+=" "+x[0].transcript; else inter+=x[0].transcript; } dessiner(); };
+    reco.onerror=function(ev){ pan.querySelector(".nd-texte") && (pan.querySelector(".nd-texte").innerHTML+='<br><small>⚠️ Micro : '+esc(ev.error||"erreur")+'</small>'); };
+    reco.onend=function(){ if(reco){ try{ reco.start(); }catch(e){} } };   // continue tant qu'on n'a pas touché Terminer
+    pan.style.display="block"; dessiner();
+    try{ reco.start(); }catch(e){}
+  });
+  // la grille de type suit aussi « Coller un message »
+  var ba=$("btn-analyser-message"); if(ba) ba.addEventListener("click",function(){ var t=$("input-message-course"); var ty=t&&twTypeDepuisTexte(t.value); if(ty) setTimeout(function(){ choisirType(ty); },50); });
+}catch(e){ console.warn("[nouvelle course v81]",e); }})();
 </script>
 </body>
 </html>
