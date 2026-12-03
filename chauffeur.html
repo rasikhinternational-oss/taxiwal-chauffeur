@@ -6466,6 +6466,8 @@ body.tw-externe #menu-chauffeur-deroulant .tw-m-interne{display:none!important}
     {petit:true,etatTuile:function(){ return (typeof modePrive!=="undefined"&&modePrive)?"ON":"OFF"; },id:"prive",label:"Mode privé",icon:"🔒",groupe:"Confidentialité",couleur:"#55595f",garderMenu:true,action:basculerPrive,
       etat:function(){ return (typeof modePrive!=="undefined"&&modePrive)?"Activé":"Désactivé"; },
       cache:function(){ return !(typeof peutModePrive!=="undefined"&&peutModePrive); }},
+    {petit:true,id:"trajet-prive",label:"Trajet privé",icon:"🚗",groupe:"Confidentialité",couleur:"#334155",action:function(){ if(window.twOuvrirTrajetPrive) window.twOuvrirTrajetPrive(); },
+      cache:function(){ return !(typeof peutModePrive!=="undefined"&&peutModePrive); }},
     {petit:true,id:"photos",label:"Photos du véhicule",icon:"📸",groupe:O,couleur:"#7c3aed",action:photos},
     {petit:true,id:"plein",label:"J'ai fait le plein",icon:"⛽",groupe:O,couleur:"#d97706",el:ong("plein")},
     {petit:true,id:"entretien",label:"Entretien / garage fait",icon:"🔧",groupe:O,couleur:"#475569",el:ong("entretien")},
@@ -6479,8 +6481,8 @@ body.tw-externe #menu-chauffeur-deroulant .tw-m-interne{display:none!important}
   // « 🍽️ Guide » était ajouté dans l'ancien menu : il est maintenant une entrée du menu complet (pas de doublon)
   if(menuAncien) [].slice.call(menuAncien.children).forEach(function(b){ if(/Guide/.test(b.textContent)) b.remove(); });
   var acc=TWAccueil.installer({ app:"chauffeur", grille:nav, menu:menuAncien, items:items,
-    version:4,
-    defaut:["feuille","mes-courses","capture","messages","demandes-ouvertes","agenda","historique-feuilles","mes-horaires","demande-client","plein","entretien","photos","prive"],
+    version:5,
+    defaut:["feuille","mes-courses","capture","messages","demandes-ouvertes","agenda","historique-feuilles","mes-horaires","demande-client","plein","entretien","photos","prive","trajet-prive"],
     uid:function(){ return supabase.auth.getSession().then(function(r){ return r&&r.data&&r.data.session&&r.data.session.user&&r.data.session.user.id; }); } });
   window.twAccueilChauffeur=acc;
   // tout est en place : seulement maintenant on cache l'ancienne présentation (en cas d'erreur, l'ancien écran reste utilisable)
@@ -6564,6 +6566,143 @@ function twBanniere(texte, bouton, action, duree) {
   document.addEventListener("visibilitychange",function(){ if(document.visibilityState==="visible") setTimeout(verifier,1500); });
 }catch(e){}})();
 </script>
+<script>
+/* Feuille A4 « Trajets privés » (même rendu dans chauffeur.html et admin.html) */
+window.twImprimerTrajetsPrives=async function(opts){
+  opts=opts||{}; var de=opts.de, a=opts.a, veh=opts.vehicule||"";
+  var q=supabase.from("trajets_prives").select("id, vehicule_id, motif, debut_at, fin_at, index_debut, index_fin, km, note, vehicules:vehicule_id(nom, plaque)")
+    .gte("debut_at", de.toISOString()).lt("debut_at", a.toISOString()).order("debut_at",{ascending:true});
+  if(veh) q=q.eq("vehicule_id", veh);
+  var r=await q; var L=r.data||[];
+  var e=function(t){ return String(t==null?"":t).replace(/[&<>"']/g,function(c){return {"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c];}); };
+  var d=function(t){ return t?new Date(t).toLocaleDateString("fr-BE",{day:"2-digit",month:"2-digit",year:"numeric"}):""; };
+  var h=function(t){ return t?new Date(t).toLocaleTimeString("fr-BE",{hour:"2-digit",minute:"2-digit"}):""; };
+  var n=function(v){ return v==null?"":String(Math.round(Number(v)*10)/10).replace(".",","); };
+  var tot=L.reduce(function(s,x){ return s+(Number(x.km)||0); },0);
+  var parMotif={}; L.forEach(function(x){ parMotif[x.motif]=(parMotif[x.motif]||0)+(Number(x.km)||0); });
+  var titre=opts.titre||("du "+d(de)+" au "+d(new Date(a.getTime()-1)));
+  var ov=document.getElementById("tw-a4-prives"); if(ov) ov.remove();
+  ov=document.createElement("div"); ov.id="tw-a4-prives";
+  ov.innerHTML='<style>#tw-a4-prives{position:fixed;inset:0;z-index:2147483600;background:#d9d9d9;overflow:auto;-webkit-overflow-scrolling:touch}'
+   +'#tw-a4-prives .barre{position:sticky;top:0;display:flex;gap:8px;padding:calc(env(safe-area-inset-top,0px) + 8px) 10px 8px;background:#111}'
+   +'#tw-a4-prives .barre button{flex:1;margin:0;min-height:46px;border:none;border-radius:10px;font-weight:800;font-size:1rem}'
+   +'#tw-a4-prives .page{background:#fff;color:#111;width:210mm;max-width:100%;min-height:297mm;margin:12px auto;padding:14mm 12mm;box-sizing:border-box;font:11pt Arial,sans-serif}'
+   +'#tw-a4-prives .tete{display:flex;align-items:center;gap:12px;border-bottom:2px solid #111;padding-bottom:8px;margin-bottom:10px}'
+   +'#tw-a4-prives .tete img{width:52px;height:52px;border-radius:10px}#tw-a4-prives h1{font-size:16pt;margin:0}#tw-a4-prives .sous{font-size:10pt;color:#333}'
+   +'#tw-a4-prives table{width:100%;border-collapse:collapse;font-size:9.5pt}#tw-a4-prives th,#tw-a4-prives td{border:1px solid #999;padding:4px 5px;text-align:left}#tw-a4-prives th{background:#eee}'
+   +'#tw-a4-prives td.n,#tw-a4-prives th.n{text-align:right}#tw-a4-prives tfoot td{font-weight:bold;background:#f4f4f4}'
+   +'@media print{body>*:not(#tw-a4-prives){display:none!important}#tw-a4-prives{position:static;background:#fff;overflow:visible}#tw-a4-prives .barre{display:none}#tw-a4-prives .page{margin:0;width:auto;min-height:0;padding:0}@page{size:A4;margin:12mm}}</style>'
+   +'<div class="barre"><button type="button" class="imp" style="background:#178a46;color:#fff">🖨️ Imprimer / PDF</button><button type="button" class="fer" style="background:#fff;color:#111">✕ Fermer</button></div>'
+   +'<div class="page"><div class="tete"><img src="logo-taxiwal-96.webp" onerror="this.onerror=null;this.src=\'icon-192.png\'" alt="Taxi Wal"><div><h1>Feuille des trajets privés</h1><div class="sous">Taxi Wal · '+e(titre)+(opts.nomVehicule?" · "+e(opts.nomVehicule):" · toutes les voitures")+'</div></div></div>'
+   +'<table><thead><tr><th>Date</th><th>Voiture</th><th>Motif</th><th>Début</th><th>Fin</th><th class="n">Index début</th><th class="n">Index fin</th><th class="n">Km</th></tr></thead><tbody>'
+   +(L.length?L.map(function(x){ var v=x.vehicules||{}; return '<tr><td>'+d(x.debut_at)+'</td><td>'+e((v.nom||"")+(v.plaque?" ("+v.plaque+")":""))+'</td><td>'+e(x.motif)+(x.note?'<br><small>'+e(x.note)+'</small>':'')+'</td><td>'+h(x.debut_at)+'</td><td>'+(x.fin_at?h(x.fin_at):"en cours")+'</td><td class="n">'+n(x.index_debut)+'</td><td class="n">'+n(x.index_fin)+'</td><td class="n">'+n(x.km)+'</td></tr>'; }).join(""):'<tr><td colspan="8">Aucun trajet privé sur cette période.</td></tr>')
+   +'</tbody><tfoot><tr><td colspan="7">Total ('+L.length+' trajet'+(L.length>1?"s":"")+')'+Object.keys(parMotif).map(function(k){ return ' · '+e(k)+' : '+n(parMotif[k])+' km'; }).join("")+'</td><td class="n">'+n(tot)+' km</td></tr></tfoot></table></div>';
+  document.body.appendChild(ov);
+  ov.querySelector(".imp").onclick=function(){ window.print(); };
+  ov.querySelector(".fer").onclick=function(){ ov.remove(); };
+};
+/* v82 — 🚗 Trajet privé (gérant seulement) : un seul écran, le minimum de saisie */
+(function(){try{
+  var $=function(i){return document.getElementById(i);};
+  var vehs=[], ouvert=null, choix={vid:null,motif:"Domicile"}, uid=null;
+  var e=function(t){ return String(t==null?"":t).replace(/[&<>"']/g,function(c){return {"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c];}); };
+  var h=function(t){ return new Date(t).toLocaleTimeString("fr-BE",{hour:"2-digit",minute:"2-digit"}); };
+  var num=function(v){ var x=parseFloat(String(v||"").replace(",",".")); return isNaN(x)?null:x; };
+  async function charger(){
+    var s=await supabase.auth.getSession(); uid=s&&s.data&&s.data.session&&s.data.session.user&&s.data.session.user.id;
+    var plaques=(typeof VDJ_FLOTTE!=="undefined"?VDJ_FLOTTE:[]).map(function(f){return f.plaque;});
+    var rv=await supabase.from("vehicules").select("id, nom, plaque").eq("actif",true);
+    var norm=function(p){ return String(p||"").toUpperCase().replace(/[^A-Z0-9]/g,""); };
+    vehs=(rv.data||[]).filter(function(v){ return !plaques.length || plaques.map(norm).indexOf(norm(v.plaque))>=0; });
+    var ro=await supabase.from("trajets_prives").select("*").eq("user_id",uid).is("fin_at",null).order("debut_at",{ascending:false}).limit(1);
+    ouvert=(ro.data||[])[0]||null;
+    if(!choix.vid){ var vdj=(typeof vehiculeDuJourChauffeur!=="undefined"&&vehiculeDuJourChauffeur)||null; choix.vid=(vdj&&vdj.vehicule_id)||(vehs[0]&&vehs[0].id)||null; }
+  }
+  async function dernierIndex(vid){
+    var best=null;
+    try{ var r=await supabase.rpc("derniers_compteurs_vehicule",{p_vehicule:vid}); var x=r.data&&r.data[0]; if(x&&x.index_km_fin!=null) best=Number(x.index_km_fin); }catch(e){}
+    try{ var p=await supabase.from("trajets_prives").select("index_fin, index_debut").eq("vehicule_id",vid).order("debut_at",{ascending:false}).limit(1); var y=(p.data||[])[0]; var v=y&&(y.index_fin!=null?y.index_fin:y.index_debut); if(v!=null&&(best==null||Number(v)>best)) best=Number(v); }catch(e){}
+    return best;
+  }
+  async function kmTraceur(t){
+    try{ var tr=await supabase.from("traceurs").select("unit_id").eq("vehicule_id",t.vehicule_id).limit(1); var u=tr.data&&tr.data[0]; if(!u) return null;
+      var r=await supabase.from("traceurs_positions").select("lat, lon").eq("unit_id",u.unit_id).gte("position_at",t.debut_at).order("position_at",{ascending:true}).limit(5000);
+      var P=r.data||[]; if(P.length<2) return null; var km=0;
+      for(var i=1;i<P.length;i++){ var a=P[i-1],b=P[i],R=6371,rd=Math.PI/180,dl=(b.lat-a.lat)*rd,dn=(b.lon-a.lon)*rd,q=Math.sin(dl/2)*Math.sin(dl/2)+Math.cos(a.lat*rd)*Math.cos(b.lat*rd)*Math.sin(dn/2)*Math.sin(dn/2); km+=2*R*Math.asin(Math.min(1,Math.sqrt(q))); }
+      return Math.round(km*10)/10; }catch(e){ return null; }   // traceurs lisibles seulement par l'admin : sinon pas de pré-remplissage
+  }
+  function ecran(){
+    var ov=$("tw-prive"); if(!ov){ ov=document.createElement("div"); ov.id="tw-prive"; document.body.appendChild(ov); }
+    return ov;
+  }
+  async function ouvrir(){
+    var ov=ecran(); ov.innerHTML='<div class="tp-tete"><button type="button" class="tp-x">← Accueil</button><b>🚗 Trajet privé</b></div><div class="tp-corps">Chargement…</div>';
+    ov.querySelector(".tp-x").onclick=function(){ ov.remove(); };
+    await charger(); rendre();
+  }
+  async function rendre(){
+    var ov=ecran(), c=ov.querySelector(".tp-corps"); if(!c) return;
+    var nomV=function(id){ var v=vehs.filter(function(x){return x.id===id;})[0]; return v?(v.nom+(v.plaque?" · "+v.plaque:"")):"Voiture"; };
+    if(ouvert){
+      var km=await kmTraceur(ouvert), pre=ouvert.index_debut!=null&&km!=null?Math.round((Number(ouvert.index_debut)+km)*10)/10:"";
+      c.innerHTML='<div class="tp-carte"><div class="tp-g">🔒 Trajet privé en cours</div><div>🚗 <b>'+e(nomV(ouvert.vehicule_id))+'</b></div><div>🏷️ '+e(ouvert.motif)+' · ▶ début <b>'+h(ouvert.debut_at)+'</b>'+(ouvert.index_debut!=null?' · index <b>'+e(ouvert.index_debut)+'</b>':'')+'</div></div>'
+        +'<label class="tp-l">Index fin'+(km!=null?' <small>(≈ début + '+String(km).replace(".",",")+' km du traceur)</small>':'')+'</label><input id="tp-index" inputmode="decimal" value="'+e(pre)+'" placeholder="Index au compteur">'
+        +'<button type="button" class="tp-go fin" id="tp-fin">■ Fin</button><p class="tp-err" id="tp-err"></p>';
+      $("tp-fin").onclick=async function(){ this.disabled=true;
+        var r=await supabase.from("trajets_prives").update({fin_at:new Date().toISOString(), index_fin:num($("tp-index").value), km_traceur:km}).eq("id",ouvert.id);
+        if(r.error){ $("tp-err").textContent="Erreur : "+r.error.message; this.disabled=false; return; }
+        ouvert=null; await charger(); rendre(); };
+      return;
+    }
+    var idx=choix.vid?await dernierIndex(choix.vid):null;
+    var ordre=vehs.slice().sort(function(a,b){ return (b.id===choix.vid)-(a.id===choix.vid); });   // voiture choisie en premier
+    c.innerHTML='<div class="tp-voit">'+ordre.map(function(v){ return '<button type="button" data-v="'+v.id+'" class="'+(v.id===choix.vid?"on":"")+'">'+(v.id===choix.vid?'<i>✓</i>':'')+'<b>'+e(v.nom)+'</b><small>'+e(v.plaque||"")+'</small></button>'; }).join("")+'</div>'
+      +'<div class="tp-motifs">'+["Domicile","Traduction","Privé"].map(function(m){ return '<button type="button" data-m="'+m+'" class="'+(m===choix.motif?"on":"")+'">'+({Domicile:"🏠 Domicile",Traduction:"🗣️ Traduction","Privé":"🔒 Privé"}[m])+'</button>'; }).join("")+'</div>'
+      +'<label class="tp-l">Index au compteur</label><input id="tp-index" inputmode="decimal" value="'+e(idx==null?"":idx)+'" placeholder="Index au compteur">'
+      +'<a class="tp-note-l" id="tp-note-l">+ note</a><input id="tp-note" style="display:none" placeholder="Note (facultatif)">'
+      +'<button type="button" class="tp-go" id="tp-debut">▶ Début</button><p class="tp-err" id="tp-err"></p>'
+      +'<button type="button" class="tp-imp" id="tp-imp">🖨️ Feuille du mois (A4)</button>';
+    c.querySelectorAll("[data-v]").forEach(function(b){ b.onclick=function(){ choix.vid=b.dataset.v; rendre(); }; });
+    c.querySelectorAll("[data-m]").forEach(function(b){ b.onclick=function(){ choix.motif=b.dataset.m; c.querySelectorAll("[data-m]").forEach(function(x){ x.classList.toggle("on",x===b); }); }; });
+    $("tp-note-l").onclick=function(){ this.style.display="none"; $("tp-note").style.display="block"; $("tp-note").focus(); };
+    $("tp-debut").onclick=async function(){ if(!choix.vid){ $("tp-err").textContent="Choisis la voiture."; return; } this.disabled=true;
+      var r=await supabase.from("trajets_prives").insert({user_id:uid, vehicule_id:choix.vid, motif:choix.motif, debut_at:new Date().toISOString(), index_debut:num($("tp-index").value), note:($("tp-note").value||"").trim()||null}).select().maybeSingle();
+      if(r.error){ $("tp-err").textContent="Erreur : "+r.error.message; this.disabled=false; return; }
+      ouvert=r.data; rendre(); };
+    $("tp-imp").onclick=function(){ var n=new Date(), de=new Date(n.getFullYear(),n.getMonth(),1), a=new Date(n.getFullYear(),n.getMonth()+1,1);
+      twImprimerTrajetsPrives({de:de,a:a,titre:n.toLocaleDateString("fr-BE",{month:"long",year:"numeric"})}); };
+  }
+  window.twOuvrirTrajetPrive=ouvrir;
+  // tuile visible seulement pour le gérant (droit « mode privé » du profil)
+  var nav=document.querySelector("#ecran-principal nav.onglets");
+  function montrer(){ var t=document.querySelector('[data-twa="trajet-prive"]'); if(t) t.style.display=(typeof peutModePrive!=="undefined"&&peutModePrive)?"":"none"; }
+  setInterval(montrer,2000);
+}catch(e){ console.warn("[trajet privé]",e); }})();
+</script>
+<style>
+#tw-prive{position:fixed;inset:0;z-index:2147482000;background:#f4f6f8;overflow-y:auto;-webkit-overflow-scrolling:touch;color:#111}
+#tw-prive .tp-tete{position:sticky;top:0;display:flex;align-items:center;gap:10px;padding:calc(env(safe-area-inset-top,0px) + 10px) 12px 10px;background:#fff;border-bottom:1px solid #e3e5e8}
+#tw-prive .tp-tete b{font-size:1.1rem}
+#tw-prive .tp-x{width:auto;margin:0;padding:10px 16px;border:none;border-radius:12px;background:#178a46;color:#fff;font-weight:900}
+#tw-prive .tp-corps{padding:12px}
+#tw-prive .tp-voit{display:flex;gap:8px;overflow-x:auto;scroll-snap-type:x mandatory;padding:4px 0 8px}
+#tw-prive .tp-voit button{position:relative;flex:0 0 46%;scroll-snap-align:start;margin:0;min-height:66px;border-radius:14px;border:1.5px solid #cfd4da;background:#fff;color:#111;display:flex;flex-direction:column;align-items:flex-start;justify-content:center;padding:8px 12px;text-align:left}
+#tw-prive .tp-voit button.on{border:4px solid #178a46;background:#eef8f1}
+#tw-prive .tp-voit i{position:absolute;top:-6px;right:-4px;width:22px;height:22px;border-radius:50%;background:#178a46;color:#fff;font-style:normal;font-weight:900;display:flex;align-items:center;justify-content:center;border:2px solid #fff}
+#tw-prive .tp-voit small{color:#5a6472;font-weight:700}
+#tw-prive .tp-motifs{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin:6px 0 12px}
+#tw-prive .tp-motifs button{margin:0;min-height:52px;border-radius:12px;border:1.5px solid #cfd4da;background:#fff;color:#111;font-weight:800}
+#tw-prive .tp-motifs button.on{background:#111;color:#fff;border-color:#111}
+#tw-prive .tp-l{display:block;font-weight:800;margin:4px 2px}
+#tw-prive input{width:100%;box-sizing:border-box;min-height:54px;font-size:1.3rem;font-weight:800;border-radius:12px;border:1.5px solid #cfd4da;padding:8px 12px;margin-bottom:8px}
+#tw-prive .tp-note-l{display:inline-block;margin:0 2px 10px;color:#1d4f86;font-weight:700;text-decoration:underline}
+#tw-prive .tp-go{display:block;width:100%;min-height:68px;margin:6px 0 0;border:none;border-radius:16px;background:#178a46;color:#fff;font-weight:900;font-size:1.4rem}
+#tw-prive .tp-go.fin{background:#111}
+#tw-prive .tp-imp{display:block;width:100%;min-height:48px;margin:18px 0 0;border:1.5px solid #cfd4da;border-radius:12px;background:#fff;color:#111;font-weight:800}
+#tw-prive .tp-carte{background:#fff;border:3px solid #55595f;border-radius:16px;padding:12px 14px;margin-bottom:12px;line-height:1.6;font-size:1.02rem}
+#tw-prive .tp-g{font-weight:900;font-size:1.15rem}
+#tw-prive .tp-err{color:#b42318;font-weight:700}
+</style>
 </body>
 
 </html>

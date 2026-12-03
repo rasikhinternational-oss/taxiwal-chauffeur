@@ -11011,7 +11011,8 @@ const CP_ETATS = {
   pause: { lib: "⏸️ Pause", fond: "#7c6f57", ordre: 3 },
   arrete: { lib: "⏸️ Arrêté", fond: "#55595f", ordre: 3 },
   horsligne: { lib: "⚪ Hors ligne", fond: "#9a9a9a", ordre: 4 },
-  retour: { lib: "🔙 Retour à vide", fond: "#7c3aed", ordre: 1.5 }
+  retour: { lib: "🔙 Retour à vide", fond: "#7c3aed", ordre: 1.5 },
+  prive: { lib: "🔒 Privé", fond: "#55595f", ordre: 3.5 }
 };
 window.cpInfos = {};      // chauffeur_id → { etat, courant, rue, suivante, vehicule, arret, faites, plan, p }
 const cpOuverts = new Set();   // fiches dépliées dans la liste (courses faites aujourd'hui)
@@ -11147,6 +11148,9 @@ async function cpPreparer(positions) {
     const debutFeuille = feuilleOuverte && feuilleOuverte.heure_debut ? cpHeureMs(jour, feuilleOuverte.heure_debut, null) : null;
     // Début de la course en cours : ligne de feuille ouverte, sinon heure prévue
     const debutCourse = rue ? rue.tEmb : (courant && courant.statut === "en_cours" ? new Date(courant.date_heure).getTime() : null);
+    // v82 : trajet privé ouvert (gérant) → « 🔒 privé » : ni course, ni retour, ni route
+    const cpPv = window.cpPrives || { vehicules: new Set(), users: new Set() };
+    if (cpPv.users.has(id) || (p.vehicule_traceur && cpPv.vehicules.has(p.vehicule_traceur))) { etat = "prive"; rue = null; rueApproche = null; }
     const debutTrace = etat === "retour" ? ((dernierDepot && dernierDepot.a) || debutFeuille || (maintenant - 3600e3)) : debutCourse;
     window.cpInfos[id] = { etat, courant, rue, rueApproche, source, debutCourse, debutTrace, dernierDepot, suivante, arret, faites, ageMin, vehicule: veh ? (veh.nom + (veh.plaque ? " (" + veh.plaque + ")" : "")) : "", p };
   }
@@ -11170,6 +11174,10 @@ async function cpAppliquerTraceurs(positions) {
     trs = r[0].data || []; fr = r[1].data || []; av = r[2].data || [];
   } catch (e) { console.warn("traceurs", e); return; }
   const parVeh = {}; trs.forEach(t => { parVeh[t.vehicule_id] = t; });
+  // v82 : trajets privés ouverts du gérant (voiture affichée « 🔒 privé », pas de détail de route)
+  window.cpPrives = { vehicules: new Set(), users: new Set() };
+  try { const { data: tp } = await supabase.from("trajets_prives").select("user_id, vehicule_id").is("fin_at", null);
+    (tp || []).forEach(x => { if (x.vehicule_id) window.cpPrives.vehicules.add(x.vehicule_id); window.cpPrives.users.add(x.user_id); }); } catch (_) {}
   // activité la plus récente de chaque feuille du jour (création, lignes, états de course)
   const actF = {};
   fr.forEach(f => { actF[f.id] = new Date(f.created_at).getTime() || 0; });
@@ -11365,6 +11373,7 @@ function cpTexteEtat(i) {
     return `🟢 ${i.rue && i.rue.detecte ? "client à bord (détecté)" : "en course"}${depuis}${dest ? " → " + esc(dest) : " (destination non notée)"}${eta}${i.rue ? " · course de rue" + hDeb + idx : ""}${i.source === "traceur" ? " · 📡 traceur" : ""}`;
   }
   if (i.etat === "approche") return `🟠 en approche du client${i.rueApproche && i.rueApproche.embarquement_lieu ? " → " + esc(i.rueApproche.embarquement_lieu) : ""}${i.rueApproche && i.rueApproche.debarquement_lieu ? ", puis → " + esc(i.rueApproche.debarquement_lieu) : ""}${pl && pl.legs[0] ? ` (arrivée ≈ ${cpFmtMin(pl.legs[0].min)})` : ""}${i.rueApproche && i.rueApproche.index_depart != null ? " · index départ " + esc(String(i.rueApproche.index_depart)) : ""}${i.source === "traceur" ? " · 📡 traceur" : ""}`;
+  if (i.etat === "prive") return `🔒 trajet privé en cours`;
   if (i.etat === "retour") {
     const v = cpVilleDevant(i.p.latitude, i.p.longitude, i.p.cap), hm = t => new Date(t).toLocaleTimeString("fr-BE", { hour: "2-digit", minute: "2-digit" });
     return `🔙 retour à vide${v ? " vers " + esc(v.nom) : ""}${i.dernierDepot ? ` (depuis ${esc(i.dernierDepot.arrivee || "la dernière dépose")} à ${hm(i.dernierDepot.a)})` : ""}${i.p.disponible === false ? ` <small style="opacity:.8">· app en pause</small>` : ""}${i.source === "traceur" ? " · 📡 traceur" : ""}`;
@@ -11390,6 +11399,7 @@ window.cpActualiser = cpActualiser;
 function cpPopupExtra(p) {
   const i = window.cpInfos[p.chauffeur_id];
   if (!i) return "";
+  if (i.etat === "prive") return `<div style="margin-top:6px;font-weight:800;">🔒 Trajet privé en cours</div>`;
   const h = d => new Date(d).toLocaleTimeString("fr-BE", { hour: "2-digit", minute: "2-digit" });
   return cpDirectHtml(i) + `<div style="margin-top:6px; border-top:1px solid #eee; padding-top:6px; font-size:.82rem;">
     <span style="display:inline-block; background:${CP_ETATS[i.etat].fond}; color:#fff; border-radius:999px; padding:1px 8px; font-weight:700;">${CP_ETATS[i.etat].lib}</span><br>
@@ -11406,7 +11416,7 @@ async function cpDessinerPlan() {
   const nouvelle = L.layerGroup();
   const epingle = (txt, f) => L.divIcon({ className: "", iconSize: [0, 0], html: `<div style="transform:translate(-50%,-50%); background:${f}; color:#fff; font-weight:800; font-size:11px; padding:3px 7px; border-radius:999px; border:2px solid #fff; box-shadow:0 1px 5px rgba(0,0,0,.4); white-space:nowrap;">${txt}</div>` });
   for (const [id, i] of Object.entries(window.cpInfos)) {
-    if (i.p.mode_prive || (!i.courant && !i.rue && !i.rueApproche)) continue;
+    if (i.p.mode_prive || i.etat === "prive" || (!i.courant && !i.rue && !i.rueApproche)) continue;
     const c = i.courant;
     const ra = i.rueApproche;
     // coordonnées enregistrées (course / ligne de feuille) en priorité, sinon géocodage limité à la Belgique
@@ -11468,7 +11478,7 @@ function cpListeStatuts() {
   if (!box) return;
   const liste = Object.entries(window.cpInfos).filter(([, i]) => !i.p.mode_prive)
     .sort((a, b) => String(a[1].p.profils?.nom || "").localeCompare(String(b[1].p.profils?.nom || "")));
-  const GROUPES = [["En course", ["course", "approche"]], ["Retour à vide", ["retour"]], ["Disponible", ["libre"]], ["Pause / arrêté", ["pause", "arrete"]], ["Hors ligne", ["horsligne"]]];
+  const GROUPES = [["En course", ["course", "approche"]], ["Retour à vide", ["retour"]], ["Disponible", ["libre"]], ["Pause / arrêté", ["pause", "arrete"]], ["Trajet privé", ["prive"]], ["Hors ligne", ["horsligne"]]];
   const ligne = ([id, i]) => {
     const tel = i.p.profils?.telephone || "", email = (emailsChauffeurs || {})[id] || "";
     return `<div class="cp-ligne" data-ch="${esc(id)}" style="border-left:6px solid ${cpCouleur(id)};${window.cpFocus && window.cpFocus !== id ? "opacity:.55;" : ""}">
@@ -15504,7 +15514,8 @@ async function chargerTraceursCarte() {
   // v78 : traceur déjà affiché comme position d'un chauffeur → pas de 2e étiquette « voiture » par-dessus
   data.filter(t => t.lat != null && t.lon != null && !(t.vehicule_id && proprios[t.vehicule_id] && window.cpInfos && window.cpInfos[proprios[t.vehicule_id]])).forEach(t => {
     const prive = /^RASIKH01$/i.test(String(t.nom || "").trim());   // voiture privée : seulement le nom du boîtier
-    const nom = prive ? t.nom : ((t.vehicule && t.vehicule.nom) || t.nom || ("Traceur " + t.unit_id));
+    const enPrive = !!(t.vehicule_id && window.cpPrives && window.cpPrives.vehicules.has(t.vehicule_id));
+    const nom = prive ? t.nom : enPrive ? "🔒 privé" : ((t.vehicule && t.vehicule.nom) || t.nom || ("Traceur " + t.unit_id));
     const roule = (t.vitesse || 0) > 2;
     const icone = L.divIcon({ className: "", iconSize: null,
       html: `<div style="display:inline-flex;align-items:center;gap:4px;white-space:nowrap;background:${roule ? "#1f8a4c" : "#333"};color:#fff;padding:3px 8px;border-radius:12px;font-size:.75rem;font-weight:700;box-shadow:0 2px 6px rgba(0,0,0,.35);transform:translate(-50%,-50%);">🚗 ${esc(nom)}</div>` });
@@ -18244,6 +18255,82 @@ header{padding-top:calc(env(safe-area-inset-top,0px) + 12px)!important;padding-b
   };
 }catch(e){ console.warn("[passages gare]",e); }})();
 </script>
+<script>
+/* Feuille A4 « Trajets privés » (même rendu dans chauffeur.html et admin.html) */
+window.twImprimerTrajetsPrives=async function(opts){
+  opts=opts||{}; var de=opts.de, a=opts.a, veh=opts.vehicule||"";
+  var q=supabase.from("trajets_prives").select("id, vehicule_id, motif, debut_at, fin_at, index_debut, index_fin, km, note, vehicules:vehicule_id(nom, plaque)")
+    .gte("debut_at", de.toISOString()).lt("debut_at", a.toISOString()).order("debut_at",{ascending:true});
+  if(veh) q=q.eq("vehicule_id", veh);
+  var r=await q; var L=r.data||[];
+  var e=function(t){ return String(t==null?"":t).replace(/[&<>"']/g,function(c){return {"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c];}); };
+  var d=function(t){ return t?new Date(t).toLocaleDateString("fr-BE",{day:"2-digit",month:"2-digit",year:"numeric"}):""; };
+  var h=function(t){ return t?new Date(t).toLocaleTimeString("fr-BE",{hour:"2-digit",minute:"2-digit"}):""; };
+  var n=function(v){ return v==null?"":String(Math.round(Number(v)*10)/10).replace(".",","); };
+  var tot=L.reduce(function(s,x){ return s+(Number(x.km)||0); },0);
+  var parMotif={}; L.forEach(function(x){ parMotif[x.motif]=(parMotif[x.motif]||0)+(Number(x.km)||0); });
+  var titre=opts.titre||("du "+d(de)+" au "+d(new Date(a.getTime()-1)));
+  var ov=document.getElementById("tw-a4-prives"); if(ov) ov.remove();
+  ov=document.createElement("div"); ov.id="tw-a4-prives";
+  ov.innerHTML='<style>#tw-a4-prives{position:fixed;inset:0;z-index:2147483600;background:#d9d9d9;overflow:auto;-webkit-overflow-scrolling:touch}'
+   +'#tw-a4-prives .barre{position:sticky;top:0;display:flex;gap:8px;padding:calc(env(safe-area-inset-top,0px) + 8px) 10px 8px;background:#111}'
+   +'#tw-a4-prives .barre button{flex:1;margin:0;min-height:46px;border:none;border-radius:10px;font-weight:800;font-size:1rem}'
+   +'#tw-a4-prives .page{background:#fff;color:#111;width:210mm;max-width:100%;min-height:297mm;margin:12px auto;padding:14mm 12mm;box-sizing:border-box;font:11pt Arial,sans-serif}'
+   +'#tw-a4-prives .tete{display:flex;align-items:center;gap:12px;border-bottom:2px solid #111;padding-bottom:8px;margin-bottom:10px}'
+   +'#tw-a4-prives .tete img{width:52px;height:52px;border-radius:10px}#tw-a4-prives h1{font-size:16pt;margin:0}#tw-a4-prives .sous{font-size:10pt;color:#333}'
+   +'#tw-a4-prives table{width:100%;border-collapse:collapse;font-size:9.5pt}#tw-a4-prives th,#tw-a4-prives td{border:1px solid #999;padding:4px 5px;text-align:left}#tw-a4-prives th{background:#eee}'
+   +'#tw-a4-prives td.n,#tw-a4-prives th.n{text-align:right}#tw-a4-prives tfoot td{font-weight:bold;background:#f4f4f4}'
+   +'@media print{body>*:not(#tw-a4-prives){display:none!important}#tw-a4-prives{position:static;background:#fff;overflow:visible}#tw-a4-prives .barre{display:none}#tw-a4-prives .page{margin:0;width:auto;min-height:0;padding:0}@page{size:A4;margin:12mm}}</style>'
+   +'<div class="barre"><button type="button" class="imp" style="background:#178a46;color:#fff">🖨️ Imprimer / PDF</button><button type="button" class="fer" style="background:#fff;color:#111">✕ Fermer</button></div>'
+   +'<div class="page"><div class="tete"><img src="logo-taxiwal-96.webp" onerror="this.onerror=null;this.src=\'icon-192.png\'" alt="Taxi Wal"><div><h1>Feuille des trajets privés</h1><div class="sous">Taxi Wal · '+e(titre)+(opts.nomVehicule?" · "+e(opts.nomVehicule):" · toutes les voitures")+'</div></div></div>'
+   +'<table><thead><tr><th>Date</th><th>Voiture</th><th>Motif</th><th>Début</th><th>Fin</th><th class="n">Index début</th><th class="n">Index fin</th><th class="n">Km</th></tr></thead><tbody>'
+   +(L.length?L.map(function(x){ var v=x.vehicules||{}; return '<tr><td>'+d(x.debut_at)+'</td><td>'+e((v.nom||"")+(v.plaque?" ("+v.plaque+")":""))+'</td><td>'+e(x.motif)+(x.note?'<br><small>'+e(x.note)+'</small>':'')+'</td><td>'+h(x.debut_at)+'</td><td>'+(x.fin_at?h(x.fin_at):"en cours")+'</td><td class="n">'+n(x.index_debut)+'</td><td class="n">'+n(x.index_fin)+'</td><td class="n">'+n(x.km)+'</td></tr>'; }).join(""):'<tr><td colspan="8">Aucun trajet privé sur cette période.</td></tr>')
+   +'</tbody><tfoot><tr><td colspan="7">Total ('+L.length+' trajet'+(L.length>1?"s":"")+')'+Object.keys(parMotif).map(function(k){ return ' · '+e(k)+' : '+n(parMotif[k])+' km'; }).join("")+'</td><td class="n">'+n(tot)+' km</td></tr></tfoot></table></div>';
+  document.body.appendChild(ov);
+  ov.querySelector(".imp").onclick=function(){ window.print(); };
+  ov.querySelector(".fer").onclick=function(){ ov.remove(); };
+};
+/* v82 — 🚗 Trajets privés du gérant : liste + impression A4 (jour / mois, par voiture ou toutes) */
+(function(){try{
+  var nav=document.querySelector("header nav"); if(!nav) return;
+  var b=document.createElement("button"); b.dataset.onglet="trajets-prives"; b.textContent="🚗 Trajets privés"; nav.appendChild(b);
+  var sec=document.createElement("section"); sec.id="section-trajets-prives";
+  sec.innerHTML='<div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:10px">'
+    +'<select id="tpa-periode" style="flex:1;min-width:130px"><option value="mois">Ce mois</option><option value="mois-1">Mois passé</option><option value="jour">Aujourd\'hui</option><option value="hier">Hier</option></select>'
+    +'<select id="tpa-veh" style="flex:1;min-width:130px"><option value="">Toutes les voitures</option></select>'
+    +'<button type="button" id="tpa-imp" style="width:auto;margin:0;padding:10px 14px;border-radius:10px;background:#178a46;color:#fff;font-weight:800">🖨️ Feuille A4</button></div><div id="tpa-liste">Chargement…</div>';
+  var ref=document.getElementById("section-courses"); (ref&&ref.parentNode||document.body).appendChild(sec);
+  function periode(){ var v=document.getElementById("tpa-periode").value, n=new Date(), de, a, t;
+    if(v==="jour"){ de=new Date(n.getFullYear(),n.getMonth(),n.getDate()); a=new Date(de.getTime()+86400e3); t=de.toLocaleDateString("fr-BE"); }
+    else if(v==="hier"){ a=new Date(n.getFullYear(),n.getMonth(),n.getDate()); de=new Date(a.getTime()-86400e3); t=de.toLocaleDateString("fr-BE"); }
+    else { var k=v==="mois-1"?-1:0; de=new Date(n.getFullYear(),n.getMonth()+k,1); a=new Date(n.getFullYear(),n.getMonth()+k+1,1); t=de.toLocaleDateString("fr-BE",{month:"long",year:"numeric"}); }
+    return {de:de,a:a,titre:t}; }
+  async function charger(){
+    var sv=document.getElementById("tpa-veh");
+    if(sv.options.length<2){ var rv=await supabase.from("vehicules").select("id, nom, plaque").eq("actif",true).order("nom"); (rv.data||[]).forEach(function(v){ var o=document.createElement("option"); o.value=v.id; o.textContent=v.nom+(v.plaque?" · "+v.plaque:""); sv.appendChild(o); }); }
+    var p=periode(), q=supabase.from("trajets_prives").select("id, motif, debut_at, fin_at, index_debut, index_fin, km, km_traceur, note, vehicules:vehicule_id(nom, plaque)").gte("debut_at",p.de.toISOString()).lt("debut_at",p.a.toISOString()).order("debut_at",{ascending:false});
+    if(sv.value) q=q.eq("vehicule_id",sv.value);
+    var r=await q, L=r.data||[], box=document.getElementById("tpa-liste");
+    if(r.error){ box.textContent="Erreur : "+r.error.message; return; }
+    var hm=function(t){ return t?new Date(t).toLocaleTimeString("fr-BE",{hour:"2-digit",minute:"2-digit"}):"…"; }, n=function(v){ return v==null?"—":String(Math.round(Number(v)*10)/10).replace(".",","); };
+    var tot=L.reduce(function(s,x){ return s+(Number(x.km)||0); },0);
+    box.innerHTML='<div style="font-weight:800;margin-bottom:6px">'+L.length+' trajet(s) · total '+n(tot)+' km</div>'+(L.map(function(x){ var v=x.vehicules||{};
+      return '<div style="background:#fff;border-radius:12px;padding:10px 12px;margin-bottom:8px;box-shadow:0 1px 4px rgba(0,0,0,.08);line-height:1.5">'
+        +'<b>'+new Date(x.debut_at).toLocaleDateString("fr-BE",{weekday:"short",day:"numeric",month:"short"})+' · '+hm(x.debut_at)+' → '+(x.fin_at?hm(x.fin_at):'<b style="color:#178a46">en cours</b>')+'</b><br>'
+        +'🚗 '+esc((v.nom||"")+(v.plaque?" · "+v.plaque:""))+' · 🏷️ '+esc(x.motif)+'<br>index '+n(x.index_debut)+' → '+n(x.index_fin)+' · <b>'+n(x.km)+' km</b>'+(x.km_traceur!=null?' <small>(traceur ≈ '+n(x.km_traceur)+' km)</small>':'')+(x.note?'<br><small>'+esc(x.note)+'</small>':'')+'</div>'; }).join("")||'<div style="color:#555">Aucun trajet privé sur cette période.</div>');
+  }
+  b.addEventListener("click",function(){
+    document.querySelectorAll("nav button").forEach(function(x){x.classList.remove("actif");}); b.classList.add("actif");
+    document.querySelectorAll("section").forEach(function(s){s.classList.remove("visible");}); sec.classList.add("visible");
+    if(typeof ouvrirSectionAdminPleinEcran==="function") ouvrirSectionAdminPleinEcran("trajets-prives");
+    charger();
+  });
+  sec.querySelector("#tpa-periode").addEventListener("change",charger);
+  sec.querySelector("#tpa-veh").addEventListener("change",charger);
+  sec.querySelector("#tpa-imp").addEventListener("click",function(){ var p=periode(), sv=document.getElementById("tpa-veh");
+    twImprimerTrajetsPrives({de:p.de,a:p.a,titre:p.titre,vehicule:sv.value,nomVehicule:sv.value?sv.options[sv.selectedIndex].textContent:""}); });
+}catch(e){ console.warn("[trajets privés admin]",e); }})();
+</script>
 <script src="tw-accueil.js"></script>
 <script>
 /* v73 — Admin : accueil personnalisable (tuiles épinglées) + menu ☰ regroupé (toutes les fonctions, aucune supprimée).
@@ -18280,6 +18367,7 @@ header{padding-top:calc(env(safe-area-inset-top,0px) + 12px)!important;padding-b
     it("guide","Guide","🍽️","s","#15803d",{petit:true}),
     it("messages","Messages","💬","m","#0f766e"),
     it("passages-gare","Passages en gare","🚉","k","#155e75",{petit:true}),
+    it("trajets-prives","Trajets privés","🚗","h","#334155",{petit:true}),
     (document.getElementById("btn-email-admin")?{petit:true,id:"emails",label:"E-mails",icon:"✉️",groupe:"⚙️ Réglages",couleur:"#64748b",action:function(){ document.getElementById("btn-email-admin").click(); }}:null),
     (document.getElementById("btn-paiement-en-ligne-admin")?{petit:true,id:"paiement-en-ligne",label:"Paiement en ligne",icon:"🏦",groupe:"⚙️ Réglages",couleur:"#4338ca",action:function(){ document.getElementById("btn-paiement-en-ligne-admin").click(); }}:null)
   ].filter(Boolean);
