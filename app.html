@@ -429,6 +429,8 @@ fr: {
   "eta.arrive": "Votre chauffeur est arrivé 📍",
   "eta.versArrivee": "🏁 Arrivée à destination dans ≈ {min} min (vers {heure})",
   "eta.terminee": "Course terminée",
+  "eta.msgChauffeur": "Message de votre chauffeur",
+  "eta.estimation": "estimation",
   "eta.depart": "Lieu de prise en charge",
   "eta.destination": "Destination",
   "pp.total": "{p} — à payer en totalité à l'avance",
@@ -962,6 +964,8 @@ nl: {
   "eta.arrive": "Uw chauffeur is aangekomen 📍",
   "eta.versArrivee": "🏁 Aankomst op bestemming over ≈ {min} min (rond {heure})",
   "eta.terminee": "Rit beëindigd",
+  "eta.msgChauffeur": "Bericht van uw chauffeur",
+  "eta.estimation": "schatting",
   "eta.depart": "Ophaalplaats",
   "eta.destination": "Bestemming",
   "pp.total": "{p} — volledig vooraf te betalen",
@@ -1517,6 +1521,8 @@ en: {
   "eta.arrive": "Your driver has arrived 📍",
   "eta.versArrivee": "🏁 Arrival at destination in ≈ {min} min (around {heure})",
   "eta.terminee": "Ride completed",
+  "eta.msgChauffeur": "Message from your driver",
+  "eta.estimation": "estimate",
   "eta.depart": "Pick-up point",
   "eta.destination": "Destination",
   "pp.total": "{p} — to be paid in full in advance",
@@ -2176,6 +2182,11 @@ function twPrompt(m, d) { return twDialogue("prompt", m, d); }
   .btn-appeler-chauffeur{ background:#1f8a4c; color:#fff; border:none; border-radius:8px; padding:10px 14px; font-weight:600; width:100%; }
   .eta-chauffeur{ margin:8px 0 0; padding:8px 10px; border-radius:10px; background:#eef7f0; color:#1a5c2b; font-weight:600; font-size:.9rem; }
   .eta-chauffeur:empty{ display:none; }
+  .bloc-chauffeur-assigne .mini-carte-chauffeur{ height:min(58vh,380px); }
+  .eta-chauffeur{ font-size:1.25rem !important; padding:12px 14px !important; text-align:center; }
+  .eta-chauffeur small{ display:block; font-weight:400; font-size:.75rem; opacity:.7; }
+  .msg-chauffeur-banniere{ margin:8px 0 0; padding:10px 12px; border-radius:10px; background:#fff4d6; border:1px solid #e6b800; color:#5a4300; font-weight:600; }
+  .msg-chauffeur-banniere small{ display:block; font-weight:400; font-size:.75rem; }
   .mini-carte-chauffeur{ height:160px; border-radius:10px; overflow:hidden; margin:8px 0; background:#e8e8e5; }
   .mini-carte-chauffeur .carte-en-attente{ margin:0; padding:16px; text-align:center; color:var(--gris); font-size:.85rem; }
   .bloc-notation{ background:#ffffff; border:1px solid #e2e2df; border-radius:10px; padding:12px; margin-top:6px; text-align:center; }
@@ -3502,7 +3513,7 @@ function demarrerEspaceClient() {
   champDate.value = versChampLocal(dansUneHeure);
 
   chargerMesCourses();
-  setInterval(chargerMesCourses, 20000);
+  setInterval(() => { if (!document.hidden) chargerMesCourses(); }, 20000);
   chargerChauffeursDejaEus();
   chargerAdressesFavorites();
   if (typeof window.initFactureClient === "function") window.initFactureClient();
@@ -4638,7 +4649,7 @@ async function construireCarteCourseClient(course) {
     const bloc = document.createElement("div");
     bloc.className = "bloc-chauffeur-assigne";
     bloc.innerHTML = `
-      <div class="ligne-chauffeur">🚕 <b>${esc(course.profils.nom) || esc(t("ch.votre"))}</b>${course.vehicules ? ` — ${esc(course.vehicules.nom) || ""} ${esc(course.vehicules.plaque) ? "(" + esc(course.vehicules.plaque) + ")" : ""}` : ""}</div>
+      <div class="ligne-chauffeur">🚕 <b>${esc(String(course.profils.nom || "").trim().split(/\s+/)[0]) || esc(t("ch.votre"))}</b>${course.vehicules ? ` — ${esc(course.vehicules.nom) || ""} ${esc(course.vehicules.plaque) ? "(" + esc(course.vehicules.plaque) + ")" : ""}` : ""}</div>
       <div class="mini-carte-chauffeur" id="carte-course-${course.id}"></div>
       ${course.code_verification ? `<div class="code-verification">${esc(t("ch.code"))} <b>${esc(course.code_verification)}</b><br><small>${esc(t("ch.codeAide"))}</small></div>` : ""}
       <button type="button" class="btn-appeler-chauffeur">${esc(t("ch.appeler"))}</button>
@@ -5194,6 +5205,7 @@ async function afficherCarteChauffeurClient(courseId, chauffeurId, course) {
     try { if (carte) carte.remove(); } catch (e) {}
     carte = null;
     panneau.remove();
+    const b = document.getElementById(`msg-chauffeur-${courseId}`); if (b) b.remove();
     conteneurCarte.innerHTML = '<p class="carte-en-attente">' + esc(texte) + '</p>';
   };
 
@@ -5238,7 +5250,28 @@ async function afficherCarteChauffeurClient(courseId, chauffeurId, course) {
   const distKm = distKmHaversine;
 
   let dernierePos = [position.latitude, position.longitude];
-  let marqueurCible = null, ligneCible = null;
+  let marqueurCible = null, ligneCible = null, ligneRoute = null;
+  // Bandeau « message de votre chauffeur » (détour, embouteillage, arrivé…) : uniquement les
+  // messages de SA course (notifications du client, préfixe 🚕), jamais d'info sur d'autres courses.
+  let banniere = document.getElementById(`msg-chauffeur-${courseId}`);
+  if (!banniere) {
+    banniere = document.createElement("div");
+    banniere.className = "msg-chauffeur-banniere"; banniere.id = `msg-chauffeur-${courseId}`; banniere.hidden = true;
+    panneau.parentNode.insertBefore(banniere, conteneurCarte);
+  }
+  const majMessageChauffeur = async () => {
+    try {
+      const depuis = new Date(Date.now() - 45 * 60000).toISOString();
+      const { data } = await supabase.from("notifications").select("message,created_at")
+        .eq("course_id", courseId).eq("type", "message_admin").like("message", "🚕%")
+        .gte("created_at", depuis).order("created_at", { ascending: false }).limit(1);
+      const m = Array.isArray(data) && data[0];
+      if (!m || !document.body.contains(banniere)) { banniere.hidden = true; return; }
+      const heure = new Date(m.created_at).toLocaleTimeString(LOCALE(), { hour: "2-digit", minute: "2-digit" });
+      banniere.innerHTML = "⚠️ " + esc(String(m.message).replace(/^🚕\s*/, "")) + "<small>" + esc(t("eta.msgChauffeur")) + " · " + esc(heure) + "</small>";
+      banniere.hidden = false;
+    } catch (e) {}
+  };
   const majEta = async () => {
     if (!document.body.contains(conteneurCarte)) { arreter(); return; }
     const pos = dernierePos;
@@ -5258,14 +5291,31 @@ async function afficherCarteChauffeurClient(courseId, chauffeurId, course) {
     if (!document.body.contains(conteneurCarte) || !minuterie) return;
     if (!cible) { panneau.textContent = ""; return; }
     placerCible(cible, versArrivee);
-    const rt = await routeOsrm(pos, [cible.lat, cible.lon]);
+    // 1) Itinéraire calculé côté serveur (edge function « itineraire » : uniquement SA course,
+    //    trajet chauffeur → prise en charge, ou → destination quand le client est à bord).
+    let rt = null;
+    try {
+      const { data: it, error: errIt } = await supabase.functions.invoke("itineraire", { body: { course_id: courseId, a_bord: !!versArrivee } });
+      if (!errIt && it && it.legs && it.legs[0]) {
+        rt = { km: it.legs[0].km, min: it.legs[0].min, estimation: !!it.estimation };
+        if (Array.isArray(it.geometry) && it.geometry.length > 1 && carte && minuterie) {
+          if (!ligneRoute) ligneRoute = L.polyline(it.geometry, { color: "#1a7f37", weight: 5, opacity: .85 }).addTo(carte);
+          else ligneRoute.setLatLngs(it.geometry);
+          if (ligneCible) { try { carte.removeLayer(ligneCible); } catch (e) {} ligneCible = null; }
+          try { carte.fitBounds(ligneRoute.getBounds(), { padding: [30, 30], maxZoom: 16 }); } catch (e) {}
+        }
+      }
+    } catch (e) {}
+    // 2) Repli : calcul direct (comme avant)
+    if (!rt) rt = await routeOsrm(pos, [cible.lat, cible.lon]);
     if (!rt || !minuterie) return;
     const min = Math.max(1, Math.round(rt.min));
+    const noteEst = rt.estimation ? " (" + t("eta.estimation") + ")" : "";
     if (versArrivee) {
       const heure = new Date(Date.now() + min * 60000).toLocaleTimeString(LOCALE(), { hour: "2-digit", minute: "2-digit" });
-      panneau.textContent = t("eta.versArrivee", { min, heure });
+      panneau.textContent = t("eta.versArrivee", { min, heure }) + noteEst;
     } else {
-      panneau.textContent = t("eta.versDepart", { min, km: fmtNombre(rt.km, 1) });
+      panneau.textContent = t("eta.versDepart", { min, km: fmtNombre(rt.km, 1) }) + noteEst;
     }
   };
   const placerCible = (cible, versArrivee) => {
@@ -5283,20 +5333,22 @@ async function afficherCarteChauffeurClient(courseId, chauffeurId, course) {
     carte = L.map(conteneurCarte, { zoomControl: false, attributionControl: false })
       .setView([position.latitude, position.longitude], 14);
     L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", { maxZoom: 19 }).addTo(carte);
-    const marqueur = L.marker([position.latitude, position.longitude]).addTo(carte).bindPopup(t("ch.votre"));
+    const marqueur = L.marker([position.latitude, position.longitude], { icon: L.divIcon({ className: "", html: '<div style="font-size:30px;line-height:30px">🚕</div>', iconSize: [30, 30], iconAnchor: [15, 15] }) }).addTo(carte).bindPopup(t("ch.votre"));
     // Position en direct toutes les 10 s tant que la carte est affichée
     minuterie = setInterval(async () => {
       if (!document.body.contains(conteneurCarte)) { arreter(); return; }
+      if (document.hidden) return;
       const p = await lirePosition();
       if (!minuterie) return;
       if (!p) { effacer(t("eta.terminee")); return; } // la base ne donne plus rien : on cache tout
       dernierePos = [p.latitude, p.longitude];
-      marqueur.setLatLng(dernierePos); carte.panTo(dernierePos);
+      marqueur.setLatLng(dernierePos); if (!ligneRoute) carte.panTo(dernierePos);
       if (ligneCible && marqueurCible) ligneCible.setLatLngs([dernierePos, marqueurCible.getLatLng()]);
-    }, 10000);
+      majMessageChauffeur();
+    }, 15000);
     // Temps d'arrivée recalculé toutes les 30 s (routes mises en cache par minute)
-    minuterieEta = setInterval(majEta, 30000);
-    majEta();
+    minuterieEta = setInterval(() => { if (!document.hidden) majEta(); }, 15000);
+    majEta(); majMessageChauffeur();
   } catch (e) {
     arreter();
     panneau.remove();
@@ -7039,7 +7091,7 @@ try {
   async function chargerInfosCourses() {
     const manquantes = [...new Set(messages.map(m => m.course_id).filter(id => id && !infosCourses.has(id)))];
     if (!manquantes.length) return;
-    const { data } = await supabase.from("courses").select("id, numero_reservation, date_heure, adresse_depart, adresse_arrivee").in("id", manquantes);
+    const { data } = await supabase.from("courses").select("id, numero_reservation, date_heure, adresse_depart, adresse_arrivee").in("id", manquantes).eq("client_id", utilisateur ? utilisateur.id : "");
     (data || []).forEach(c => infosCourses.set(c.id, c));
     manquantes.forEach(id => { if (!infosCourses.has(id)) infosCourses.set(id, null); });
   }

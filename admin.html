@@ -388,7 +388,26 @@ window.onerror = function(msg, url, line, col, err) {
   .form-modif-course .btn-supprimer-course{ width:100%; margin-top:8px; padding:11px; border:1px solid var(--rouge); border-radius:8px; background:transparent; color:var(--rouge); font-weight:600; cursor:pointer; }
 
   /* Carte */
-  #carte{ height:45vh; border-radius:12px; }
+  #carte{ height:62vh; border-radius:12px; }
+  #cp-statuts{ background:var(--noir-2); border-radius:12px; padding:10px 12px; margin:10px 0; font-size:.88rem; }
+  .cp-ligne{ background:#fff; border-radius:8px; padding:6px 8px; margin-bottom:6px; cursor:pointer; }
+  .cp-chip{ display:inline-block; border:1px solid #bbb; border-radius:999px; padding:1px 7px; font-size:.72rem; font-weight:700; background:#fff; white-space:nowrap; }
+  .cp-outils{ display:flex; flex-direction:column; gap:5px; }
+  .cp-outils button{ width:auto; padding:7px 10px; border-radius:8px; border:none; background:#fff; color:#111; font-weight:700; font-size:.8rem; box-shadow:0 2px 8px rgba(0,0,0,.3); cursor:pointer; text-align:left; }
+  .cp-outils button.actif{ background:#1d4ed8; color:#fff; }
+  #cp-ak{ background:var(--noir-2); border-radius:12px; padding:14px; margin:12px 0; }
+  .cp-ak-form{ display:flex; flex-wrap:wrap; gap:8px; align-items:flex-end; margin-top:8px; }
+  .cp-ak-form label{ display:flex; flex-direction:column; font-size:.78rem; margin:0; }
+  .cp-ak-form input, .cp-ak-form select{ padding:7px; border-radius:8px; border:1px solid #ccc; }
+  .cp-ak-form input[type=number]{ width:80px; }
+  .cp-ak-form button{ width:auto; padding:8px 14px; }
+  .cp-faites{ margin-top:6px; padding:6px 8px; background:#f4f7f4; border-radius:6px; font-size:.8rem; }
+  .cp-ak-seg{ padding:4px 10px; color:#555; border-left:3px solid #c8102e; margin-left:10px; }
+  .cp-ak-arret{ padding:8px 10px; margin:4px 0; border-radius:8px; background:#fbf6ea; border:1px solid #eadcb8; cursor:pointer; }
+  #section-carte.cp-plein #carte-suivi-grille{ position:fixed; inset:0; z-index:950; background:#fff; padding:6px; margin:0; display:grid; grid-template-columns:minmax(0,1fr) 340px; gap:6px; }
+  #section-carte.cp-plein #carte{ height:calc(100vh - 12px) !important; }
+  #section-carte.cp-plein #cp-colonne{ max-height:calc(100vh - 12px); overflow-y:auto; }
+  @media (max-width: 760px){ #section-carte.cp-plein #carte-suivi-grille{ grid-template-columns:1fr; grid-template-rows:70vh 1fr; } #section-carte.cp-plein #carte{ height:70vh !important; } }
   .cc-maj{ font-size:.72rem; font-weight:400; color:var(--gris); }
   .cc-suivi{ background:#fff; border:1px solid #eadada; border-radius:10px; padding:10px; margin:6px 0 8px; }
   .cc-barre{ height:8px; border-radius:99px; background:#eee; overflow:hidden; }
@@ -403,8 +422,8 @@ window.onerror = function(msg, url, line, col, err) {
   #outil-trajet-jour{ background:var(--noir-2); border-radius:12px; padding:14px; margin:12px 0; }
   @media (min-width: 1000px){
     #carte-suivi-grille{ display:grid; grid-template-columns:minmax(0,2fr) minmax(300px,1fr); gap:14px; align-items:start; }
-    #carte-suivi-grille #carte{ height:70vh; }
-    #carte-suivi-grille #carte-liste-chauffeurs{ margin-top:0; max-height:70vh; overflow-y:auto; }
+    #carte-suivi-grille #carte{ height:calc(100vh - 170px); min-height:520px; }
+    #carte-suivi-grille #cp-colonne{ max-height:calc(100vh - 170px); min-height:520px; overflow-y:auto; }
   }
   .cc-chauffeur{ background:var(--noir-2); border-radius:12px; padding:12px 14px; margin-bottom:10px; border-left:4px solid var(--gris); font-size:.9rem; }
   .cc-chauffeur.cc-dispo{ border-left-color:var(--vert); }
@@ -1277,7 +1296,7 @@ nav button.actif{ background:var(--tw-vert-fonce); border-color:var(--tw-vert-fo
   <nav>
     <button class="actif" data-onglet="courses">Courses</button>
     <button data-onglet="agenda">Agenda</button>
-    <button data-onglet="carte">Carte chauffeurs</button>
+    <button data-onglet="carte">🗺️ Carte chauffeurs</button>
     <button data-onglet="demandes-clients">📲 Demandes clients</button>
     <button data-onglet="par-chauffeur">👤 Courses par chauffeur</button>
     <button data-onglet="horaires">🗓️ Horaires</button>
@@ -1339,8 +1358,12 @@ nav button.actif{ background:var(--tw-vert-fonce); border-color:var(--tw-vert-fo
 <section id="section-carte">
   <div id="carte-suivi-grille">
     <div id="carte"></div>
-    <div id="carte-liste-chauffeurs"></div>
+    <div id="cp-colonne">
+      <div id="cp-statuts"></div>
+      <div id="carte-liste-chauffeurs"></div>
+    </div>
   </div>
+  <div id="cp-ak" style="display:none;"></div>
 
   <div id="outil-trajet-jour">
     <h3 style="margin-top:0;">🛣️ Trajet d'une journée</h3>
@@ -1638,6 +1661,7 @@ nav button.actif{ background:var(--tw-vert-fonce); border-color:var(--tw-vert-fo
   <div id="va-bandeau"></div>
   <button id="btn-ajouter-vehicule">+ Ajouter un véhicule</button>
   <div id="liste-vehicules-admin"></div>
+  <div id="traceurs-association" style="margin-top:18px; padding:12px; border-radius:10px; background:#fff; border:1px solid #e2e2e0;"></div>
 </section>
 
 <section id="section-caisse">
@@ -8968,6 +8992,8 @@ async function chargerCarte() {
       if (document.getElementById("section-carte").classList.contains("visible") && document.visibilityState === "visible") chargerCarte();
     }, 15000);
     initTrajetJour();
+    initTraceursCarte();
+    cpOutilsCarte();
     // Position des chauffeurs en direct : dès qu'un téléphone envoie sa position, on redessine
     supabase.channel("positions-admin")
       .on("postgres_changes", { event: "*", schema: "public", table: "positions_chauffeurs" }, () => {
@@ -9031,6 +9057,7 @@ async function chargerCarteInterne() {
 
   // NB : quand les traceurs GPS matériels des voitures seront intégrés, la position du traceur d'un véhicule
   // devra AUSSI être masquée (pas de marqueur) si le chauffeur actuel de ce véhicule est en mode privé.
+  try { await cpPreparer(positionsVisibles); } catch (e) { console.warn("carte plan", e); }
   for (const p of positionsVisibles) {
     const nom = p.profils?.nom || "Chauffeur";
     const courseActive = coursesParChauffeur[p.chauffeur_id];
@@ -9051,7 +9078,9 @@ async function chargerCarteInterne() {
     const ageSec = p.updated_at ? (Date.now() - new Date(p.updated_at).getTime()) / 1000 : 9999;
     const ancienne = ageSec > 120;   // plus de 2 min sans nouvelle position : l'app du chauffeur n'est plus à l'écran
     const villeConnue = cacheVilleChauffeur[p.latitude.toFixed(3) + "," + p.longitude.toFixed(3)] || "";
-    const fondPastille = ancienne ? "#9a9a9a" : ({ red: "#c81e2c", green: "#1f8a4c", gray: "#6b6b6b" }[couleur]);
+    const etatCP = window.cpInfos[p.chauffeur_id] && window.cpInfos[p.chauffeur_id].etat;
+    const fondPastille = ancienne && etatCP !== "course" && etatCP !== "approche" ? "#9a9a9a" : (etatCP ? CP_ETATS[etatCP].fond : ({ red: "#c81e2c", green: "#1f8a4c", gray: "#6b6b6b" }[couleur]));
+    popup += cpPopupExtra(p);
     const icone = L.divIcon({
       className: "",
       iconSize: [0, 0], iconAnchor: [0, 0],
@@ -9096,10 +9125,12 @@ async function chargerCarteInterne() {
       if (popupObj) popupObj.setContent(popupObj.getContent().replace("chargement…", esc(adresse)));
     });
   }
+  cpListeStatuts();
+  cpDessinerPlan().catch(e => console.warn("plan", e));
 }
 
 setInterval(() => {
-  if (document.getElementById("section-carte").classList.contains("visible")) chargerCarte();
+  if (document.getElementById("section-carte").classList.contains("visible") && document.visibilityState === "visible") chargerCarte();
 }, 15000);
 
 async function chargerCaisse() {
@@ -10478,6 +10509,537 @@ function verifierFeuilleRegles(feuille, lignes, opts) {
     }
   }
   return res;
+}
+
+// ================== 🛑 ARRÊTS & KM (justification vs feuille de route) ==================
+// Détection pure (testable) : points [{t (ms), lat, lon}] → arrêts, segments, km.
+function akDistM(a, b) {
+  const R = 6371000, r = x => x * Math.PI / 180;
+  const h = Math.sin(r(b.lat - a.lat) / 2) ** 2 + Math.cos(r(a.lat)) * Math.cos(r(b.lat)) * Math.sin(r(b.lon - a.lon) / 2) ** 2;
+  return 2 * R * Math.asin(Math.sqrt(h));
+}
+function akDetecter(pointsBruts, opts) {
+  const o = Object.assign({ rayonM: 80, minArretMin: 3, vMaxKmh: 150, fusionMin: 2, courses: [] }, opts || {});
+  const src = (pointsBruts || []).filter(p => p && isFinite(p.lat) && isFinite(p.lon) && isFinite(p.t) && !(p.lat === 0 && p.lon === 0))
+    .sort((a, b) => a.t - b.t);
+  // 1) Sauts impossibles (> vMax implicite) : point ignoré
+  const pts = [];
+  for (const p of src) {
+    const der = pts[pts.length - 1];
+    if (der) {
+      const dt = (p.t - der.t) / 3600e3;
+      if (dt <= 0) continue;
+      if (akDistM(der, p) / 1000 / dt > o.vMaxKmh && akDistM(der, p) > o.rayonM) continue;
+    }
+    pts.push(p);
+  }
+  // 2) Arrêts : groupe de points restant dans le rayon autour de leur centre (le centre absorbe le jitter GPS)
+  let arrets = [];
+  let i = 0;
+  while (i < pts.length) {
+    let sLat = pts[i].lat, sLon = pts[i].lon, n = 1, j = i + 1;
+    while (j < pts.length) {
+      const c = { lat: sLat / n, lon: sLon / n };
+      if (akDistM(c, pts[j]) > o.rayonM) break;
+      sLat += pts[j].lat; sLon += pts[j].lon; n++; j++;
+    }
+    const dureeMin = (pts[j - 1].t - pts[i].t) / 60000;
+    if (dureeMin >= o.minArretMin) { arrets.push({ i0: i, i1: j - 1, lat: sLat / n, lon: sLon / n, debut: pts[i].t, fin: pts[j - 1].t }); i = j; }
+    else i++;
+  }
+  // 3) Fusion d'arrêts consécutifs au même endroit (petit mouvement / trou court entre les deux)
+  const fus = [];
+  for (const a of arrets) {
+    const p = fus[fus.length - 1];
+    if (p && (a.debut - p.fin) / 60000 <= o.fusionMin + 0.001 && akDistM(p, a) <= o.rayonM * 1.5) {
+      const np = (p.i1 - p.i0 + 1), na = (a.i1 - a.i0 + 1);
+      p.lat = (p.lat * np + a.lat * na) / (np + na); p.lon = (p.lon * np + a.lon * na) / (np + na);
+      p.i1 = a.i1; p.fin = a.fin;
+    } else fus.push(Object.assign({}, a));
+  }
+  arrets = fus;
+  arrets.forEach(a => a.minutes = (a.fin - a.debut) / 60000);
+  // 4) km : somme haversine ; en charge si le milieu du pas tombe dans une course
+  const dansCourse = t => o.courses.some(c => t >= c.debut && t <= c.fin);
+  let kmTotal = 0, kmCharge = 0;
+  const kmPas = [0];
+  const dansArret = new Uint8Array(pts.length);   // jitter pendant un arrêt : 0 km
+  arrets.forEach(a => { for (let k = a.i0 + 1; k <= a.i1; k++) dansArret[k] = 1; });
+  for (let k = 1; k < pts.length; k++) {
+    const d = dansArret[k] ? 0 : akDistM(pts[k - 1], pts[k]) / 1000;
+    kmTotal += d; if (dansCourse((pts[k - 1].t + pts[k].t) / 2)) kmCharge += d;
+    kmPas.push(kmTotal);
+  }
+  // km parcourus depuis l'arrêt précédent (ou le début), et segments de roulage
+  const segments = [];
+  let finPrec = 0;
+  arrets.forEach((a, n) => {
+    a.kmDepuisPrec = kmPas[a.i0] - kmPas[finPrec];
+    if (a.i0 > finPrec) segments.push({ debut: pts[finPrec].t, fin: pts[a.i0].t, km: a.kmDepuisPrec, avantArret: n });
+    finPrec = a.i1;
+  });
+  const kmApres = pts.length ? kmTotal - kmPas[finPrec] : 0;
+  if (pts.length && finPrec < pts.length - 1) segments.push({ debut: pts[finPrec].t, fin: pts[pts.length - 1].t, km: kmApres, avantArret: null });
+  return { points: pts, arrets, segments, kmTotal, kmCharge, kmVide: kmTotal - kmCharge, kmApresDernier: kmApres, ignores: src.length - pts.length };
+}
+// Lieux connus (coordonnées approximatives) pour nommer un arrêt — calcul 100 % local
+const AK_LIEUX = [
+  ["Gare de Mons", 50.4532, 3.9425, 600], ["Gare de Saint-Ghislain", 50.4486, 3.8189, 500], ["Gare de Charleroi-Central", 50.4046, 4.4385, 600],
+  ["Aéroport de Charleroi", 50.4592, 4.4538, 1500], ["Gare de Tournai", 50.6136, 3.3989, 600], ["Gare de Quiévrain", 50.4045, 3.6838, 500],
+  ["Gare d'Ath", 50.6290, 3.7781, 500], ["Gare de La Louvière-Sud", 50.4697, 4.1850, 600], ["Bruxelles-Midi", 50.8357, 4.3363, 700],
+  ["Brussels Airport (Zaventem)", 50.9010, 4.4856, 2000], ["Gare Lille-Europe", 50.6392, 3.0756, 600],
+  ["Boussu", 50.4339, 3.7956, 2500], ["Hornu", 50.4337, 3.8282, 1500], ["Saint-Ghislain", 50.4486, 3.8189, 2500], ["Mons", 50.4542, 3.9523, 3500],
+  ["Dour", 50.3956, 3.7781, 2500], ["Frameries", 50.4067, 3.8925, 2500], ["Quaregnon", 50.4394, 3.8650, 2000], ["Jemappes", 50.4500, 3.8900, 2000],
+  ["Quiévrain", 50.4045, 3.6838, 2000], ["Hensies", 50.4330, 3.6830, 2500], ["Bernissart", 50.4747, 3.6486, 3000], ["Péruwelz", 50.5089, 3.5939, 3000],
+  ["Colfontaine", 50.4100, 3.8500, 2500], ["Tournai", 50.6056, 3.3878, 4000], ["Charleroi", 50.4108, 4.4446, 5000], ["La Louvière", 50.4797, 4.1876, 4000],
+  ["Ath", 50.6292, 3.7783, 3000], ["Valenciennes", 50.3570, 3.5230, 4000]
+];
+function akNomLieu(lat, lon, extra) {
+  const liste = (extra || []).concat(AK_LIEUX);
+  let best = null;
+  for (const [nom, la, lo, r] of liste) {
+    const d = akDistM({ lat, lon }, { lat: la, lon: lo });
+    if (d <= r && (!best || d / r < best.score)) best = { nom, d, score: d / r };
+  }
+  return best ? (best.d < 400 ? best.nom : "près de " + best.nom) : null;
+}
+function akHeure(t) { return new Date(t).toLocaleTimeString("fr-BE", { hour: "2-digit", minute: "2-digit" }); }
+function akDuree(min) { min = Math.round(min); return min >= 60 ? `${Math.floor(min / 60)} h ${String(min % 60).padStart(2, "0")}` : `${min} min`; }
+
+// Positions d'une source (traceur prioritaire si le véhicule en a un, sinon GPS du téléphone) sur [debut, fin]
+async function akChargerPoints(src, debut, fin) {
+  const tout = async (table, cols, filtreCol, filtreVal, colT) => {
+    let pts = [], depuis = 0;
+    while (depuis < 50000) {
+      const { data, error } = await supabase.from(table).select(cols).eq(filtreCol, filtreVal)
+        .gte(colT, debut.toISOString()).lte(colT, fin.toISOString()).order(colT, { ascending: true }).range(depuis, depuis + 999);
+      if (error) throw error;
+      pts = pts.concat(data || []);
+      if (!data || data.length < 1000) break;
+      depuis += 1000;
+    }
+    return pts;
+  };
+  let unit = src.unit_id ? { unit_id: src.unit_id, nom: src.nomTraceur } : null;
+  if (!unit && src.vehicule_id) {
+    try { const { data: tr } = await supabase.from("traceurs").select("unit_id, nom").eq("vehicule_id", src.vehicule_id).limit(1); if (tr && tr[0]) unit = tr[0]; } catch (_) {}
+  }
+  if (unit) {
+    try {
+      const rows = await tout("traceurs_positions", "lat, lon, vitesse, position_at", "unit_id", unit.unit_id, "position_at");
+      if (rows.length >= 2 || !src.chauffeur_id) return { source: "📡 Traceur " + (unit.nom || unit.unit_id), points: rows.map(r => ({ t: new Date(r.position_at).getTime(), lat: r.lat, lon: r.lon })) };
+    } catch (_) { /* repli sur le GPS du téléphone */ }
+  }
+  if (!src.chauffeur_id) return { source: "—", points: [] };
+  const rows = await tout("trajets_gps", "latitude, longitude, precision_m, enregistre_le", "chauffeur_id", src.chauffeur_id, "enregistre_le");
+  return { source: "📱 GPS du téléphone du chauffeur", points: rows.filter(r => r.precision_m == null || r.precision_m <= 100).map(r => ({ t: new Date(r.enregistre_le).getTime(), lat: r.latitude, lon: r.longitude })) };
+}
+
+// Bouton de la feuille de route → ouvre l'onglet carte, pré-rempli sur ce chauffeur / ce jour / ces heures
+function ouvrirArretsKmFA(feuille) {
+  const nav = document.querySelector('nav button[data-onglet="carte"]');
+  if (nav) nav.click();
+  window.__cpAkPrefill = feuille;
+  setTimeout(() => cpAkOuvrir(feuille), 400);
+}
+
+// ================== 🗺️ CARTE CHAUFFEURS — couche « plan » (courses), états, outils ==================
+// Routage BRANCHABLE : routeEtapes(points) → { legs:[{km, minutes, coords}], estimation, fournisseur }.
+// Aujourd'hui : lignes droites, 40 km/h en ville (« ≈ estimation »). Pour brancher un vrai fournisseur
+// (OpenRouteService, clé dans parametres_admin ou via une fonction edge), définir window.ROUTAGE_FOURNISSEUR =
+// async (points) => ({ legs:[…], estimation:false, fournisseur:"ORS" }) — l'interface ne change pas.
+const CP_VITESSE_URBAINE = 40;
+async function routeEtapes(points) {
+  const pts = (points || []).filter(p => p && isFinite(p.lat) && isFinite(p.lon));
+  if (pts.length < 2) return { legs: [], estimation: true, fournisseur: "aucun" };
+  if (typeof window.ROUTAGE_FOURNISSEUR === "function") {
+    try { const r = await window.ROUTAGE_FOURNISSEUR(pts); if (r && Array.isArray(r.legs) && r.legs.length === pts.length - 1) return r; } catch (_) { /* repli ligne droite */ }
+  }
+  const legs = [];
+  for (let i = 1; i < pts.length; i++) {
+    const km = akDistM(pts[i - 1], pts[i]) / 1000;
+    legs.push({ km, minutes: km / CP_VITESSE_URBAINE * 60, coords: [[pts[i - 1].lat, pts[i - 1].lon], [pts[i].lat, pts[i].lon]] });
+  }
+  return { legs, estimation: true, fournisseur: "ligne droite" };
+}
+// Fournisseur réel : fonction edge « itineraire » (ORS côté serveur, repli estimation). Cache client 60 s.
+const cpRouteCache = new Map();
+window.ROUTAGE_FOURNISSEUR = async function (pts) {
+  const points = pts.map(p => [Number(p.lat), Number(p.lon)]).slice(0, 6);
+  if (points.length !== pts.length) return null;
+  const cle = points.map(p => p[0].toFixed(4) + "," + p[1].toFixed(4)).join(";");
+  const c = cpRouteCache.get(cle);
+  if (c && Date.now() - c.t < 60000) return c.v;
+  if (cpRouteCache.size > 200) cpRouteCache.clear();
+  const prom = (async () => {
+    const { data, error } = await supabase.functions.invoke("itineraire", { body: { points } });
+    if (error || !data || !Array.isArray(data.legs) || data.legs.length !== points.length - 1) return null;
+    const geo = Array.isArray(data.geometry) ? data.geometry.filter(g => Array.isArray(g) && isFinite(g[0]) && isFinite(g[1])) : [];
+    // Découpe la géométrie par étape (point le plus proche de chaque étape intermédiaire)
+    const coupes = [0]; let deb = 0;
+    for (let k = 1; k < points.length - 1; k++) {
+      let best = deb, bd = Infinity;
+      for (let j = deb; j < geo.length; j++) { const d = (geo[j][0] - points[k][0]) ** 2 + (geo[j][1] - points[k][1]) ** 2; if (d < bd) { bd = d; best = j; } }
+      coupes.push(best); deb = best;
+    }
+    coupes.push(Math.max(0, geo.length - 1));
+    const legs = data.legs.map((l, k) => {
+      let coords = geo.length >= 2 ? geo.slice(coupes[k], coupes[k + 1] + 1) : [];
+      if (coords.length < 2) coords = [points[k], points[k + 1]];
+      return { km: Number(l.km) || 0, minutes: Number(l.min) || 0, coords };
+    });
+    return { legs, estimation: data.estimation === true, fournisseur: data.estimation === true ? "estimation serveur" : "ORS" };
+  })().catch(() => null);
+  cpRouteCache.set(cle, { t: Date.now(), v: prom });
+  const v = await prom;
+  if (!v) cpRouteCache.delete(cle);
+  return v;
+};
+
+const CP_ETATS = {
+  course: { lib: "🟢 En course", fond: "#1f8a4c", ordre: 0 },
+  approche: { lib: "🟠 En approche", fond: "#d97706", ordre: 1 },
+  libre: { lib: "🔵 Libre", fond: "#2563eb", ordre: 2 },
+  arrete: { lib: "⏸️ Arrêté", fond: "#55595f", ordre: 3 },
+  horsligne: { lib: "⚪ Hors ligne", fond: "#9a9a9a", ordre: 4 }
+};
+window.cpInfos = {};      // chauffeur_id → { etat, courant, rue, suivante, vehicule, arret, faites, plan, p }
+const cpOuverts = new Set();   // fiches dépliées dans la liste (courses faites aujourd'hui)
+let cpCouchePlan = null, cpLieuxGuide = null;
+function cpPrenom(n) { return String(n || "").trim().split(/\s+/)[0] || "client"; }
+function cpFmtMin(m) { m = Math.max(0, Math.round(m)); return m >= 60 ? `${Math.floor(m / 60)} h ${String(m % 60).padStart(2, "0")}` : `${m} min`; }
+// "HH:MM" d'une ligne de feuille → ms (jour de service ; heure < début − 2 h = après minuit)
+function cpHeureMs(jour, h, mDebut) {
+  let m = frMinutes(h); if (m === null) return null;
+  if (mDebut !== null && m < mDebut - 120) m += 1440;
+  return new Date(jour + "T00:00:00").getTime() + m * 60000;
+}
+async function cpPreparer(positions) {
+  const ids = (positions || []).map(p => p.chauffeur_id);
+  window.cpInfos = {};
+  if (!ids.length) return;
+  const maintenant = Date.now(), jour = dateLocaleISO();
+  if (!cpLieuxGuide) {
+    try { const { data } = await supabase.from("guide_lieux").select("*").eq("actif", true);
+      cpLieuxGuide = (data || []).filter(l => l.lat != null && l.lon != null).map(l => [l.nom, Number(l.lat), Number(l.lon), 150]); } catch (_) { cpLieuxGuide = []; }
+  }
+  const [rc, rf, rg] = await Promise.all([
+    supabase.from("courses").select("id, chauffeur_id, vehicule_id, client_nom, adresse_depart, adresse_arrivee, date_heure, statut, origine, sans_acompte_autorise, acompte_paye, paiement_exige, paiement_choisi, prix, surprime, acompte_montant, paye_en_ligne_montant")
+      .in("chauffeur_id", ids).in("statut", ["assignee", "confirmee", "en_cours"])
+      .gte("date_heure", new Date(maintenant - 6 * 3600e3).toISOString()).lte("date_heure", new Date(maintenant + 24 * 3600e3).toISOString())
+      .order("date_heure", { ascending: true }),
+    supabase.from("feuilles_route").select("id, chauffeur_id, vehicule_id, date_service, heure_debut, created_at").in("chauffeur_id", ids).eq("date_service", jour).order("created_at", { ascending: false }),
+    // Dernière heure de GPS : sert à savoir depuis quand un chauffeur est arrêté
+    supabase.from("trajets_gps").select("chauffeur_id, latitude, longitude, enregistre_le").in("chauffeur_id", ids)
+      .gte("enregistre_le", new Date(maintenant - 3600e3).toISOString()).order("enregistre_le", { ascending: true }).limit(5000)
+  ]);
+  const courses = (rc.data || []).filter(estReservationReelle);
+  const feuilles = rf.data || [];
+  let lignes = [];
+  if (feuilles.length) {
+    const { data } = await supabase.from("lignes_feuille_route")
+      .select("id, feuille_route_id, embarquement_heure, debarquement_heure, embarquement_lieu, debarquement_lieu")
+      .in("feuille_route_id", feuilles.map(f => f.id));
+    lignes = data || [];
+  }
+  for (const p of positions) {
+    const id = p.chauffeur_id;
+    const mesFeuilles = feuilles.filter(f => f.chauffeur_id === id);
+    const mesLignes = lignes.filter(l => mesFeuilles.some(f => f.id === l.feuille_route_id)).map(l => {
+      const f = mesFeuilles.find(x => x.id === l.feuille_route_id);
+      const mD = frMinutes(f.heure_debut);
+      return Object.assign({}, l, { tEmb: cpHeureMs(jour, l.embarquement_heure, mD), tDeb: cpHeureMs(jour, l.debarquement_heure, mD) });
+    });
+    // Course « de rue » (prise à la gare…) : embarquement noté, débarquement pas encore
+    const rue = mesLignes.filter(l => l.tEmb && !l.tDeb && l.tEmb <= maintenant + 5 * 60000 && maintenant - l.tEmb < 4 * 3600e3)
+      .sort((a, b) => b.tEmb - a.tEmb)[0] || null;
+    const faites = mesLignes.filter(l => l.tEmb && l.tDeb).map(l => ({ de: l.tEmb, a: l.tDeb < l.tEmb ? l.tDeb + 86400e3 : l.tDeb, depart: l.embarquement_lieu, arrivee: l.debarquement_lieu }))
+      .sort((a, b) => a.de - b.de);
+    const siennes = courses.filter(c => c.chauffeur_id === id);
+    const courant = siennes.find(c => c.statut === "en_cours")
+      || (rue ? null : siennes.find(c => { const m = (new Date(c.date_heure).getTime() - maintenant) / 60000; return m <= 60 && m >= -45; })) || null;
+    const suivante = siennes.find(c => c !== courant && c.statut !== "en_cours" && new Date(c.date_heure).getTime() >= (courant ? new Date(courant.date_heure).getTime() : maintenant - 45 * 60000)) || null;
+    const vid = (courant && courant.vehicule_id) || (mesFeuilles[0] && mesFeuilles[0].vehicule_id) || null;
+    const veh = vid ? (vehiculesCache || []).find(v => v.id === vid) : null;
+    // Arrêt en cours : détection sur la dernière heure de positions
+    let arret = null;
+    const pts = (rg.data || []).filter(g => g.chauffeur_id === id).map(g => ({ t: new Date(g.enregistre_le).getTime(), lat: g.latitude, lon: g.longitude }));
+    if (pts.length >= 2) {
+      const r = akDetecter(pts, { rayonM: 80, minArretMin: 3 });
+      const dernier = r.arrets[r.arrets.length - 1], finPts = r.points[r.points.length - 1];
+      if (dernier && finPts && finPts.t - dernier.fin < 2 * 60000 && (p.vitesse_kmh == null || p.vitesse_kmh < 8))
+        arret = { depuis: dernier.debut, lieu: akNomLieu(dernier.lat, dernier.lon, cpLieuxGuide) };
+    }
+    const ageMin = p.updated_at ? (maintenant - new Date(p.updated_at).getTime()) / 60000 : 9999;
+    let etat;
+    if ((courant && courant.statut === "en_cours") || rue) etat = "course";
+    else if (courant) etat = "approche";
+    else if (ageMin > 10) etat = "horsligne";
+    else if (arret) etat = "arrete";
+    else etat = "libre";
+    // Début de la course en cours : ligne de feuille ouverte, sinon heure prévue
+    const debutCourse = rue ? rue.tEmb : (courant && courant.statut === "en_cours" ? new Date(courant.date_heure).getTime() : null);
+    window.cpInfos[id] = { etat, courant, rue, debutCourse, suivante, arret, faites, ageMin, vehicule: veh ? (veh.nom + (veh.plaque ? " (" + veh.plaque + ")" : "")) : "", p };
+  }
+}
+// Phrase d'état détaillée
+function cpTexteEtat(i) {
+  const pl = i.plan;
+  if (i.etat === "course") {
+    const dest = i.rue ? (i.rue.debarquement_lieu || "") : (i.courant ? i.courant.adresse_arrivee : "");
+    const depuis = i.debutCourse ? ` depuis ${cpFmtMin((Date.now() - i.debutCourse) / 60000)}` : "";
+    const eta = pl && pl.dest ? `, arrivée ≈ ${cpFmtMin(pl.dest.min)}` : "";
+    return `🟢 en course${depuis}${dest ? " → " + esc(dest) : " (destination pas encore notée)"}${eta}${i.rue ? " · course de rue" : ""}`;
+  }
+  if (i.etat === "approche") return `🟠 en approche du client${pl && pl.legs[0] ? ` (${cpFmtMin(pl.legs[0].min)})` : ""}`;
+  if (i.etat === "arrete") return `⏸️ arrêté depuis ${cpFmtMin((Date.now() - i.arret.depuis) / 60000)}${i.arret.lieu ? " — " + esc(i.arret.lieu) : ""}${i.p.disponible ? " · disponible" : ""}`;
+  if (i.etat === "horsligne") return `⚪ hors ligne depuis ${cpFmtMin(i.ageMin)}`;
+  return "🔵 libre";
+}
+function cpPopupExtra(p) {
+  const i = window.cpInfos[p.chauffeur_id];
+  if (!i) return "";
+  const h = d => new Date(d).toLocaleTimeString("fr-BE", { hour: "2-digit", minute: "2-digit" });
+  return `<div style="margin-top:6px; border-top:1px solid #eee; padding-top:6px; font-size:.82rem;">
+    <span style="display:inline-block; background:${CP_ETATS[i.etat].fond}; color:#fff; border-radius:999px; padding:1px 8px; font-weight:700;">${CP_ETATS[i.etat].lib}</span><br>
+    ${i.vehicule ? "🚗 " + esc(i.vehicule) + "<br>" : ""}
+    💨 ${p.vitesse_kmh != null ? Math.round(p.vitesse_kmh) + " km/h" : "vitesse —"} · 🕐 ${esc(ageMiseAJour(p.updated_at))}<br>
+    ${i.courant ? `<b>Course ${h(i.courant.date_heure)}</b> · ${esc(cpPrenom(i.courant.client_nom))}<br>🟢 ${esc(i.courant.adresse_depart || "?")}<br>🏁 ${esc(i.courant.adresse_arrivee || "?")}<br>` : ""}
+    ${i.rue ? `<b>Course de rue</b> depuis ${h(i.rue.tEmb)}${i.rue.embarquement_lieu ? " · de " + esc(i.rue.embarquement_lieu) : ""}<br>🏁 ${esc(i.rue.debarquement_lieu || "destination pas encore notée")}<br>` : ""}
+    ${i.suivante ? `🔜 Suivante ${h(i.suivante.date_heure)} · ${esc(cpPrenom(i.suivante.client_nom))} · ${esc(i.suivante.adresse_depart || "?")}` : "🔜 Aucune course suivante"}</div>`;
+}
+async function cpDessinerPlan() {
+  if (!carteLeaflet) return;
+  if (!cpCouchePlan) cpCouchePlan = L.layerGroup().addTo(carteLeaflet);
+  const nouvelle = L.layerGroup();
+  const epingle = (txt, f) => L.divIcon({ className: "", iconSize: [0, 0], html: `<div style="transform:translate(-50%,-50%); background:${f}; color:#fff; font-weight:800; font-size:11px; padding:3px 7px; border-radius:999px; border:2px solid #fff; box-shadow:0 1px 5px rgba(0,0,0,.4); white-space:nowrap;">${txt}</div>` });
+  for (const [id, i] of Object.entries(window.cpInfos)) {
+    if (i.p.mode_prive || (!i.courant && !i.rue)) continue;
+    const c = i.courant;
+    const adrDest = i.rue ? i.rue.debarquement_lieu : c.adresse_arrivee;
+    const [pick, dest, proch] = await Promise.all([
+      (!i.rue && c.statut !== "en_cours") ? geocoderAdresse(c.adresse_depart) : null,
+      adrDest ? geocoderAdresse(adrDest) : null,
+      i.suivante ? geocoderAdresse(i.suivante.adresse_depart) : null
+    ]);
+    const etapes = [{ lat: i.p.latitude, lon: i.p.longitude, lib: "chauffeur" }];
+    if (pick) etapes.push(Object.assign({ lib: "🟢 Client" }, pick));
+    if (dest) etapes.push(Object.assign({ lib: "🏁 Dépose" }, dest));
+    const iDest = dest ? etapes.length - 1 : null;
+    if (proch) etapes.push(Object.assign({ lib: "🔜 Client suivant" }, proch));
+    const r = await routeEtapes(etapes);
+    if (!window.cpInfos[id]) continue;
+    r.legs.forEach((l, k) => L.polyline(l.coords, { color: etapes[k + 1].lib.startsWith("🔜") ? "#7a4fb3" : (etapes[k + 1].lib.startsWith("🟢") ? "#d97706" : "#1f8a4c"), weight: 3, opacity: .85, dashArray: "7 7" }).addTo(nouvelle));
+    const prenom = c ? cpPrenom(c.client_nom) : "client";
+    if (pick) L.marker([pick.lat, pick.lon], { icon: epingle("🟢 " + esc(prenom), "#d97706") }).addTo(nouvelle);
+    if (dest) L.marker([dest.lat, dest.lon], { icon: epingle("🏁 " + esc(String(adrDest).slice(0, 28)), "#111") }).addTo(nouvelle);
+    if (proch) L.marker([proch.lat, proch.lon], { icon: epingle("🔜 " + new Date(i.suivante.date_heure).toLocaleTimeString("fr-BE", { hour: "2-digit", minute: "2-digit" }), "#7a4fb3") }).addTo(nouvelle);
+    const somme = n => r.legs.slice(0, n).reduce((t, l) => ({ km: t.km + l.km, min: t.min + l.minutes }), { km: 0, min: 0 });
+    i.plan = { estimation: r.estimation, legs: r.legs.map((l, k) => ({ lib: etapes[k + 1].lib, km: l.km, min: l.minutes })),
+      dest: iDest !== null ? somme(iDest) : null, suiv: proch ? somme(r.legs.length) : null };
+  }
+  carteLeaflet.removeLayer(cpCouchePlan);
+  cpCouchePlan = nouvelle.addTo(carteLeaflet);
+  cpListeStatuts();
+}
+function cpChipsPlan(i) {
+  if (!i.plan || !i.plan.legs.length) return "";
+  const chip = (txt, f) => `<span class="cp-chip" style="border-color:${f}; color:${f};">${txt}</span>`;
+  return `<div style="display:flex; flex-wrap:wrap; gap:4px; margin-top:4px;">
+    ${i.plan.legs.map(l => chip(`${esc(l.lib)} ${l.km.toFixed(1)} km · ${cpFmtMin(l.min)}`, "#555")).join("")}
+    ${i.plan.dest ? chip(`🏁 jusqu'à la dépose ${i.plan.dest.km.toFixed(1)} km · ${cpFmtMin(i.plan.dest.min)}`, "#1f8a4c") : ""}
+    ${i.plan.suiv ? chip(`🔜 jusqu'au client suivant ${i.plan.suiv.km.toFixed(1)} km · ${cpFmtMin(i.plan.suiv.min)}`, "#7a4fb3") : ""}
+    ${i.plan.estimation ? `<span style="color:#8a5a00; font-size:.72rem;">≈ estimation</span>` : ""}</div>`;
+}
+function cpCoursesFaites(i) {
+  const h = t => new Date(t).toLocaleTimeString("fr-BE", { hour: "2-digit", minute: "2-digit" });
+  if (!i.faites.length) return `<div class="cp-faites">Aucune course terminée aujourd'hui sur la feuille de route.</div>`;
+  const total = i.faites.reduce((t, f) => t + (f.a - f.de) / 60000, 0);
+  return `<div class="cp-faites"><b>Courses faites aujourd'hui (${i.faites.length}, ${cpFmtMin(total)} en charge)</b>
+    ${i.faites.map((f, k) => `<div>${k + 1}. ${h(f.de)} → ${h(f.a)} · <b>${cpFmtMin((f.a - f.de) / 60000)}</b>${f.depart || f.arrivee ? ` · ${esc(f.depart || "?")} → ${esc(f.arrivee || "?")}` : ""}</div>`).join("")}</div>`;
+}
+function cpListeStatuts() {
+  const box = document.getElementById("cp-statuts");
+  if (!box) return;
+  const liste = Object.entries(window.cpInfos).filter(([, i]) => !i.p.mode_prive)
+    .sort((a, b) => CP_ETATS[a[1].etat].ordre - CP_ETATS[b[1].etat].ordre || String(a[1].p.profils?.nom || "").localeCompare(String(b[1].p.profils?.nom || "")));
+  box.innerHTML = `<div style="font-weight:800; margin-bottom:6px;">Chauffeurs par état <span style="font-weight:400; color:var(--gris); font-size:.75rem;">· touche un nom pour ses courses du jour</span></div>` + (liste.map(([id, i]) => `
+    <div class="cp-ligne" data-ch="${esc(id)}" style="border-left:4px solid ${CP_ETATS[i.etat].fond};">
+      <div><b>${esc(i.p.profils?.nom || "Chauffeur")}</b>${i.vehicule ? ` <span style="color:#666; font-size:.78rem;">· ${esc(i.vehicule)}</span>` : ""}</div>
+      <div style="font-size:.82rem;">${cpTexteEtat(i)}</div>
+      ${cpChipsPlan(i)}
+      ${cpOuverts.has(id) ? cpCoursesFaites(i) : ""}
+    </div>`).join("") || `<div style="color:var(--gris);">Aucun chauffeur visible.</div>`);
+  box.querySelectorAll(".cp-ligne").forEach(el => el.addEventListener("click", () => {
+    const id = el.dataset.ch;
+    if (cpOuverts.has(id)) cpOuverts.delete(id); else cpOuverts.add(id);
+    cpListeStatuts();
+    const m = marqueurs[id];
+    if (cpOuverts.has(id) && m && carteLeaflet) { carteLeaflet.setView(m.getLatLng(), Math.max(carteLeaflet.getZoom(), 14)); m.openPopup(); }
+  }));
+}
+
+// ---------- Outils : plein écran, 📏 mesurer, 🛑 arrêts & km ----------
+let cpMesure = null;
+function cpOutilsCarte() {
+  const ctl = L.control({ position: "topleft" });
+  ctl.onAdd = () => {
+    const box = L.DomUtil.create("div", "cp-outils");
+    box.innerHTML = `<button data-o="plein">⛶ Plein écran</button><button data-o="mesure">📏 Mesurer</button><button data-o="ak">🛑 Arrêts &amp; km</button>`;
+    L.DomEvent.disableClickPropagation(box);
+    box.querySelector('[data-o="plein"]').addEventListener("click", e => {
+      const sec = document.getElementById("section-carte");
+      const on = sec.classList.toggle("cp-plein");
+      e.currentTarget.textContent = on ? "✕ Quitter plein écran" : "⛶ Plein écran";
+      setTimeout(() => carteLeaflet.invalidateSize(), 150);
+    });
+    box.querySelector('[data-o="mesure"]').addEventListener("click", e => cpBasculerMesure(e.currentTarget));
+    box.querySelector('[data-o="ak"]').addEventListener("click", () => cpAkOuvrir(null));
+    return box;
+  };
+  ctl.addTo(carteLeaflet);
+}
+function cpBasculerMesure(btn) {
+  if (cpMesure) {
+    carteLeaflet.off("click", cpMesure.clic); carteLeaflet.removeLayer(cpMesure.couche); cpMesure = null;
+    btn.textContent = "📏 Mesurer"; btn.classList.remove("actif"); carteLeaflet.getContainer().style.cursor = ""; return;
+  }
+  const couche = L.layerGroup().addTo(carteLeaflet);
+  const pts = [], ligne = L.polyline([], { color: "#1d4ed8", weight: 3, dashArray: "4 6" }).addTo(couche);
+  const clic = e => {
+    pts.push({ lat: e.latlng.lat, lon: e.latlng.lng });
+    ligne.addLatLng(e.latlng);
+    let km = 0; for (let i = 1; i < pts.length; i++) km += akDistM(pts[i - 1], pts[i]) / 1000;
+    L.circleMarker(e.latlng, { radius: 5, color: "#1d4ed8", fillColor: "#fff", fillOpacity: 1, weight: 2 }).addTo(couche)
+      .bindTooltip(pts.length === 1 ? "Départ" : km.toFixed(2).replace(".", ",") + " km", { permanent: true, direction: "top", offset: [0, -6] });
+  };
+  cpMesure = { couche, clic };
+  carteLeaflet.on("click", clic);
+  carteLeaflet.getContainer().style.cursor = "crosshair";
+  btn.textContent = "📏 Arrêter la mesure"; btn.classList.add("actif");
+}
+
+let cpAkCouche = null, cpAkCache = null;
+async function cpAkOuvrir(feuille) {
+  const box = document.getElementById("cp-ak");
+  if (!box) return;
+  box.style.display = "block";
+  if (!box.dataset.pret) {
+    box.dataset.pret = "1";
+    const [rp, rt] = await Promise.all([
+      supabase.from("profils").select("id, nom, role").in("role", ["chauffeur", "partenaire"]).order("nom"),
+      supabase.from("traceurs").select("unit_id, nom, vehicule_id").order("nom")
+    ]);
+    box.innerHTML = `<div style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
+        <h3 style="margin:0;">🛑 Arrêts &amp; km</h3><button class="cp-ak-fermer secondaire" style="width:auto; padding:4px 10px;">✕</button></div>
+      <div class="cp-ak-form">
+        <label>Chauffeur / traceur<select class="cp-ak-src">
+          <optgroup label="Chauffeurs (traceur de la voiture si associé, sinon GPS du téléphone)">${(rp.data || []).map(c => `<option value="c:${esc(c.id)}">${esc(c.nom || "Chauffeur")}</option>`).join("")}</optgroup>
+          <optgroup label="Traceurs">${(rt.data || []).map(t => `<option value="t:${esc(String(t.unit_id))}" data-veh="${esc(t.vehicule_id || "")}" data-nom="${esc(t.nom || "")}">📡 ${esc(t.nom || String(t.unit_id))}</option>`).join("")}</optgroup>
+        </select></label>
+        <label>Date<input type="date" class="cp-ak-date"></label>
+        <label>De<input type="time" class="cp-ak-de" value="00:00"></label>
+        <label>À<input type="time" class="cp-ak-a" value="23:59"></label>
+        <label>Rayon (m)<input type="number" class="cp-ak-rayon" value="80" min="20" max="500"></label>
+        <label>Durée min (min)<input type="number" class="cp-ak-min" value="3" min="1" max="120"></label>
+        <button class="cp-ak-calc">Calculer</button>
+      </div>
+      <div class="cp-ak-resume" style="margin-top:8px; font-size:.9rem;"></div>
+      <div class="cp-ak-liste" style="margin-top:6px; font-size:.85rem; max-height:50vh; overflow-y:auto;"></div>`;
+    box.querySelector(".cp-ak-date").value = dateLocaleISO();
+    box.querySelector(".cp-ak-fermer").addEventListener("click", () => { box.style.display = "none"; if (cpAkCouche) { carteLeaflet.removeLayer(cpAkCouche); cpAkCouche = null; } });
+    box.querySelector(".cp-ak-calc").addEventListener("click", () => cpAkCalculer(null));
+  }
+  if (feuille) {
+    const sel = box.querySelector(".cp-ak-src");
+    if (feuille.chauffeur_id && ![...sel.options].some(o => o.value === "c:" + feuille.chauffeur_id))
+      sel.insertAdjacentHTML("afterbegin", `<option value="c:${esc(feuille.chauffeur_id)}">${esc(feuille.nom_chauffeur_affiche || feuille.profils?.nom || "Chauffeur")}</option>`);
+    sel.value = "c:" + feuille.chauffeur_id;
+    box.querySelector(".cp-ak-date").value = feuille.date_service || dateLocaleISO();
+    const hh = h => h ? String(h).slice(0, 5) : "";
+    box.querySelector(".cp-ak-de").value = hh(feuille.heure_debut) || "00:00";
+    box.querySelector(".cp-ak-a").value = hh(feuille.heure_fin) || "23:59";
+    cpAkCalculer(feuille);
+  }
+  box.scrollIntoView({ behavior: "smooth", block: "nearest" });
+}
+async function cpAkCalculer(feuilleDonnee) {
+  const box = document.getElementById("cp-ak");
+  const res = box.querySelector(".cp-ak-resume"), liste = box.querySelector(".cp-ak-liste");
+  const optSrc = box.querySelector(".cp-ak-src").selectedOptions[0];
+  if (!optSrc) { res.textContent = "Choisis un chauffeur ou un traceur."; return; }
+  const [typ, val] = optSrc.value.split(/:(.*)/s);
+  const jour = box.querySelector(".cp-ak-date").value || dateLocaleISO();
+  const base = new Date(jour + "T00:00:00").getTime();
+  const mDe = minutesDepuisHeure(box.querySelector(".cp-ak-de").value || "00:00") ?? 0;
+  let mA = minutesDepuisHeure(box.querySelector(".cp-ak-a").value || "23:59") ?? 1439;
+  if (mA <= mDe) mA += 1440;   // service après minuit
+  const debut = new Date(base + mDe * 60000), fin = new Date(base + mA * 60000);
+  res.textContent = "Chargement…"; liste.innerHTML = "";
+  // Feuille de route du jour (pour l'index km et les courses en charge)
+  let feuille = feuilleDonnee, lignes = [];
+  try {
+    if (!feuille) {
+      let q = supabase.from("feuilles_route").select("id, chauffeur_id, vehicule_id, date_service, heure_debut, heure_fin, index_km_debut, index_km_fin").eq("date_service", jour);
+      q = typ === "c" ? q.eq("chauffeur_id", val) : (optSrc.dataset.veh ? q.eq("vehicule_id", optSrc.dataset.veh) : null);
+      if (q) { const { data } = await q.limit(1); feuille = (data || [])[0] || null; }
+    }
+    if (feuille && feuille.id) {
+      const { data } = await supabase.from("lignes_feuille_route").select("embarquement_heure, debarquement_heure").eq("feuille_route_id", feuille.id);
+      lignes = data || [];
+    }
+  } catch (_) {}
+  const src = typ === "c" ? { chauffeur_id: val, vehicule_id: feuille && feuille.vehicule_id } : { unit_id: Number(val), nomTraceur: optSrc.dataset.nom };
+  let donnees;
+  try { donnees = await akChargerPoints(src, debut, fin); } catch (e) { res.textContent = "Erreur : " + (e.message || e); return; }
+  const courses = lignes.map(l => {
+    let e = frMinutes(l.embarquement_heure), d = frMinutes(l.debarquement_heure);
+    if (e === null || d === null) return null;
+    if (e < mDe - 120) e += 1440; while (d < e) d += 1440;
+    return { debut: base + e * 60000, fin: base + d * 60000 };
+  }).filter(Boolean);
+  const r = akDetecter(donnees.points, { rayonM: Number(box.querySelector(".cp-ak-rayon").value) || 80, minArretMin: Number(box.querySelector(".cp-ak-min").value) || 3, courses });
+  if (cpAkCouche) { carteLeaflet.removeLayer(cpAkCouche); cpAkCouche = null; }
+  if (r.points.length < 2) { res.innerHTML = `Aucune position enregistrée sur ce créneau (${esc(donnees.source)}).`; return; }
+  const kmD = feuille ? frNum(feuille.index_km_debut) : null, kmF = feuille ? frNum(feuille.index_km_fin) : null;
+  const kmIndex = (kmD !== null && kmF !== null) ? kmF - kmD : null;
+  const diff = kmIndex !== null ? r.kmTotal - kmIndex : null;
+  const ambre = "background:#fff4dc; color:#8a5a00; border:1px solid #e8c77a; border-radius:6px; padding:1px 6px; font-weight:800;";
+  res.innerHTML = `<div>Source : <b>${esc(donnees.source)}</b> · ${r.points.length} positions${r.ignores ? ` · ${r.ignores} sauts GPS ignorés` : ""}</div>
+    <div>🚗 <b>${r.kmTotal.toFixed(1)} km</b> GPS · en charge <b>${r.kmCharge.toFixed(1)}</b> · à vide <b>${r.kmVide.toFixed(1)}</b>${courses.length ? "" : " <span style='color:#888;'>(aucune course avec heures sur la feuille)</span>"}</div>
+    <div>📋 Index compteur de la feuille : ${kmIndex !== null ? `<b>${kmIndex.toFixed(0)} km</b>` : "—"}
+      ${diff !== null ? ` · <span style="${Math.abs(diff) > Math.max(3, kmIndex * 0.05) ? ambre : ""}">écart ${diff >= 0 ? "+" : ""}${diff.toFixed(1)} km</span>` : ""}</div>
+    <div>🛑 <b>${r.arrets.length}</b> arrêt(s), au total <b>${akDuree(r.arrets.reduce((t, x) => t + x.minutes, 0))}</b></div>`;
+  let lieuxGuide = [];
+  try {
+    const { data } = await supabase.from("guide_lieux").select("*").eq("actif", true);
+    lieuxGuide = (data || []).filter(l => l.lat != null && l.lon != null).map(l => [l.nom, Number(l.lat), Number(l.lon), 150]);
+  } catch (_) {}
+  const lien = (la, lo) => `<a href="https://www.openstreetmap.org/?mlat=${la.toFixed(5)}&mlon=${lo.toFixed(5)}#map=17/${la.toFixed(5)}/${lo.toFixed(5)}" target="_blank" rel="noopener">Voir sur la carte</a>`;
+  const tl = [];
+  r.segments.forEach(s => tl.push({ t: s.debut, html: `<div class="cp-ak-seg">🚗 ${akHeure(s.debut)} → ${akHeure(s.fin)} · ${akDuree((s.fin - s.debut) / 60000)} · <b>${s.km.toFixed(1)} km</b></div>` }));
+  r.arrets.forEach((x, k) => {
+    x.nom = akNomLieu(x.lat, x.lon, lieuxGuide);
+    tl.push({ t: x.debut, html: `<div class="cp-ak-arret" data-k="${k}"><b>🛑 ${k + 1}.</b> ${akHeure(x.debut)} → ${akHeure(x.fin)} · <b>${akDuree(x.minutes)}</b><br>
+      📍 ${x.nom ? esc(x.nom) + " · " : `${x.lat.toFixed(5)}, ${x.lon.toFixed(5)} · `}${lien(x.lat, x.lon)}
+      <div style="color:#666; font-size:.8rem;">${x.kmDepuisPrec.toFixed(1)} km depuis ${k ? "l'arrêt précédent" : "le début"}</div></div>` });
+  });
+  tl.sort((a, b) => a.t - b.t);
+  liste.innerHTML = tl.map(x => x.html).join("") || "Aucun arrêt détecté.";
+  cpAkCouche = L.layerGroup().addTo(carteLeaflet);
+  const pas = Math.max(1, Math.ceil(r.points.length / 3000));   // sous-échantillonnage pour l'affichage
+  const ligne = L.polyline(r.points.filter((p, k) => k % pas === 0 || k === r.points.length - 1).map(p => [p.lat, p.lon]), { color: "#c8102e", weight: 4, opacity: .85 }).addTo(cpAkCouche);
+  const pastille = (txt, f) => L.divIcon({ className: "", iconSize: [0, 0], html: `<div style="transform:translate(-50%,-50%); background:${f}; color:#fff; font-weight:800; font-size:11px; padding:3px 7px; border-radius:999px; border:2px solid #fff; box-shadow:0 1px 5px rgba(0,0,0,.4); white-space:nowrap;">${txt}</div>` });
+  const p0 = r.points[0], pN = r.points[r.points.length - 1];
+  L.marker([p0.lat, p0.lon], { icon: pastille("Départ " + akHeure(p0.t), "#1f8a4c") }).addTo(cpAkCouche);
+  L.marker([pN.lat, pN.lon], { icon: pastille("Fin " + akHeure(pN.t), "#111") }).addTo(cpAkCouche);
+  const mk = r.arrets.map((x, k) => L.marker([x.lat, x.lon], { icon: pastille(String(k + 1), "#d97706"), zIndexOffset: 800 }).addTo(cpAkCouche)
+    .bindPopup(`<b>Arrêt ${k + 1}</b><br>${akHeure(x.debut)} → ${akHeure(x.fin)} (${akDuree(x.minutes)})${x.nom ? "<br>" + esc(x.nom) : ""}<br>${x.kmDepuisPrec.toFixed(1)} km depuis le précédent`));
+  liste.querySelectorAll(".cp-ak-arret").forEach(el => el.addEventListener("click", ev => {
+    if (ev.target.tagName === "A") return;
+    const m = mk[Number(el.dataset.k)]; carteLeaflet.setView(m.getLatLng(), 16); m.openPopup();
+  }));
+  carteLeaflet.fitBounds(ligne.getBounds(), { padding: [30, 30] });
 }
 
 // GPS du chauffeur pour la feuille → fonction km(minDebut, minFin) (minutes depuis minuit du jour de service)
@@ -12012,6 +12574,7 @@ function construireFeuilleAdmin(feuille, lignes, dateChoisie, chauffeur, numeroF
         <button class="btn-imprimer-fa">🖨️ Imprimer / PDF</button>
         <button class="btn-remarque-fa" style="background:#f2f2f0; color:#222; border:1px solid #9a9a98;">📝 Remarque de l'exploitant${feuille.note_exploitant ? " ✓" : ""}</button>
         <button class="btn-verif-feuille-fa" style="background:#eef3f8; color:#2f4f6f; border:1px solid #b9cadb;">🔍 Vérifier la feuille</button>
+        <button class="btn-arrets-km-fa" style="background:#fff8e6; color:#7a5200; border:1px solid #e8c77a;">🛑 Arrêts &amp; km</button>
         <button class="btn-identite-fa" style="background:#fff6e0; color:#8a5a00; border:1px solid #e8c77a;">✏️ Modifier l'identité</button>
         <button class="btn-supprimer-feuille-fa" style="background:#fff; color:var(--rouge); border:1px solid var(--rouge);">🗑️ Supprimer la feuille</button>
       </div>
@@ -12064,6 +12627,7 @@ function construireFeuilleAdmin(feuille, lignes, dateChoisie, chauffeur, numeroF
   entete.querySelector(".btn-identite-fa").addEventListener("click", () => ouvrirEditionIdentiteFeuille(feuille, chauffeur));
   entete.querySelector(".btn-remarque-fa").addEventListener("click", () => ouvrirRemarqueExploitantFA(feuille));
   entete.querySelector(".btn-verif-feuille-fa").addEventListener("click", (e) => { e.stopPropagation(); ouvrirVerificationFeuilleFA(feuille); });
+  entete.querySelector(".btn-arrets-km-fa").addEventListener("click", (e) => { e.stopPropagation(); ouvrirArretsKmFA(feuille); });
   entete.querySelector(".btn-supprimer-feuille-fa").addEventListener("click", async () => {
     const nom = feuille.profils?.nom || "ce chauffeur";
     const vehTxt = ((feuille.vehicules?.nom || "") + " " + (feuille.plaque || feuille.vehicules?.plaque || "")).trim();
@@ -14290,6 +14854,69 @@ function imprimerFeuilleDeRoute(feuille, lignes, chauffeur, dateChoisie, fenetre
   afficherImpression(fenetre, html);
 }
 
+
+// ---------- Traceurs GPS Wialon (RASIKH01..03) : marqueurs sur la carte + association véhicule ----------
+let coucheTraceurs = null;
+function ilYaTraceur(iso) {
+  if (!iso) return "?";
+  const s = Math.max(0, Math.round((Date.now() - new Date(iso).getTime()) / 1000));
+  if (s < 60) return "il y a " + s + " s";
+  if (s < 3600) return "il y a " + Math.round(s / 60) + " min";
+  if (s < 86400) return "il y a " + Math.round(s / 3600) + " h";
+  return "il y a " + Math.round(s / 86400) + " j";
+}
+async function chargerTraceursCarte() {
+  if (!carteLeaflet) return;
+  const { data, error } = await supabase.from("traceurs")
+    .select("unit_id, nom, lat, lon, vitesse, cap, position_at, vehicule:vehicules(nom, plaque)");
+  if (error || !data) return;
+  if (!coucheTraceurs) coucheTraceurs = L.layerGroup().addTo(carteLeaflet);
+  coucheTraceurs.clearLayers();
+  data.filter(t => t.lat != null && t.lon != null).forEach(t => {
+    const prive = /^RASIKH01$/i.test(String(t.nom || "").trim());   // voiture privée : seulement le nom du boîtier
+    const nom = prive ? t.nom : ((t.vehicule && t.vehicule.nom) || t.nom || ("Traceur " + t.unit_id));
+    const roule = (t.vitesse || 0) > 2;
+    const icone = L.divIcon({ className: "", iconSize: null,
+      html: `<div style="display:inline-flex;align-items:center;gap:4px;white-space:nowrap;background:${roule ? "#1f8a4c" : "#333"};color:#fff;padding:3px 8px;border-radius:12px;font-size:.75rem;font-weight:700;box-shadow:0 2px 6px rgba(0,0,0,.35);transform:translate(-50%,-50%);">🚗 ${esc(nom)}</div>` });
+    L.marker([t.lat, t.lon], { icon: icone, zIndexOffset: 500 })
+      .bindPopup(`<b>🚗 ${esc(nom)}</b><br>Traceur : ${esc(t.nom || "")}<br>Vitesse : ${t.vitesse ?? 0} km/h<br>Position : ${ilYaTraceur(t.position_at)}`)
+      .addTo(coucheTraceurs);
+  });
+}
+function initTraceursCarte() {
+  chargerTraceursCarte();
+  // Rafraîchi toutes les 30 s uniquement quand la carte est ouverte
+  setInterval(() => {
+    const sec = document.getElementById("section-carte");
+    if (sec && sec.classList.contains("visible") && document.visibilityState === "visible") chargerTraceursCarte();
+  }, 30000);
+}
+async function chargerAssociationTraceurs() {
+  const box = document.getElementById("traceurs-association");
+  if (!box) return;
+  const [rt, rv] = await Promise.all([
+    supabase.from("traceurs").select("unit_id, nom, vehicule_id, position_at").order("nom"),
+    supabase.from("vehicules").select("id, nom, plaque").order("nom")
+  ]);
+  if (rt.error) { box.innerHTML = "Traceurs GPS : " + esc(rt.error.message); return; }
+  const tr = rt.data || [], ve = rv.data || [];
+  if (!tr.length) { box.innerHTML = "<b>📡 Traceurs GPS</b><br><small>Aucun traceur reçu pour le moment.</small>"; return; }
+  box.innerHTML = `<b>📡 Traceurs GPS — quel boîtier est dans quelle voiture ?</b>` + tr.map(t => `
+    <div style="display:flex;align-items:center;gap:8px;margin-top:8px;flex-wrap:wrap;">
+      <span style="min-width:90px;font-weight:700;">${esc(t.nom || String(t.unit_id))}</span>
+      <select data-traceur="${esc(String(t.unit_id))}" style="flex:1;min-width:150px;padding:8px;border-radius:8px;">
+        <option value="">— Aucun véhicule —</option>
+        ${ve.map(v => `<option value="${esc(v.id)}"${v.id === t.vehicule_id ? " selected" : ""}>${esc(v.nom)}${v.plaque ? " (" + esc(v.plaque) + ")" : ""}</option>`).join("")}
+      </select>
+      <small style="color:#666;">${ilYaTraceur(t.position_at)}</small>
+    </div>`).join("");
+  box.querySelectorAll("select[data-traceur]").forEach(sel => sel.addEventListener("change", async () => {
+    const { error } = await supabase.from("traceurs").update({ vehicule_id: sel.value || null }).eq("unit_id", Number(sel.dataset.traceur));
+    if (error) alert("Erreur : " + error.message);
+    else if (carteLeaflet) chargerTraceursCarte();
+  }));
+}
+
 async function chargerVehiculesAdmin() {
   const conteneur = document.getElementById("liste-vehicules-admin");
   conteneur.innerHTML = "Chargement…";
@@ -14302,6 +14929,7 @@ async function chargerVehiculesAdmin() {
   if (error) { conteneur.innerHTML = "Erreur : " + esc(error.message); return; }
 
   try { await chargerSuiviVehicules(); majAlertesVehicules(); } catch (e) {}
+  try { chargerAssociationTraceurs(); } catch (e) {}
   conteneur.innerHTML = "";
   if (!vehicules || vehicules.length === 0) {
     conteneur.innerHTML = '<p style="color:var(--gris); text-align:center;">Aucun véhicule enregistré.</p>';

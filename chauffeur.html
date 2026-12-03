@@ -1429,6 +1429,52 @@ try {
     'Erreur au démarrage : ' + e.message + '</div>');
 }
 
+// ---- ⚠️ Prévenir le client (détour, embouteillage, arrivé) ----
+// Envoie un court message au client de CETTE course uniquement (RPC chauffeur_prevenir_client :
+// notification + push au client). Aucune info sur d'autres courses n'est envoyée.
+function ouvrirModalePrevenirClient(course) {
+  const ancien = document.getElementById("modale-prevenir-client"); if (ancien) ancien.remove();
+  const fond = document.createElement("div");
+  fond.id = "modale-prevenir-client";
+  fond.style.cssText = "position:fixed;inset:0;background:rgba(0,0,0,.55);z-index:99999;display:flex;align-items:flex-end;justify-content:center";
+  fond.innerHTML = `<div style="background:#fff;color:#222;width:100%;max-width:480px;border-radius:16px 16px 0 0;padding:16px;max-height:90vh;overflow:auto">
+    <h3 style="margin:0 0 10px">⚠️ Prévenir le client</h3>
+    <label style="display:block;margin-bottom:10px">Minutes : <input type="number" id="ppc-min" min="1" max="120" value="5" style="width:80px;font-size:1.1rem;padding:6px"></label>
+    <div id="ppc-choix" style="display:grid;gap:8px"></div>
+    <textarea id="ppc-libre" maxlength="300" rows="2" placeholder="Message libre…" style="width:100%;margin-top:10px;font-size:1rem;padding:8px;box-sizing:border-box"></textarea>
+    <button type="button" id="ppc-libre-ok" style="width:100%;margin-top:6px;padding:12px;font-size:1rem;background:#1d4f86;color:#fff;border:0;border-radius:10px">Envoyer le message libre</button>
+    <button type="button" id="ppc-fermer" style="width:100%;margin-top:8px;padding:12px;font-size:1rem;background:#dcdcda;border:0;border-radius:10px">Fermer</button>
+    <p id="ppc-etat" style="margin:8px 0 0;font-weight:600"></p></div>`;
+  document.body.appendChild(fond);
+  const min = () => Math.min(120, Math.max(1, parseInt(fond.querySelector("#ppc-min").value, 10) || 5));
+  const modeles = [
+    ["🛣️ Petit détour", () => `Petit détour, j'arrive dans ${min()} min.`],
+    ["🚦 Embouteillage", () => `Embouteillage, retard d'environ ${min()} min.`],
+    ["📍 Je suis arrivé", () => "Je suis arrivé."]
+  ];
+  const etat = fond.querySelector("#ppc-etat");
+  const envoyer = async (texte) => {
+    texte = String(texte || "").trim().slice(0, 300);
+    if (!texte) return;
+    etat.textContent = "Envoi…";
+    const { data, error } = await supabase.rpc("chauffeur_prevenir_client", { p_course_id: course.id, p_texte: texte });
+    if (error) { etat.textContent = "❌ Erreur : " + error.message; return; }
+    if (data === false) { etat.textContent = "⏳ Message non envoyé (attends quelques secondes)."; return; }
+    etat.textContent = "✅ Client prévenu.";
+    setTimeout(() => fond.remove(), 1200);
+  };
+  const zone = fond.querySelector("#ppc-choix");
+  modeles.forEach(([lib, fabrique]) => {
+    const b = document.createElement("button"); b.type = "button"; b.textContent = lib;
+    b.style.cssText = "padding:14px;font-size:1.05rem;border:0;border-radius:10px;background:#fff4d6;border:1px solid #e6b800;text-align:left";
+    b.addEventListener("click", () => envoyer(fabrique()));
+    zone.appendChild(b);
+  });
+  fond.querySelector("#ppc-libre-ok").addEventListener("click", () => envoyer(fond.querySelector("#ppc-libre").value));
+  fond.querySelector("#ppc-fermer").addEventListener("click", () => fond.remove());
+  fond.addEventListener("click", (e) => { if (e.target === fond) fond.remove(); });
+}
+
 function esc(valeur) {
   if (valeur === null || valeur === undefined) return "";
   return String(valeur)
@@ -3104,6 +3150,11 @@ ${(Array.isArray(course.arrets) ? course.arrets : []).filter(a => a && a.adresse
     });
     btnAbsent.style.background = "#8a2020";
     actions.appendChild(btnAbsent);
+    if (course.client_id) {
+      const btnPrevClient = creerBouton("⚠️ Prévenir le client", () => ouvrirModalePrevenirClient(course));
+      btnPrevClient.className = "btn-prevenir-client"; btnPrevClient.style.background = "#e6b800"; btnPrevClient.style.color = "#222";
+      actions.appendChild(btnPrevClient);
+    }
   }
 
   if (course.statut === "assignee") {
