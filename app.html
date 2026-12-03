@@ -17,6 +17,224 @@
   window.alert = function (m) { return a.call(window, propre(m)); };
 })();
 </script>
+<script>
+/* ===== TWGeo : géocodage Taxi Wal (Belgique d'abord) — v1 ===== */
+(function () {
+  if (window.TWGeo) return;
+  const MONS = { lat: 50.45, lon: 3.95 };
+  // Belgique + zone frontalière (Lille, Maubeuge, Maastricht, Aix-la-Chapelle, Luxembourg)
+  const BBOX = { minLon: 2.3, minLat: 49.4, maxLon: 6.6, maxLat: 51.6 };
+  const ETRANGER = /\b(france|frankrijk|pays[- ]bas|nederland|holland[e]?|allemagne|deutschland|germany|luxembourg|angleterre|england|royaume[- ]uni|london|londres|paris|roissy|orly|charles[- ]de[- ]gaulle|cdg|beauvais|schiphol|amsterdam|rotterdam|cologne|k[oö]ln|d[uü]sseldorf|frankfurt|francfort|lille|lesquin|roubaix|tourcoing|maubeuge|valenciennes|dunkerque|calais|reims|strasbourg|metz)\b|\b\d{5}\b/i;
+  const norm = t => String(t || "").trim().replace(/\s+/g, " ").toLowerCase();
+  function rad(x) { return x * Math.PI / 180; }
+  function distanceM(a1, o1, a2, o2) {
+    const R = 6371000, dA = rad(a2 - a1), dO = rad(o2 - o1);
+    const h = Math.sin(dA / 2) ** 2 + Math.cos(rad(a1)) * Math.cos(rad(a2)) * Math.sin(dO / 2) ** 2;
+    return 2 * R * Math.asin(Math.sqrt(h));
+  }
+  function dansZone(lat, lon) { return lat >= BBOX.minLat && lat <= BBOX.maxLat && lon >= BBOX.minLon && lon <= BBOX.maxLon; }
+  function estEtrangerExplicite(q) { return ETRANGER.test(String(q || "")); }
+  // Trie / filtre les résultats photon (GeoJSON features) : Belgique d'abord.
+  // Hors demande explicite d'un pays voisin, un résultat étranger hors zone frontalière est écarté
+  // s'il existe au moins un résultat belge ou frontalier.
+  function trier(features, q) {
+    const explicite = estEtrangerExplicite(q);
+    const l = (features || []).map((f, i) => {
+      const c = (f && f.geometry && f.geometry.coordinates) || [];
+      const p = (f && f.properties) || {};
+      const cc = String(p.countrycode || "").toUpperCase();
+      const zone = c.length ? dansZone(c[1], c[0]) : false;
+      let score = cc === "BE" ? 0 : zone ? 1 : 3;
+      if (explicite && cc !== "BE") score = -0.5; // pays voisin demandé explicitement
+      return { f, i, score, zone, cc };
+    });
+    l.sort((a, b) => a.score - b.score || a.i - b.i);
+    const proches = l.filter(x => x.cc === "BE" || x.zone);
+    const garde = explicite || !proches.length ? l : proches;
+    return garde.map(x => x.f);
+  }
+  // ---- Mémoire adresse -> coordonnées (choisies dans les suggestions) ----
+  const vus = {};
+  function libelle(p) {
+    try { if (typeof window.libelleAdresse === "function") return window.libelleAdresse(p); } catch (e) {}
+    try { if (typeof libelleAdresse === "function") return libelleAdresse(p); } catch (e) {} // eslint-disable-line
+    return [p.name, [p.street, p.housenumber].filter(Boolean).join(" "), [p.postcode, p.city].filter(Boolean).join(" ")].filter(Boolean).join(", ");
+  }
+  function noter(features) {
+    (features || []).forEach(f => {
+      try {
+        const c = f.geometry.coordinates, p = f.properties || {};
+        const lab = libelle(p);
+        if (lab) vus[norm(lab)] = { lat: c[1], lon: c[0], pays: p.countrycode || "" };
+      } catch (e) {}
+    });
+  }
+  function client() { try { return (typeof supabase !== "undefined" && supabase && supabase.rpc) ? supabase : null; } catch (e) { return null; } } // eslint-disable-line
+  const envoyes = {};
+  function memoriser(adresse) {
+    const k = norm(adresse), v = vus[k];
+    if (!v || envoyes[k]) return;
+    envoyes[k] = 1;
+    const sb = client();
+    if (sb) sb.rpc("geo_memoriser", { p_adresse: String(adresse).trim(), p_lat: v.lat, p_lon: v.lon, p_pays: v.pays || null }).then(() => {}, () => {});
+  }
+  function memoriserPoint(adresse, lat, lon) { if (adresse && lat != null) { vus[norm(adresse)] = { lat, lon, pays: "" }; memoriser(adresse); } }
+  document.addEventListener("change", e => { const t = e.target; if (t && t.tagName === "INPUT" && t.value) memoriser(t.value); }, true);
+  document.addEventListener("focusout", e => { const t = e.target; if (t && t.tagName === "INPUT" && t.value) setTimeout(() => memoriser(t.value), 400); }, true);
+
+  // ---- Interception des appels de géocodage (toutes les apps) ----
+  const fetchOrig = window.fetch.bind(window);
+  function reecrire(url) {
+    let u; try { u = new URL(url); } catch (e) { return null; }
+    if (u.hostname === "photon.komoot.io" && u.pathname.startsWith("/api")) {
+      const q = u.searchParams.get("q") || "", lim = Number(u.searchParams.get("limit") || 6);
+      u.searchParams.set("lang", "fr");
+      u.searchParams.set("lat", MONS.lat); u.searchParams.set("lon", MONS.lon);
+      if (!estEtrangerExplicite(q)) u.searchParams.set("bbox", [BBOX.minLon, BBOX.minLat, BBOX.maxLon, BBOX.maxLat].join(","));
+      u.searchParams.set("limit", Math.max(lim, 8));
+      return { url: u.toString(), type: "photon", q, lim };
+    }
+    if (u.hostname === "nominatim.openstreetmap.org" && u.pathname.startsWith("/search")) {
+      const q = u.searchParams.get("q") || "", lim = Number(u.searchParams.get("limit") || 1);
+      u.searchParams.set("countrycodes", estEtrangerExplicite(q) ? "be,fr,nl,lu,de,gb" : "be");
+      u.searchParams.set("viewbox", [BBOX.minLon, BBOX.maxLat, BBOX.maxLon, BBOX.minLat].join(","));
+      u.searchParams.set("accept-language", "fr");
+      return { url: u.toString(), type: "nominatim", q, lim };
+    }
+    return null;
+  }
+  window.fetch = async function (entree, init) {
+    const brut = typeof entree === "string" ? entree : (entree instanceof URL ? entree.toString() : null);
+    const r = brut ? reecrire(brut) : null;
+    if (!r) return fetchOrig(entree, init);
+    const rep = await fetchOrig(r.url, init);
+    if (!rep.ok) return rep;
+    let d; try { d = await rep.clone().json(); } catch (e) { return rep; }
+    if (r.type === "photon" && d && Array.isArray(d.features)) {
+      d.features = trier(d.features, r.q).slice(0, r.lim);
+      noter(d.features);
+    } else if (r.type === "nominatim" && Array.isArray(d)) {
+      d = d.slice(0, r.lim);
+    }
+    return new Response(JSON.stringify(d), { status: 200, headers: { "Content-Type": "application/json" } });
+  };
+
+  // ---- Géocodage d'une adresse (coords mémorisées d'abord, jamais un nom court tout seul) ----
+  async function coords(adresse) {
+    const k = norm(adresse);
+    if (!k) return null;
+    if (vus[k]) return vus[k];
+    const sb = client();
+    if (sb) {
+      try {
+        const { data } = await sb.rpc("geo_coords", { p_adresses: [String(adresse).trim()] });
+        if (data && data[0] && data[0].lat != null) return (vus[k] = { lat: data[0].lat, lon: data[0].lon });
+      } catch (e) {}
+    }
+    try {
+      const rep = await window.fetch("https://photon.komoot.io/api/?limit=6&q=" + encodeURIComponent(adresse));
+      const d = await rep.json(); const f = d.features && d.features[0];
+      if (f) return (vus[k] = { lat: f.geometry.coordinates[1], lon: f.geometry.coordinates[0], devine: true });
+    } catch (e) {}
+    return null;
+  }
+  // Coordonnées d'un point de course : colonnes enregistrées, puis mémoire, puis géocodage biaisé Belgique
+  async function coordsCourse(course, quoi) {
+    const la = course && course[quoi + "_lat"], lo = course && course[quoi + "_lon"];
+    if (la != null && lo != null) return { lat: Number(la), lon: Number(lo) };
+    return coords(course && course[quoi === "depart" ? "adresse_depart" : "adresse_arrivee"]);
+  }
+  function avecPays(a) { a = String(a || "").trim(); return /belg|france|nederland|deutschland|luxembourg|\b(BE|FR|NL|DE|LU)\b/i.test(a) || estEtrangerExplicite(a) ? a : a + ", Belgique"; }
+  // Liens GPS : lat,lon si connus, sinon adresse complète + « , Belgique »
+  function lienNav(app, adresse, c) {
+    const pt = c && c.lat != null ? c.lat + "," + c.lon : null;
+    const a = encodeURIComponent(pt || avecPays(adresse));
+    if (app === "waze") return pt ? `https://waze.com/ul?ll=${a}&navigate=yes` : `https://waze.com/ul?q=${a}&navigate=yes`;
+    if (app === "apple") return `https://maps.apple.com/?daddr=${a}&dirflg=d`;
+    return `https://www.google.com/maps/dir/?api=1&destination=${a}&travelmode=driving`;
+  }
+
+  // ---- « Ma position » : GPS précis + adresse vérifiée (≤ 1 km du point) ----
+  function positionPrecise(opts) {
+    opts = opts || {};
+    const maxMs = opts.maxMs || 15000, cible = opts.cible || 50;
+    return new Promise((resolve, reject) => {
+      if (!navigator.geolocation) { reject({ code: 2, message: "Géolocalisation non disponible" }); return; }
+      let meilleur = null, id = null, fini = false, minut = null;
+      const terminer = (ok, v) => {
+        if (fini) return; fini = true; clearTimeout(minut);
+        try { if (id != null) navigator.geolocation.clearWatch(id); } catch (e) {}
+        ok ? resolve(v) : reject(v);
+      };
+      try {
+        id = navigator.geolocation.watchPosition(pos => {
+          const c = pos.coords, acc = typeof c.accuracy === "number" ? c.accuracy : 99999;
+          if (!meilleur || acc < meilleur.accuracy) meilleur = { lat: c.latitude, lon: c.longitude, accuracy: acc };
+          try { opts.surMaj && opts.surMaj(meilleur.accuracy); } catch (e) {}
+          if (meilleur.accuracy <= cible) terminer(true, meilleur);
+        }, err => {
+          if (err && err.code === 1) terminer(false, err);
+          else if (!meilleur && err && err.code !== 3) terminer(false, err);
+        }, { enableHighAccuracy: true, maximumAge: 0, timeout: maxMs });
+      } catch (e) { terminer(false, e); return; }
+      minut = setTimeout(() => meilleur ? terminer(true, meilleur) : terminer(false, { code: 3 }), maxMs);
+    });
+  }
+  function formater(p) {
+    const rue = p.street ? p.street + (p.housenumber ? " " + p.housenumber : "") : "";
+    const ville = [p.postcode, p.city || p.town || p.village || p.locality].filter(Boolean).join(" ");
+    const m = [];
+    if (rue) m.push(rue); else if (p.name) m.push(p.name);
+    if (ville) m.push(ville);
+    if (p.countrycode && String(p.countrycode).toUpperCase() !== "BE" && p.country) m.push(p.country);
+    return m.join(", ");
+  }
+  // Choisit le résultat inverse le plus proche ; null si tout est à plus de 1 km (exporté pour les tests)
+  function choisirInverse(features, lat, lon) {
+    const cands = (features || []).map(f => {
+      const c = f.geometry && f.geometry.coordinates, p = f.properties || {};
+      return { p, lat: c && c[1], lon: c && c[0], dist: c ? distanceM(lat, lon, c[1], c[0]) : Infinity };
+    }).filter(x => x.dist <= 1000).sort((a, b) => a.dist - b.dist);
+    return cands.find(x => x.dist <= 150 && x.p.street && x.p.housenumber) || cands.find(x => x.dist <= 150 && x.p.street) || cands[0] || null;
+  }
+  async function adresseDepuisPosition(lat, lon) {
+    try {
+      const r = await fetchOrig(`https://photon.komoot.io/reverse?lang=fr&limit=5&radius=0.3&lat=${lat}&lon=${lon}`);
+      const d = await r.json();
+      const ch = choisirInverse(d.features, lat, lon);
+      if (ch) { const texte = formater(ch.p); if (texte) return { texte, cp: ch.p.postcode || "", dist: ch.dist }; }
+    } catch (e) { console.warn("photon reverse", e); }
+    try {
+      const r = await fetchOrig(`https://nominatim.openstreetmap.org/reverse?format=jsonv2&zoom=18&addressdetails=1&lat=${lat}&lon=${lon}&accept-language=fr`);
+      const d = await r.json(), a = d && d.address;
+      if (a && d.lat != null && distanceM(lat, lon, Number(d.lat), Number(d.lon)) <= 1000) {
+        const texte = formater({ name: a.amenity || a.shop || a.building || "", street: a.road || a.pedestrian || a.footway, housenumber: a.house_number, postcode: a.postcode, city: a.city || a.town || a.village || a.municipality, countrycode: a.country_code, country: a.country });
+        if (texte) return { texte, cp: a.postcode || "" };
+      }
+    } catch (e) { console.warn("nominatim reverse", e); }
+    return null;
+  }
+  function avertir(msg) {
+    try {
+      const b = document.createElement("div");
+      b.textContent = msg;
+      b.style.cssText = "position:fixed;left:10px;right:10px;top:10px;z-index:99998;background:#fff4d6;color:#6b4a00;border:1px solid #e8c15a;padding:10px 12px;border-radius:10px;font:14px Arial,sans-serif;box-shadow:0 4px 14px rgba(0,0,0,.15)";
+      document.body.appendChild(b); setTimeout(() => b.remove(), 6000);
+    } catch (e) {}
+  }
+  // Remplit un champ avec l'adresse de la position actuelle. Renvoie {texte, lat, lon, accuracy}.
+  async function maPosition(opts) {
+    const fix = await positionPrecise(opts);
+    if (fix.accuracy > 5000) throw { code: 2, message: "Position trop imprécise" };
+    const r = await adresseDepuisPosition(fix.lat, fix.lon);
+    if (!r) throw { code: 4, message: "Adresse introuvable" };
+    vus[norm(r.texte)] = { lat: fix.lat, lon: fix.lon, pays: "BE" };
+    if (fix.accuracy > 100) avertir(`⚠️ Position approximative (± ${Math.round(fix.accuracy)} m). Vérifie l'adresse avant de valider.`);
+    return { texte: r.texte, cp: r.cp, lat: fix.lat, lon: fix.lon, accuracy: fix.accuracy };
+  }
+  window.TWGeo = { MONS, BBOX, trier, estEtrangerExplicite, coords, coordsCourse, lienNav, avecPays, positionPrecise, adresseDepuisPosition, choisirInverse, maPosition, memoriser, memoriserPoint, distanceM, avertir, _vus: vus };
+})();
+</script>
 <meta charset="UTF-8">
 <script>
 // Date du jour à l'heure BELGE (et non en heure UTC, qui change de jour à 2h du matin en été)
@@ -5262,13 +5480,13 @@ async function afficherCarteChauffeurClient(courseId, chauffeurId, course) {
   const majMessageChauffeur = async () => {
     try {
       const depuis = new Date(Date.now() - 45 * 60000).toISOString();
-      const { data } = await supabase.from("notifications").select("message,created_at")
-        .eq("course_id", courseId).eq("type", "message_admin").like("message", "🚕%")
+      const { data } = await supabase.from("notifications").select("message,created_at,type")
+        .eq("course_id", courseId).in("type", ["message_admin", "chauffeur_en_route"]).like("message", "🚕%")
         .gte("created_at", depuis).order("created_at", { ascending: false }).limit(1);
       const m = Array.isArray(data) && data[0];
       if (!m || !document.body.contains(banniere)) { banniere.hidden = true; return; }
       const heure = new Date(m.created_at).toLocaleTimeString(LOCALE(), { hour: "2-digit", minute: "2-digit" });
-      banniere.innerHTML = "⚠️ " + esc(String(m.message).replace(/^🚕\s*/, "")) + "<small>" + esc(t("eta.msgChauffeur")) + " · " + esc(heure) + "</small>";
+      banniere.innerHTML = (m.type === "chauffeur_en_route" ? "🚕 " : "⚠️ ") + esc(String(m.message).replace(/^🚕\s*/, "")) + "<small>" + esc(t("eta.msgChauffeur")) + " · " + esc(heure) + "</small>";
       banniere.hidden = false;
     } catch (e) {}
   };
@@ -5462,58 +5680,14 @@ function libelleAdresse(p) {
 }
 // ---------- Géolocalisation précise ----------
 // Garde le meilleur fix (plus petite précision) ; s'arrête dès ±cible m, sinon au bout de maxMs avec le meilleur.
-function obtenirPositionPrecise(opts) {
-  opts = opts || {};
-  const maxMs = opts.maxMs || 15000, cible = opts.cible || 50;
-  return new Promise((resolve, reject) => {
-    let meilleur = null, id = null, fini = false, minut = null;
-    const terminer = (ok, v) => {
-      if (fini) return; fini = true;
-      clearTimeout(minut);
-      try { if (id != null) navigator.geolocation.clearWatch(id); } catch (e) {}
-      ok ? resolve(v) : reject(v);
-    };
-    try {
-      id = navigator.geolocation.watchPosition((pos) => {
-        const c = pos.coords, acc = typeof c.accuracy === "number" ? c.accuracy : 99999;
-        if (!meilleur || acc < meilleur.accuracy) meilleur = { lat: c.latitude, lon: c.longitude, accuracy: acc };
-        try { opts.surMaj && opts.surMaj(meilleur.accuracy); } catch (e) {}
-        if (meilleur.accuracy <= cible) terminer(true, meilleur);
-      }, (err) => {
-        if (err && err.code === 1) terminer(false, err);          // permission refusée
-        else if (!meilleur && err && err.code !== 3) terminer(false, err);
-      }, { enableHighAccuracy: true, maximumAge: 0, timeout: maxMs });
-    } catch (e) { terminer(false, e); return; }
-    minut = setTimeout(() => meilleur ? terminer(true, meilleur) : terminer(false, { code: 3 }), maxMs);
-  });
-}
+function obtenirPositionPrecise(opts) { return TWGeo.positionPrecise(opts); }   // helper partagé (TWGeo)
 function distanceMetres(lat1, lon1, lat2, lon2) { return distKmHaversine([lat1, lon1], [lat2, lon2]) * 1000; }
 // Adresse la plus proche du point : photon (5 résultats, rayon 200 m), puis Nominatim en secours.
 // Renvoie { texte, cp } ou null.
-async function adresseDepuisPosition(lat, lon) {
-  try {
-    const r = await fetch(`https://photon.komoot.io/reverse?lang=fr&limit=5&radius=0.2&lat=${lat}&lon=${lon}`);
-    const d = await r.json();
-    const cands = (d.features || []).map(f => {
-      const c = f.geometry && f.geometry.coordinates, p = f.properties || {};
-      return { p, dist: c ? distanceMetres(lat, lon, c[1], c[0]) : Infinity };
-    }).filter(x => x.dist < Infinity).sort((x, y) => x.dist - y.dist);
-    const choix = cands.find(x => x.dist <= 150 && x.p.street && x.p.housenumber)
-      || cands.find(x => x.dist <= 150 && x.p.street) || cands[0];
-    if (choix && choix.dist <= 1000) {
-      const texte = libelleAdresse(choix.p);
-      if (texte) return { texte, cp: choix.p.postcode || "" };
-    }
-  } catch (e) { console.warn("photon reverse", e); }
-  try {   // Nominatim : 1 requête par clic (règles d'usage OSM respectées)
-    const r = await fetch(`https://nominatim.openstreetmap.org/reverse?format=jsonv2&zoom=18&addressdetails=1&lat=${lat}&lon=${lon}&accept-language=fr`);
-    const d = await r.json(), a = d && d.address;
-    if (a) {
-      const texte = libelleAdresse({ name: a.amenity || a.shop || a.building || "", street: a.road || a.pedestrian || a.footway, housenumber: a.house_number, postcode: a.postcode, city: a.city || a.town || a.village || a.municipality, countrycode: (a.country_code || "").toUpperCase(), country: a.country });
-      if (texte) return { texte, cp: a.postcode || "" };
-    }
-  } catch (e) { console.warn("nominatim reverse", e); }
-  return null;
+async function adresseDepuisPosition(lat, lon) {   // helper partagé (TWGeo) : rejette tout résultat à plus de 1 km
+  const r = await TWGeo.adresseDepuisPosition(lat, lon);
+  if (r) TWGeo.memoriserPoint(r.texte, lat, lon);
+  return r ? { texte: r.texte, cp: r.cp } : null;
 }
 // Coordonnées GPS réelles associées au texte rempli (utilisées par le calcul du prix et la carte)
 window.__twPosGps = window.__twPosGps || {};
@@ -7747,6 +7921,7 @@ appliquerLangue();
 #cpm .cpm-btn2{display:block;width:100%;min-height:0;margin:10px 0 0;padding:13px;border:1px solid #2c2c30;border-radius:12px;background:transparent;color:#ece7dd;cursor:pointer;font:inherit}
 #cpm .cpm-ex{padding:10px 0;border-bottom:1px solid #1a1a1d}
 #cpm .cpm-ex-l{font-size:.9rem;color:#ece7dd;margin-bottom:6px}
+#cpm .cpm-supp{display:inline-block;margin-left:6px;padding:1px 7px;border-radius:999px;background:rgba(160,160,160,.18);color:#a9a9a9;font-size:.72rem;font-weight:600;vertical-align:middle}
 #cpm .cpm-ex [disabled]{opacity:.45}
 #cpm .cpm-ex .cpm-aide{color:#c8a96a}
 #cpm .suggestions-adresse{background:#16161a;border-color:#2a2a2e;color:#ece7dd}
@@ -7803,7 +7978,7 @@ var CP_MERCEDES_CONFIG = {
 };
 (function(){try{
   var X = {
-  fr:{"cpm.ex.titre":"Options (à réserver à l'avance)","cpm.ex.siege_enfant":"Siège bébé / enfant","cpm.ex.rehausseur":"Rehausseur","cpm.ex.pancarte":"Accueil avec pancarte","cpm.ex.demande_speciale":"Demande spéciale","cpm.ex.prix":"{p} / pièce","cpm.ex.prix1":"{p}","cpm.ex.devis":"sur devis","cpm.ex.delai":"À réserver au moins {h} h à l'avance","cpm.ex.ligne":"{l} ×{n} — {p}","cpm.ex.ligne1":"{l} — {p}","cpm.ex.speciale":"Décrivez votre demande (fleurs, boisson, arrêt…)","cpm.ex.inclus":"options comprises","cpm.ch.siege_enfant":"{n} siège(s) enfant à installer","cpm.ch.rehausseur":"{n} rehausseur(s) à installer","cpm.ch.pancarte":"Pancarte : {t}","cpm.ch.demande_speciale":"Demande spéciale (sur devis) : {t}","cpm.sur":"Taxi Wal · Prestige","cpm.titre":"Chauffeur privé","cpm.carteSous":"Mercedes · prix fixe · chauffeur dédié","cpm.menu":"🎩 Chauffeur privé · Mercedes","cpm.fermer":"Fermer","cpm.retour":"← Retour",
+  fr:{"cpm.ex.supp":"Supplément","cpm.ex.titre":"Options (à réserver à l'avance)","cpm.ex.siege_enfant":"Siège bébé / enfant","cpm.ex.rehausseur":"Rehausseur","cpm.ex.pancarte":"Accueil avec pancarte","cpm.ex.demande_speciale":"Demande spéciale","cpm.ex.prix":"{p} / pièce","cpm.ex.prix1":"{p}","cpm.ex.devis":"sur devis","cpm.ex.delai":"À réserver au moins {h} h à l'avance","cpm.ex.ligne":"{l} ×{n} — {p}","cpm.ex.ligne1":"{l} — {p}","cpm.ex.speciale":"Décrivez votre demande (fleurs, boisson, arrêt…)","cpm.ex.inclus":"options comprises","cpm.ch.siege_enfant":"{n} siège(s) enfant à installer","cpm.ch.rehausseur":"{n} rehausseur(s) à installer","cpm.ch.pancarte":"Pancarte : {t}","cpm.ch.demande_speciale":"Demande spéciale (sur devis) : {t}","cpm.sur":"Taxi Wal · Prestige","cpm.titre":"Chauffeur privé","cpm.carteSous":"Mercedes · prix fixe · chauffeur dédié","cpm.menu":"🎩 Chauffeur privé · Mercedes","cpm.fermer":"Fermer","cpm.retour":"← Retour",
    "cpm.hero":"Votre chauffeur, votre Mercedes,\nà l'heure dite.","cpm.intro":"Un service discret et soigné pour vos transferts, vos rendez-vous et vos grandes occasions. Prix connu à l'avance, chauffeur dédié.",
    "cpm.services":"Nos prestations",
    "cpm.s.trajet":"Trajet simple","cpm.s.trajetS":"Aéroport, gare, rendez-vous d'affaires","cpm.s.trajetP":"Prix annoncé à l'avance",
@@ -7824,7 +7999,7 @@ var CP_MERCEDES_CONFIG = {
    "cpm.confirmer":"Confirmer la réservation","cpm.envoyerDemande":"Envoyer ma demande","cpm.envoi":"Envoi…","cpm.ok":"Merci, c'est noté","cpm.okS":"Votre demande est transmise à Taxi Wal. Vous recevrez la confirmation dans « Mes courses ».","cpm.okNum":"Réservation n° {n}","cpm.voirCourses":"Voir mes courses",
    "cpm.err.adr":"Indiquez les adresses.","cpm.err.date":"Choisissez une date et une heure à venir.","cpm.err.pancarte":"Indiquez le nom à afficher sur la pancarte.","cpm.err.pax":"Maximum {n} passagers dans la Mercedes.","cpm.err.connexion":"Connectez-vous d'abord à l'application.",
    "cpm.x.vol":"Vol / train : {n}","cpm.x.invites":"{n} invité(s)","cpm.x.aucun":"Aucune"},
-  nl:{"cpm.ex.titre":"Opties (vooraf te reserveren)","cpm.ex.siege_enfant":"Baby- / kinderzitje","cpm.ex.rehausseur":"Zitverhoger","cpm.ex.pancarte":"Ontvangst met naambord","cpm.ex.demande_speciale":"Speciale wens","cpm.ex.prix":"{p} / stuk","cpm.ex.prix1":"{p}","cpm.ex.devis":"op offerte","cpm.ex.delai":"Minstens {h} u op voorhand te reserveren","cpm.ex.ligne":"{l} ×{n} — {p}","cpm.ex.ligne1":"{l} — {p}","cpm.ex.speciale":"Beschrijf uw wens (bloemen, drankje, tussenstop…)","cpm.ex.inclus":"opties inbegrepen","cpm.sur":"Taxi Wal · Prestige","cpm.titre":"Privéchauffeur","cpm.carteSous":"Mercedes · vaste prijs · eigen chauffeur","cpm.menu":"🎩 Privéchauffeur · Mercedes","cpm.fermer":"Sluiten","cpm.retour":"← Terug",
+  nl:{"cpm.ex.supp":"Toeslag","cpm.ex.titre":"Opties (vooraf te reserveren)","cpm.ex.siege_enfant":"Baby- / kinderzitje","cpm.ex.rehausseur":"Zitverhoger","cpm.ex.pancarte":"Ontvangst met naambord","cpm.ex.demande_speciale":"Speciale wens","cpm.ex.prix":"{p} / stuk","cpm.ex.prix1":"{p}","cpm.ex.devis":"op offerte","cpm.ex.delai":"Minstens {h} u op voorhand te reserveren","cpm.ex.ligne":"{l} ×{n} — {p}","cpm.ex.ligne1":"{l} — {p}","cpm.ex.speciale":"Beschrijf uw wens (bloemen, drankje, tussenstop…)","cpm.ex.inclus":"opties inbegrepen","cpm.sur":"Taxi Wal · Prestige","cpm.titre":"Privéchauffeur","cpm.carteSous":"Mercedes · vaste prijs · eigen chauffeur","cpm.menu":"🎩 Privéchauffeur · Mercedes","cpm.fermer":"Sluiten","cpm.retour":"← Terug",
    "cpm.hero":"Uw chauffeur, uw Mercedes,\nstipt op tijd.","cpm.intro":"Een discrete, verzorgde service voor uw transfers, afspraken en grote gelegenheden. Prijs vooraf bekend, eigen chauffeur.",
    "cpm.services":"Onze diensten",
    "cpm.s.trajet":"Enkele rit","cpm.s.trajetS":"Luchthaven, station, zakenafspraak","cpm.s.trajetP":"Prijs vooraf meegedeeld",
@@ -7845,7 +8020,7 @@ var CP_MERCEDES_CONFIG = {
    "cpm.confirmer":"Reservering bevestigen","cpm.envoyerDemande":"Aanvraag versturen","cpm.envoi":"Verzenden…","cpm.ok":"Bedankt, genoteerd","cpm.okS":"Uw aanvraag is doorgestuurd naar Taxi Wal. U ontvangt de bevestiging in « Mijn ritten ».","cpm.okNum":"Reservering nr. {n}","cpm.voirCourses":"Mijn ritten bekijken",
    "cpm.err.adr":"Vul de adressen in.","cpm.err.date":"Kies een toekomstige datum en uur.","cpm.err.pancarte":"Vul de naam voor het bord in.","cpm.err.pax":"Maximum {n} passagiers in de Mercedes.","cpm.err.connexion":"Meld u eerst aan in de app.",
    "cpm.x.vol":"Vlucht / trein: {n}","cpm.x.invites":"{n} gast(en)","cpm.x.aucun":"Geen"},
-  en:{"cpm.ex.titre":"Options (book in advance)","cpm.ex.siege_enfant":"Baby / child seat","cpm.ex.rehausseur":"Booster seat","cpm.ex.pancarte":"Meet with name sign","cpm.ex.demande_speciale":"Special request","cpm.ex.prix":"{p} each","cpm.ex.prix1":"{p}","cpm.ex.devis":"on quote","cpm.ex.delai":"Book at least {h} h in advance","cpm.ex.ligne":"{l} ×{n} — {p}","cpm.ex.ligne1":"{l} — {p}","cpm.ex.speciale":"Describe your request (flowers, drink, stop…)","cpm.ex.inclus":"options included","cpm.sur":"Taxi Wal · Prestige","cpm.titre":"Private chauffeur","cpm.carteSous":"Mercedes · fixed price · dedicated chauffeur","cpm.menu":"🎩 Private chauffeur · Mercedes","cpm.fermer":"Close","cpm.retour":"← Back",
+  en:{"cpm.ex.supp":"Extra charge","cpm.ex.titre":"Options (book in advance)","cpm.ex.siege_enfant":"Baby / child seat","cpm.ex.rehausseur":"Booster seat","cpm.ex.pancarte":"Meet with name sign","cpm.ex.demande_speciale":"Special request","cpm.ex.prix":"{p} each","cpm.ex.prix1":"{p}","cpm.ex.devis":"on quote","cpm.ex.delai":"Book at least {h} h in advance","cpm.ex.ligne":"{l} ×{n} — {p}","cpm.ex.ligne1":"{l} — {p}","cpm.ex.speciale":"Describe your request (flowers, drink, stop…)","cpm.ex.inclus":"options included","cpm.sur":"Taxi Wal · Prestige","cpm.titre":"Private chauffeur","cpm.carteSous":"Mercedes · fixed price · dedicated chauffeur","cpm.menu":"🎩 Private chauffeur · Mercedes","cpm.fermer":"Close","cpm.retour":"← Back",
    "cpm.hero":"Your chauffeur, your Mercedes,\nright on time.","cpm.intro":"A discreet, attentive service for your transfers, meetings and special occasions. Price known in advance, dedicated chauffeur.",
    "cpm.services":"Our services",
    "cpm.s.trajet":"One-way ride","cpm.s.trajetS":"Airport, station, business meeting","cpm.s.trajetP":"Price announced in advance",
@@ -8001,10 +8176,11 @@ var CP_MERCEDES_CONFIG = {
   function extrasHtml() {
     // En « accueil », la pancarte est le service lui-même (champ obligatoire plus haut)
     return '<label class="cpm-l">' + e(t("cpm.ex.titre")) + '</label>' + C.extras.filter(function(x){ return !(etat.svc === "accueil" && x.cle === "pancarte"); }).map(function(x){
-      var id = "cpm-x-" + x.cle, lib = x.icone + " " + t("cpm.ex." + x.cle) + " · " + (x.texte ? prixEx(x) : t("cpm.ex.prix", { p: prixEx(x) }));
+      // Aucun montant affiché au client : simple mention « Supplément » (le prix est calculé par la centrale)
+      var id = "cpm-x-" + x.cle, lib = x.icone + " " + t("cpm.ex." + x.cle);
       var ctl = x.texte ? (x.cle === "demande_speciale" ? '<textarea id="' + id + '" maxlength="500" placeholder="' + e(t("cpm.ex.speciale")) + '"></textarea>' : '<input id="' + id + '" type="text" maxlength="60" placeholder="' + e(t("cpm.f.pancartePh")) + '">')
         : '<select id="' + id + '">' + Array.apply(null, Array(x.qteMax + 1)).map(function(_, i){ return '<option value="' + i + '">' + i + '</option>'; }).join("") + '</select>';
-      return '<div class="cpm-ex" data-cle="' + x.cle + '"><div class="cpm-ex-l">' + e(lib) + '</div>' + ctl + '<div class="cpm-aide" hidden></div></div>';
+      return '<div class="cpm-ex" data-cle="' + x.cle + '"><div class="cpm-ex-l">' + e(lib) + ' <span class="cpm-supp">' + e(t("cpm.ex.supp")) + '</span></div>' + ctl + '<div class="cpm-aide" hidden></div></div>';
     }).join("");
   }
   // Option trop tardive (moins que le délai minimum avant la prise en charge) ?
@@ -8030,7 +8206,7 @@ var CP_MERCEDES_CONFIG = {
     return l;
   }
   function totalExtras() { return extrasChoisis().reduce(function(s, x){ return s + (x.total || 0); }, 0); }
-  function ligneExtra(x) { var p = x.total == null ? t("cpm.ex.devis") : fmtEur(x.total); return x.texte && x.cle === "demande_speciale" ? t("cpm.ex.ligne1", { l: x.libelle, p: p }) + " · " + x.texte : x.qte > 1 || !x.texte ? t("cpm.ex.ligne", { l: x.libelle, n: x.qte, p: p }) : t("cpm.ex.ligne1", { l: x.libelle + (x.texte ? " « " + x.texte + " »" : ""), p: p }); }
+  function ligneExtra(x) { return x.libelle + (x.qte > 1 ? " ×" + x.qte : "") + (x.texte ? (x.cle === "demande_speciale" ? " · " : " « ") + x.texte + (x.cle === "demande_speciale" ? "" : " »") : "") + " · " + t("cpm.ex.supp"); }
   async function chargerExtras() {
     try {
       if (typeof supabase === "undefined" || !supabase || !supabase.from) return;
@@ -8127,7 +8303,7 @@ var CP_MERCEDES_CONFIG = {
       if (!r || !(r.prix > 0) || $("cpm-prix") !== z) return devis();
       var p = (window.__twAppliquerSupplement ? window.__twAppliquerSupplement(r.prix, "mercedes_classe_e", f.pax) : { prix: r.prix }).prix;
       p = Math.round((p + totalExtras()) * 100) / 100;
-      etat.prix = p; etat.prixTxt = totalExtras() ? t("cpm.ex.inclus") : "";
+      etat.prix = p; etat.prixTxt = extrasChoisis().length ? t("cpm.ex.inclus") : "";
       z.innerHTML = '<small>' + e(t("cpm.prixFixe")) + '</small><b>' + e(fmtEur(p)) + '</b>' + (etat.prixTxt ? '<span>' + e(etat.prixTxt) + '</span>' : "") + '<span>' + e(t("cpm.prixS")) + '</span>';
     } catch (x) { console.warn("[cpm] prix", x); devis(); }
   }
@@ -9235,7 +9411,7 @@ const TWA_DATA = [
  ["What are your Private driver standards?","The driver: dark, smart attire, punctual (there before the time), discreet and courteous, helps with your luggage. The car: recent black Mercedes, clean, comfortable and quiet, non-smoking. The service: fixed price given before booking, flight or train tracking, waiting time included, free water on board."],
  "prive","pr1"],
 ["pr4","prive","O","options extras siege rehausseur pancarte demande speciale fleurs boisson opties extra flowers drinks",
- ["Quelles options pour le Chauffeur privé ?","Options à réserver à l'avance : siège bébé / enfant, rehausseur, accueil avec pancarte, demande spéciale (fleurs, boisson, arrêt… — sur devis). Les prix s'affichent dans l'écran Chauffeur privé."],
+ ["Quelles options pour le Chauffeur privé ?","Options à réserver à l'avance : siège bébé / enfant, rehausseur, accueil avec pancarte, demande spéciale (fleurs, boisson, arrêt…). Ces options font l'objet d'un supplément."],
  ["Welke opties voor de Privéchauffeur?","Opties om vooraf te reserveren: baby-/kinderzitje, zittingverhoger, ontvangst met naambord, speciale aanvraag (bloemen, drankje, stop… — op offerte). De prijzen staan in het Privéchauffeur-scherm."],
  ["Which options for the Private driver?","Options to book in advance: baby / child seat, booster, meet & greet with sign, special request (flowers, drink, stop… — on quote). Prices are shown in the Private driver screen."],
  "prive","v5,pr2"],

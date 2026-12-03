@@ -18,6 +18,224 @@
 })();
 </script>
 <script>
+/* ===== TWGeo : géocodage Taxi Wal (Belgique d'abord) — v1 ===== */
+(function () {
+  if (window.TWGeo) return;
+  const MONS = { lat: 50.45, lon: 3.95 };
+  // Belgique + zone frontalière (Lille, Maubeuge, Maastricht, Aix-la-Chapelle, Luxembourg)
+  const BBOX = { minLon: 2.3, minLat: 49.4, maxLon: 6.6, maxLat: 51.6 };
+  const ETRANGER = /\b(france|frankrijk|pays[- ]bas|nederland|holland[e]?|allemagne|deutschland|germany|luxembourg|angleterre|england|royaume[- ]uni|london|londres|paris|roissy|orly|charles[- ]de[- ]gaulle|cdg|beauvais|schiphol|amsterdam|rotterdam|cologne|k[oö]ln|d[uü]sseldorf|frankfurt|francfort|lille|lesquin|roubaix|tourcoing|maubeuge|valenciennes|dunkerque|calais|reims|strasbourg|metz)\b|\b\d{5}\b/i;
+  const norm = t => String(t || "").trim().replace(/\s+/g, " ").toLowerCase();
+  function rad(x) { return x * Math.PI / 180; }
+  function distanceM(a1, o1, a2, o2) {
+    const R = 6371000, dA = rad(a2 - a1), dO = rad(o2 - o1);
+    const h = Math.sin(dA / 2) ** 2 + Math.cos(rad(a1)) * Math.cos(rad(a2)) * Math.sin(dO / 2) ** 2;
+    return 2 * R * Math.asin(Math.sqrt(h));
+  }
+  function dansZone(lat, lon) { return lat >= BBOX.minLat && lat <= BBOX.maxLat && lon >= BBOX.minLon && lon <= BBOX.maxLon; }
+  function estEtrangerExplicite(q) { return ETRANGER.test(String(q || "")); }
+  // Trie / filtre les résultats photon (GeoJSON features) : Belgique d'abord.
+  // Hors demande explicite d'un pays voisin, un résultat étranger hors zone frontalière est écarté
+  // s'il existe au moins un résultat belge ou frontalier.
+  function trier(features, q) {
+    const explicite = estEtrangerExplicite(q);
+    const l = (features || []).map((f, i) => {
+      const c = (f && f.geometry && f.geometry.coordinates) || [];
+      const p = (f && f.properties) || {};
+      const cc = String(p.countrycode || "").toUpperCase();
+      const zone = c.length ? dansZone(c[1], c[0]) : false;
+      let score = cc === "BE" ? 0 : zone ? 1 : 3;
+      if (explicite && cc !== "BE") score = -0.5; // pays voisin demandé explicitement
+      return { f, i, score, zone, cc };
+    });
+    l.sort((a, b) => a.score - b.score || a.i - b.i);
+    const proches = l.filter(x => x.cc === "BE" || x.zone);
+    const garde = explicite || !proches.length ? l : proches;
+    return garde.map(x => x.f);
+  }
+  // ---- Mémoire adresse -> coordonnées (choisies dans les suggestions) ----
+  const vus = {};
+  function libelle(p) {
+    try { if (typeof window.libelleAdresse === "function") return window.libelleAdresse(p); } catch (e) {}
+    try { if (typeof libelleAdresse === "function") return libelleAdresse(p); } catch (e) {} // eslint-disable-line
+    return [p.name, [p.street, p.housenumber].filter(Boolean).join(" "), [p.postcode, p.city].filter(Boolean).join(" ")].filter(Boolean).join(", ");
+  }
+  function noter(features) {
+    (features || []).forEach(f => {
+      try {
+        const c = f.geometry.coordinates, p = f.properties || {};
+        const lab = libelle(p);
+        if (lab) vus[norm(lab)] = { lat: c[1], lon: c[0], pays: p.countrycode || "" };
+      } catch (e) {}
+    });
+  }
+  function client() { try { return (typeof supabase !== "undefined" && supabase && supabase.rpc) ? supabase : null; } catch (e) { return null; } } // eslint-disable-line
+  const envoyes = {};
+  function memoriser(adresse) {
+    const k = norm(adresse), v = vus[k];
+    if (!v || envoyes[k]) return;
+    envoyes[k] = 1;
+    const sb = client();
+    if (sb) sb.rpc("geo_memoriser", { p_adresse: String(adresse).trim(), p_lat: v.lat, p_lon: v.lon, p_pays: v.pays || null }).then(() => {}, () => {});
+  }
+  function memoriserPoint(adresse, lat, lon) { if (adresse && lat != null) { vus[norm(adresse)] = { lat, lon, pays: "" }; memoriser(adresse); } }
+  document.addEventListener("change", e => { const t = e.target; if (t && t.tagName === "INPUT" && t.value) memoriser(t.value); }, true);
+  document.addEventListener("focusout", e => { const t = e.target; if (t && t.tagName === "INPUT" && t.value) setTimeout(() => memoriser(t.value), 400); }, true);
+
+  // ---- Interception des appels de géocodage (toutes les apps) ----
+  const fetchOrig = window.fetch.bind(window);
+  function reecrire(url) {
+    let u; try { u = new URL(url); } catch (e) { return null; }
+    if (u.hostname === "photon.komoot.io" && u.pathname.startsWith("/api")) {
+      const q = u.searchParams.get("q") || "", lim = Number(u.searchParams.get("limit") || 6);
+      u.searchParams.set("lang", "fr");
+      u.searchParams.set("lat", MONS.lat); u.searchParams.set("lon", MONS.lon);
+      if (!estEtrangerExplicite(q)) u.searchParams.set("bbox", [BBOX.minLon, BBOX.minLat, BBOX.maxLon, BBOX.maxLat].join(","));
+      u.searchParams.set("limit", Math.max(lim, 8));
+      return { url: u.toString(), type: "photon", q, lim };
+    }
+    if (u.hostname === "nominatim.openstreetmap.org" && u.pathname.startsWith("/search")) {
+      const q = u.searchParams.get("q") || "", lim = Number(u.searchParams.get("limit") || 1);
+      u.searchParams.set("countrycodes", estEtrangerExplicite(q) ? "be,fr,nl,lu,de,gb" : "be");
+      u.searchParams.set("viewbox", [BBOX.minLon, BBOX.maxLat, BBOX.maxLon, BBOX.minLat].join(","));
+      u.searchParams.set("accept-language", "fr");
+      return { url: u.toString(), type: "nominatim", q, lim };
+    }
+    return null;
+  }
+  window.fetch = async function (entree, init) {
+    const brut = typeof entree === "string" ? entree : (entree instanceof URL ? entree.toString() : null);
+    const r = brut ? reecrire(brut) : null;
+    if (!r) return fetchOrig(entree, init);
+    const rep = await fetchOrig(r.url, init);
+    if (!rep.ok) return rep;
+    let d; try { d = await rep.clone().json(); } catch (e) { return rep; }
+    if (r.type === "photon" && d && Array.isArray(d.features)) {
+      d.features = trier(d.features, r.q).slice(0, r.lim);
+      noter(d.features);
+    } else if (r.type === "nominatim" && Array.isArray(d)) {
+      d = d.slice(0, r.lim);
+    }
+    return new Response(JSON.stringify(d), { status: 200, headers: { "Content-Type": "application/json" } });
+  };
+
+  // ---- Géocodage d'une adresse (coords mémorisées d'abord, jamais un nom court tout seul) ----
+  async function coords(adresse) {
+    const k = norm(adresse);
+    if (!k) return null;
+    if (vus[k]) return vus[k];
+    const sb = client();
+    if (sb) {
+      try {
+        const { data } = await sb.rpc("geo_coords", { p_adresses: [String(adresse).trim()] });
+        if (data && data[0] && data[0].lat != null) return (vus[k] = { lat: data[0].lat, lon: data[0].lon });
+      } catch (e) {}
+    }
+    try {
+      const rep = await window.fetch("https://photon.komoot.io/api/?limit=6&q=" + encodeURIComponent(adresse));
+      const d = await rep.json(); const f = d.features && d.features[0];
+      if (f) return (vus[k] = { lat: f.geometry.coordinates[1], lon: f.geometry.coordinates[0], devine: true });
+    } catch (e) {}
+    return null;
+  }
+  // Coordonnées d'un point de course : colonnes enregistrées, puis mémoire, puis géocodage biaisé Belgique
+  async function coordsCourse(course, quoi) {
+    const la = course && course[quoi + "_lat"], lo = course && course[quoi + "_lon"];
+    if (la != null && lo != null) return { lat: Number(la), lon: Number(lo) };
+    return coords(course && course[quoi === "depart" ? "adresse_depart" : "adresse_arrivee"]);
+  }
+  function avecPays(a) { a = String(a || "").trim(); return /belg|france|nederland|deutschland|luxembourg|\b(BE|FR|NL|DE|LU)\b/i.test(a) || estEtrangerExplicite(a) ? a : a + ", Belgique"; }
+  // Liens GPS : lat,lon si connus, sinon adresse complète + « , Belgique »
+  function lienNav(app, adresse, c) {
+    const pt = c && c.lat != null ? c.lat + "," + c.lon : null;
+    const a = encodeURIComponent(pt || avecPays(adresse));
+    if (app === "waze") return pt ? `https://waze.com/ul?ll=${a}&navigate=yes` : `https://waze.com/ul?q=${a}&navigate=yes`;
+    if (app === "apple") return `https://maps.apple.com/?daddr=${a}&dirflg=d`;
+    return `https://www.google.com/maps/dir/?api=1&destination=${a}&travelmode=driving`;
+  }
+
+  // ---- « Ma position » : GPS précis + adresse vérifiée (≤ 1 km du point) ----
+  function positionPrecise(opts) {
+    opts = opts || {};
+    const maxMs = opts.maxMs || 15000, cible = opts.cible || 50;
+    return new Promise((resolve, reject) => {
+      if (!navigator.geolocation) { reject({ code: 2, message: "Géolocalisation non disponible" }); return; }
+      let meilleur = null, id = null, fini = false, minut = null;
+      const terminer = (ok, v) => {
+        if (fini) return; fini = true; clearTimeout(minut);
+        try { if (id != null) navigator.geolocation.clearWatch(id); } catch (e) {}
+        ok ? resolve(v) : reject(v);
+      };
+      try {
+        id = navigator.geolocation.watchPosition(pos => {
+          const c = pos.coords, acc = typeof c.accuracy === "number" ? c.accuracy : 99999;
+          if (!meilleur || acc < meilleur.accuracy) meilleur = { lat: c.latitude, lon: c.longitude, accuracy: acc };
+          try { opts.surMaj && opts.surMaj(meilleur.accuracy); } catch (e) {}
+          if (meilleur.accuracy <= cible) terminer(true, meilleur);
+        }, err => {
+          if (err && err.code === 1) terminer(false, err);
+          else if (!meilleur && err && err.code !== 3) terminer(false, err);
+        }, { enableHighAccuracy: true, maximumAge: 0, timeout: maxMs });
+      } catch (e) { terminer(false, e); return; }
+      minut = setTimeout(() => meilleur ? terminer(true, meilleur) : terminer(false, { code: 3 }), maxMs);
+    });
+  }
+  function formater(p) {
+    const rue = p.street ? p.street + (p.housenumber ? " " + p.housenumber : "") : "";
+    const ville = [p.postcode, p.city || p.town || p.village || p.locality].filter(Boolean).join(" ");
+    const m = [];
+    if (rue) m.push(rue); else if (p.name) m.push(p.name);
+    if (ville) m.push(ville);
+    if (p.countrycode && String(p.countrycode).toUpperCase() !== "BE" && p.country) m.push(p.country);
+    return m.join(", ");
+  }
+  // Choisit le résultat inverse le plus proche ; null si tout est à plus de 1 km (exporté pour les tests)
+  function choisirInverse(features, lat, lon) {
+    const cands = (features || []).map(f => {
+      const c = f.geometry && f.geometry.coordinates, p = f.properties || {};
+      return { p, lat: c && c[1], lon: c && c[0], dist: c ? distanceM(lat, lon, c[1], c[0]) : Infinity };
+    }).filter(x => x.dist <= 1000).sort((a, b) => a.dist - b.dist);
+    return cands.find(x => x.dist <= 150 && x.p.street && x.p.housenumber) || cands.find(x => x.dist <= 150 && x.p.street) || cands[0] || null;
+  }
+  async function adresseDepuisPosition(lat, lon) {
+    try {
+      const r = await fetchOrig(`https://photon.komoot.io/reverse?lang=fr&limit=5&radius=0.3&lat=${lat}&lon=${lon}`);
+      const d = await r.json();
+      const ch = choisirInverse(d.features, lat, lon);
+      if (ch) { const texte = formater(ch.p); if (texte) return { texte, cp: ch.p.postcode || "", dist: ch.dist }; }
+    } catch (e) { console.warn("photon reverse", e); }
+    try {
+      const r = await fetchOrig(`https://nominatim.openstreetmap.org/reverse?format=jsonv2&zoom=18&addressdetails=1&lat=${lat}&lon=${lon}&accept-language=fr`);
+      const d = await r.json(), a = d && d.address;
+      if (a && d.lat != null && distanceM(lat, lon, Number(d.lat), Number(d.lon)) <= 1000) {
+        const texte = formater({ name: a.amenity || a.shop || a.building || "", street: a.road || a.pedestrian || a.footway, housenumber: a.house_number, postcode: a.postcode, city: a.city || a.town || a.village || a.municipality, countrycode: a.country_code, country: a.country });
+        if (texte) return { texte, cp: a.postcode || "" };
+      }
+    } catch (e) { console.warn("nominatim reverse", e); }
+    return null;
+  }
+  function avertir(msg) {
+    try {
+      const b = document.createElement("div");
+      b.textContent = msg;
+      b.style.cssText = "position:fixed;left:10px;right:10px;top:10px;z-index:99998;background:#fff4d6;color:#6b4a00;border:1px solid #e8c15a;padding:10px 12px;border-radius:10px;font:14px Arial,sans-serif;box-shadow:0 4px 14px rgba(0,0,0,.15)";
+      document.body.appendChild(b); setTimeout(() => b.remove(), 6000);
+    } catch (e) {}
+  }
+  // Remplit un champ avec l'adresse de la position actuelle. Renvoie {texte, lat, lon, accuracy}.
+  async function maPosition(opts) {
+    const fix = await positionPrecise(opts);
+    if (fix.accuracy > 5000) throw { code: 2, message: "Position trop imprécise" };
+    const r = await adresseDepuisPosition(fix.lat, fix.lon);
+    if (!r) throw { code: 4, message: "Adresse introuvable" };
+    vus[norm(r.texte)] = { lat: fix.lat, lon: fix.lon, pays: "BE" };
+    if (fix.accuracy > 100) avertir(`⚠️ Position approximative (± ${Math.round(fix.accuracy)} m). Vérifie l'adresse avant de valider.`);
+    return { texte: r.texte, cp: r.cp, lat: fix.lat, lon: fix.lon, accuracy: fix.accuracy };
+  }
+  window.TWGeo = { MONS, BBOX, trier, estEtrangerExplicite, coords, coordsCourse, lienNav, avecPays, positionPrecise, adresseDepuisPosition, choisirInverse, maPosition, memoriser, memoriserPoint, distanceM, avertir, _vus: vus };
+})();
+</script>
+<script>
 // Messages non bloquants : sur iPhone (appli sur l'écran d'accueil), une alerte système peut rester
 // invisible et bloquer toute l'application (plus aucun bouton ne répond). On affiche donc nos propres messages.
 (function () {
@@ -140,12 +358,16 @@ function dateLocaleISO(d) {
 }
 // ================== « Y ALLER » : ouvrir l'adresse dans l'app GPS au choix ==================
 const APPS_GPS = {
-  google: { nom: "Google Maps", icone: "🗺️", url: (a, etapes) => `https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(a)}${etapes && etapes.length ? "&waypoints=" + encodeURIComponent(etapes.join("|")) : ""}&travelmode=driving` },
-  waze:   { nom: "Waze", icone: "🚙", url: (a) => `https://waze.com/ul?q=${encodeURIComponent(a)}&navigate=yes` },
-  apple:  { nom: "Plans (Apple)", icone: "🍎", url: (a) => `https://maps.apple.com/?daddr=${encodeURIComponent(a)}&dirflg=d` }
+  // Coordonnées enregistrées (lat,lon) en priorité ; sinon adresse complète + « , Belgique » (jamais un nom court seul)
+  google: { nom: "Google Maps", icone: "🗺️", url: (a, etapes, c) => TWGeo.lienNav("google", a, c) + (etapes && etapes.length ? "&waypoints=" + encodeURIComponent(etapes.map(TWGeo.avecPays).join("|")) : "") },
+  waze:   { nom: "Waze", icone: "🚙", url: (a, etapes, c) => TWGeo.lienNav("waze", a, c) },
+  apple:  { nom: "Plans (Apple)", icone: "🍎", url: (a, etapes, c) => TWGeo.lienNav("apple", a, c) }
 };
-function ouvrirNavigation(adresse, etapes) {
+function ouvrirNavigation(adresse, etapes, coordsConnues) {
   if (!adresse || !String(adresse).trim()) { alert("Pas encore d'adresse."); return; }
+  // coordonnées : celles de la course si connues, sinon mémoire partagée / géocodage biaisé Belgique (pendant que la liste s'affiche)
+  let coordsNav = coordsConnues && coordsConnues.lat != null ? coordsConnues : null;
+  if (!coordsNav) Promise.resolve(coordsConnues && coordsConnues.then ? coordsConnues : TWGeo.coords(adresse)).then(c => { if (c && c.lat != null) coordsNav = c; }, () => {});
   let prefere = null;
   try { prefere = localStorage.getItem("taxiwal_app_gps"); } catch (e) {}
   const fond = document.createElement("div");
@@ -165,7 +387,7 @@ function ouvrirNavigation(adresse, etapes) {
     const k = b.dataset.app;
     try { localStorage.setItem("taxiwal_app_gps", k); } catch (e) {}
     fermer();
-    window.open(APPS_GPS[k].url(adresse, etapes), "_blank");
+    window.open(APPS_GPS[k].url(adresse, etapes, coordsNav), "_blank");
   }));
 }
 
@@ -467,6 +689,16 @@ window.onerror = function(msg, url, line, col, err) {
   #vehicule-du-jour-chauffeur.sans{ background:#fff4e0; border:1px solid #e9c27a; color:#6b4200; }
 /* Masque fixe sous la barre d'état iPhone (l'heure ne passe plus sur le contenu au défilement) */
 body::before{content:"";position:fixed;top:0;left:0;right:0;height:env(safe-area-inset-top,0px);background:var(--noir);z-index:80;pointer-events:none}
+
+/* Rangée de statut compacte : Disponible / Pause (le GPS suit la feuille de route, pas ce bouton) */
+#rangee-statut{display:flex;align-items:center;gap:6px;margin:8px 12px 0;padding:4px;background:#f2f3f5;border:1px solid #d5d8dc;border-radius:999px;max-height:52px;box-sizing:border-box}
+#rangee-statut .rs-pill{flex:none;width:auto;margin:0;min-height:44px;padding:0 14px;border-radius:999px;border:none;background:transparent;color:#3a4250;font-weight:800;font-size:.92rem;box-shadow:none}
+#rangee-statut .rs-pill.actif#rs-dispo{background:#178a46;color:#fff}
+#rangee-statut .rs-pill.actif#rs-pause{background:#e8a200;color:#1d1400}
+#rs-info{flex:1;min-width:0;font-size:.75rem;color:#555;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#rs-gps{flex:none;font-size:1rem;padding:0 8px;opacity:.35}
+#rs-gps.on{opacity:1}
+#etat-suivi-gps{display:none!important}
 </style>
 <style id="tw-mobile-safe">
 /* Confort mobile (iPhone + Android) : pas de défilement de côté, pas de zoom au toucher, champs lisibles */
@@ -575,7 +807,13 @@ body.tw-externe #vehicule-du-jour-chauffeur, body.tw-externe #bloc-gains-jour, b
     <div id="bandeau-notifs-texte">⚠️ Tes notifications ne fonctionnent pas : tu ne seras pas prévenu des nouvelles courses.</div>
     <button type="button" id="btn-reactiver-notifs" style="margin-top:10px; width:100%; background:#c81e2c; color:#fff; border:none; border-radius:10px; padding:13px; font-weight:700; font-size:1rem;">🔔 Réactiver les notifications</button>
   </div>
-  <div id="barre-dispo">
+  <div id="rangee-statut" role="group" aria-label="Disponibilité">
+    <button type="button" id="rs-dispo" class="rs-pill">🟢 Disponible</button>
+    <button type="button" id="rs-pause" class="rs-pill">⏸️ Pause</button>
+    <span id="rs-info"></span>
+    <span id="rs-gps" title="Suivi GPS">📍</span>
+  </div>
+  <div id="barre-dispo" style="display:none !important;">
     <span id="label-dispo">Disponible pour les courses</span>
     <div class="switch" id="switch-dispo"></div>
   </div>
@@ -1807,15 +2045,14 @@ function messageErreurPosition(err) {
     const cible = $(b.dataset.pos);
     if (!navigator.geolocation) { alert("Localisation indisponible sur ce téléphone."); return; }
     const avant = b.textContent; b.disabled = true; b.textContent = "📍 Recherche…";
-    obtenirPosition().then(async (pos) => {
+    TWGeo.maPosition().then(async (pos) => {
       try {
-        const r = await fetch(`https://photon.komoot.io/reverse?lang=fr&lat=${pos.coords.latitude}&lon=${pos.coords.longitude}`);
-        const d = await r.json();
-        const lib = libelleAdresse((d.features && d.features[0] && d.features[0].properties) || {});
-        if (lib) cible.value = lib; else alert("Adresse introuvable, tape-la à la main.");
+        const res = pos && pos.texte ? pos : null;
+        if (res) { cible.value = res.texte; TWGeo.memoriserPoint(res.texte, res.lat, res.lon); cible.dispatchEvent(new Event("change", { bubbles: true })); }
+        else alert("Adresse introuvable, tape-la à la main.");
       } catch (e) { alert("Adresse introuvable, tape-la à la main."); }
       b.disabled = false; b.textContent = avant;
-    }, (err) => { b.disabled = false; b.textContent = avant; alert(messageErreurPosition(err)); });
+    }, (err) => { b.disabled = false; b.textContent = avant; alert(err && err.code === 4 ? "Adresse introuvable, tape-la à la main." : messageErreurPosition(err)); });
   }));
   $("dc-inverser").addEventListener("click", () => {
     try {
@@ -1825,7 +2062,7 @@ function messageErreurPosition(err) {
   });
   $("dc-carte").addEventListener("click", () => {
     if (!$("dc-depart").value || !$("dc-arrivee").value) { alert("Remplis d'abord le départ et l'arrivée."); return; }
-    window.open(`https://www.google.com/maps/dir/?api=1&origin=${encodeURIComponent($("dc-depart").value)}&destination=${encodeURIComponent($("dc-arrivee").value)}&travelmode=driving`, "_blank");
+    window.open(`https://www.google.com/maps/dir/?api=1&origin=${encodeURIComponent(TWGeo.avecPays($("dc-depart").value))}&destination=${encodeURIComponent(TWGeo.avecPays($("dc-arrivee").value))}&travelmode=driving`, "_blank");
   });
   document.querySelectorAll(".form-demande [data-jour]").forEach(b => b.addEventListener("click", () => {
     const d = new Date(); d.setDate(d.getDate() + Number(b.dataset.jour)); $("dc-date").value = dateLocaleISO(d);
@@ -2364,6 +2601,10 @@ async function activerTempsReelFeuilles() {
     .channel("feuilles-chauffeur-" + user.id)
     .on("postgres_changes",
       { event: "*", schema: "public", table: "feuilles_route", filter: `chauffeur_id=eq.${user.id}` },
+      () => { try { verifierSuiviParFeuille(); } catch (e) {} }
+    )
+    .on("postgres_changes",
+      { event: "*", schema: "public", table: "feuilles_route", filter: `chauffeur_id=eq.${user.id}` },
       () => { rechargerHistoriqueSiVisible(); svcMajEnService(true); }
     )
     .on("postgres_changes",
@@ -2382,7 +2623,7 @@ function activerLocalisationAutomatique() {
       dispoActive = !modePrive && !(choix && choix.jour === new Date().toDateString() && choix.dispo === false);
       switchDispo.classList.toggle("actif", dispoActive);
       if (modePrive) { majDisponibilite(false); pontGpsNatif(true); majModePriveBase(true, 0, true); return; } // 🔒 privé : on ne partage pas
-      demarrerPartagePosition();
+      verifierSuiviParFeuille().finally(() => demarrerPartagePosition());
     },
     (err) => {
       console.error("Localisation automatique impossible :", err);
@@ -3126,7 +3367,17 @@ ${(Array.isArray(course.arrets) ? course.arrets : []).filter(a => a && a.adresse
     const versClient = course.statut !== "en_cours";
     const btnGps = creerBouton(versClient ? "🧭 Aller chercher le client" : "🧭 Y aller (destination)", () => {
       const etapes = versClient ? [] : (Array.isArray(course.arrets) ? course.arrets : []).filter(x => x && x.adresse).map(x => x.adresse);
-      ouvrirNavigation(versClient ? course.adresse_depart : course.adresse_arrivee, etapes);
+      const cible = TWGeo.coordsCourse(course, versClient ? "depart" : "arrivee");
+      ouvrirNavigation(versClient ? course.adresse_depart : course.adresse_arrivee, etapes, cible);
+      // 🚕 Prévenir le client (push + suivi en direct) : une seule fois, avec l'arrivée estimée si possible
+      if (versClient && !course.en_route_at) (async () => {
+        let min = null;
+        try {
+          const c = await cible, p = derniereLecturePosition;
+          if (c && p) min = Math.max(1, Math.round((await ttwItineraire([{ lat: p.coords.latitude, lon: p.coords.longitude }, c])).min));
+        } catch (_) {}
+        try { const { data } = await supabase.rpc("chauffeur_en_route", { p_course: course.id, p_minutes: min }); if (data) course.en_route_at = new Date().toISOString(); } catch (_) {}
+      })();
     });
     btnGps.style.background = "#3b82c4";
     actions.appendChild(btnGps);
@@ -3212,18 +3463,8 @@ async function ttwGeocoder(adresse) {
   const cle = String(adresse || "").trim();
   if (!cle) return null;
   if (ttwCacheGeo[cle]) return ttwCacheGeo[cle];
-  try {
-    const r = await fetch("https://photon.komoot.io/api/?lang=fr&limit=1&lat=50.45&lon=3.95&q=" + encodeURIComponent(cle));
-    const d = await r.json();
-    const f = d.features && d.features[0];
-    if (f) return (ttwCacheGeo[cle] = { lat: f.geometry.coordinates[1], lon: f.geometry.coordinates[0] });
-  } catch (e) { /* repli Nominatim */ }
-  try {
-    const r = await fetch("https://nominatim.openstreetmap.org/search?format=json&limit=1&countrycodes=be,fr&q=" + encodeURIComponent(cle));
-    const d = await r.json();
-    if (d && d[0]) return (ttwCacheGeo[cle] = { lat: parseFloat(d[0].lat), lon: parseFloat(d[0].lon) });
-  } catch (e) {}
-  return null;
+  const c = await TWGeo.coords(cle);   // mémoire partagée, puis géocodage limité à la Belgique
+  return c ? (ttwCacheGeo[cle] = { lat: c.lat, lon: c.lon }) : null;
 }
 async function ttwItineraire(points) {
   const coords = points.map(p => p.lon + "," + p.lat).join(";");
@@ -3639,6 +3880,7 @@ switchDispo.addEventListener("click", () => {
   // Disponible / occupé uniquement : l'envoi de la position continue dans les deux cas
   majDisponibilite(dispoActive);
   if (suiviGpsId === null) { alertePermissionSuiviMontree = false; demarrerPartagePosition(); }
+  try { rsMaj(); } catch (e) {}
 });
 
 // Utilisateur connecté lu sur le téléphone (instantané, pas d'appel réseau)
@@ -3775,6 +4017,7 @@ function afficherEtatSuivi(etat) {
   if (!ok || !ko) return;
   localisationRefusee = etat === "refuse";
   ok.style.display = etat === "actif" && !window.TAXIWAL_GPS_NATIF ? "block" : "none";
+  try { const g = document.getElementById("rs-gps"); if (g) { g.classList.toggle("on", etat === "actif"); g.title = etat === "actif" ? "Suivi GPS actif (feuille de route ouverte)" : "Suivi GPS arrêté"; } } catch (e) {}
   ko.style.display = localisationRefusee ? "block" : "none";
   if (localisationRefusee) document.getElementById("bandeau-gps-refuse-aide").textContent = messageErreurPosition({ code: 1 }).replace(/^📍 /, "");
 }
@@ -3820,8 +4063,29 @@ function gererErreurSuiviGps(err) {
   alertePermissionSuiviMontree = true;
   alert(messageErreurPosition(err));
 }
+// 📍 Suivi GPS = feuille de route OUVERTE (non signée) — indépendant du bouton « Disponible pour une course »
+// null = pas encore su (ou pas de réseau) → on suit par prudence ; false = aucune feuille ouverte → aucun envoi.
+let suiviParFeuille = null, feuilleOuverteId = null;
+async function verifierSuiviParFeuille() {
+  try {
+    const user = await utilisateurRapide();
+    if (!user) return;
+    const { data, error } = await supabase.from("feuilles_route").select("id, interruptions").eq("chauffeur_id", user.id)
+      .or("signee.is.null,signee.eq.false").is("heure_fin", null).limit(1);
+    if (error) return;
+    const ouverte = !!(data && data.length);
+    if (ouverte === suiviParFeuille) return;
+    suiviParFeuille = ouverte;
+    feuilleOuverteId = ouverte ? data[0].id : null;
+    try { rsMaj(); } catch (e) {}
+    if (ouverte) { alertePermissionSuiviMontree = false; demarrerPartagePosition(); if (!modePrive) pontGpsNatif(false); }
+    else arreterPartagePosition();
+  } catch (e) { /* réseau : on garde l'état actuel */ }
+}
+setInterval(verifierSuiviParFeuille, 60000);
 function demarrerPartagePosition() {
   if (modePrive) return; // 🔒 mode privé : aucun suivi GPS
+  if (suiviParFeuille === false) return; // pas de feuille de route ouverte : pas de suivi
   if (!navigator.geolocation) { alert("La géolocalisation n'est pas disponible sur cet appareil."); return; }
   if (positionInterval) clearInterval(positionInterval);
   if (suiviGpsId === null) {
@@ -3839,6 +4103,7 @@ function demarrerPartagePosition() {
 }
 
 function arreterPartagePosition() {
+  try { pontGpsNatif(true); } catch (e) {}
   if (positionInterval) clearInterval(positionInterval);
   positionInterval = null;
   if (suiviGpsId !== null) { navigator.geolocation.clearWatch(suiviGpsId); suiviGpsId = null; }
@@ -5451,8 +5716,8 @@ function twChoixCapture() {
   if(!barre||!sw||!lab) return;
   barre.setAttribute("role","button"); barre.tabIndex=0;
   function maj(){ var on=sw.classList.contains("actif"); barre.classList.toggle("en-ligne",on);
-    lab.innerHTML=on?'<span class="point-dispo"></span>EN LIGNE — disponible<small>Tu reçois les courses. Touche pour passer hors ligne.</small>'
-                    :'<span class="point-dispo"></span>HORS LIGNE<small>Touche pour te mettre disponible et recevoir des courses.</small>'; }
+    lab.innerHTML=on?'<span class="point-dispo"></span>Disponible pour une course<small>Tu reçois les courses. Touche pour te mettre en pause.</small>'
+                    :'<span class="point-dispo"></span>Pas disponible (pause)<small>Le suivi GPS continue tant que ta feuille de route est ouverte. Touche pour redevenir disponible.</small>'; }
   /* Petit son quand le chauffeur passe en ligne (montant) ou hors ligne (descendant) — seulement après un toucher */
   var ctxS=null, toucheA=0, etatAvant=sw.classList.contains("actif");
   function son(notes){ try{ var AC=window.AudioContext||window.webkitAudioContext; if(!AC) return; ctxS=ctxS||new AC(); if(ctxS.state==="suspended") ctxS.resume();
@@ -5467,12 +5732,12 @@ function twChoixCapture() {
     var f=document.createElement("div"); f.id="tw-confirm-hl";
     f.style.cssText="position:fixed;inset:0;z-index:2147482000;background:rgba(0,0,0,.55);display:flex;align-items:center;justify-content:center;padding:20px;box-sizing:border-box";
     f.innerHTML='<div style="background:#fff;border-radius:18px;padding:22px 18px;max-width:420px;width:100%;font-family:inherit;color:#222;text-align:center">'+
-      '<div style="font-size:1.3rem;font-weight:900">Passer HORS LIGNE ?</div>'+
-      '<div style="margin-top:8px;font-size:.95rem;color:#555">Tu ne recevras plus de nouvelles courses.</div>'+
+      '<div style="font-size:1.3rem;font-weight:900">Te mettre en pause ?</div>'+
+      '<div style="margin-top:8px;font-size:.95rem;color:#555">Tu ne recevras plus de nouvelles courses. Le suivi GPS continue tant que ta feuille de route est ouverte.</div>'+
       '<label style="display:flex;align-items:center;gap:12px;margin:18px 0 6px;padding:14px;border:2px solid #d5d8dc;border-radius:12px;font-weight:800;font-size:1.05rem;text-align:left;cursor:pointer">'+
-      '<input type="checkbox" id="tw-hl-coche" style="width:26px;height:26px;flex:none;accent-color:#c81e2c">Oui, je veux passer hors ligne</label>'+
-      '<button type="button" id="tw-hl-ok" disabled style="display:block;width:100%;margin-top:12px;padding:16px;border:none;border-radius:12px;background:#c81e2c;color:#fff;font-weight:900;font-size:1.1rem;opacity:.4">Passer hors ligne</button>'+
-      '<button type="button" id="tw-hl-non" style="display:block;width:100%;margin-top:10px;padding:16px;border:none;border-radius:12px;background:#178a46;color:#fff;font-weight:900;font-size:1.1rem">Rester EN LIGNE</button></div>';
+      '<input type="checkbox" id="tw-hl-coche" style="width:26px;height:26px;flex:none;accent-color:#c81e2c">Oui, je me mets en pause</label>'+
+      '<button type="button" id="tw-hl-ok" disabled style="display:block;width:100%;margin-top:12px;padding:16px;border:none;border-radius:12px;background:#c81e2c;color:#fff;font-weight:900;font-size:1.1rem;opacity:.4">Me mettre en pause</button>'+
+      '<button type="button" id="tw-hl-non" style="display:block;width:100%;margin-top:10px;padding:16px;border:none;border-radius:12px;background:#178a46;color:#fff;font-weight:900;font-size:1.1rem">Rester disponible</button></div>';
     document.body.appendChild(f);
     var c=f.querySelector("#tw-hl-coche"), ok=f.querySelector("#tw-hl-ok");
     c.addEventListener("change",function(){ ok.disabled=!c.checked; ok.style.opacity=c.checked?"1":".4"; });
@@ -5536,6 +5801,14 @@ function twChoixCapture() {
 #tw-accueil-ch .twc .twc-points i{width:8px;height:8px;border-radius:50%;background:#5b6b82}
 #tw-accueil-ch .twc .twc-points i.on{background:#22b35e;width:22px;border-radius:4px}
 @media (hover:hover) and (pointer:fine){#tw-accueil-ch .twc .v{flex-basis:31%}}
+
+/* Écran principal « une page » (390×844) : tuiles compactes sur 3 colonnes, blocs explicatifs réduits */
+#ecran-principal .onglets{grid-template-columns:repeat(3,minmax(0,1fr))!important;gap:6px!important;margin-left:12px!important;margin-right:12px!important}
+#ecran-principal .onglets > button{min-height:56px!important;padding:6px 4px!important;font-size:.78rem!important;line-height:1.15!important;border-radius:12px!important}
+#bloc-photos-vehicule{display:flex!important;align-items:center;gap:8px;padding:6px 10px!important;margin-top:6px!important}
+#bloc-photos-vehicule .pv-aide{display:none!important}
+#bloc-photos-vehicule .pv-titre{flex:1;font-size:.85rem!important;margin:0!important}
+#bloc-photos-vehicule #pv-bouton{width:auto!important;min-height:44px;padding:0 12px!important;margin:0!important;font-size:.85rem!important;display:flex!important;align-items:center}
 </style>
 <script>
 /* Guide Taxi Wal pour les chauffeurs (lecture seule) + carrousel des voitures de l'accueil */
@@ -5563,7 +5836,7 @@ function twChoixCapture() {
       return '<div class="twg-c' + (l.partenaire ? " part" : "") + '"><b>' + esc(l.nom) + '</b>'
         + ((l.partenaire || l.distinction) ? '<div class="bd">' + (l.partenaire ? "⭐ Partenaire Taxi Wal " : "") + esc(l.distinction || "") + '</div>' : "")
         + '<p>' + esc([l.type, l.gamme, l.ville].filter(Boolean).join(" · ")) + '</p>' + (l.adresse ? '<p>📍 ' + esc(l.adresse) + '</p>' : "") + (l.horaires ? '<p>🕒 ' + esc(l.horaires) + '</p>' : "")
-        + '<div class="twg-act"><a href="https://www.google.com/maps/dir/?api=1&destination=' + a + '" target="_blank" rel="noopener">📍 Itinéraire</a><a class="s" href="https://waze.com/ul?q=' + a + '&navigate=yes" target="_blank" rel="noopener">Waze</a>'
+        + '<div class="twg-act"><a href="' + esc(TWGeo.lienNav("google", l.adresse || l.nom, l.lat != null ? { lat: l.lat, lon: l.lon } : null)) + '" target="_blank" rel="noopener">📍 Itinéraire</a><a class="s" href="' + esc(TWGeo.lienNav("waze", l.adresse || l.nom, l.lat != null ? { lat: l.lat, lon: l.lon } : null)) + '" target="_blank" rel="noopener">Waze</a>'
         + (tel ? '<a class="s" href="tel:' + esc(tel) + '">📞</a>' : "") + '</div></div>';
     }).join("");
   }
@@ -5761,7 +6034,7 @@ function twChoixCapture() {
       var i = lireEtape(c.id), s = et[i];
       if (b.dataset.m === "nav" && s) ouvrirNavigation(s.adresse);
       if (b.dataset.m === "tel" && s) window.location.href = "tel:" + String(s.telephone).replace(/\s/g, "");
-      if (b.dataset.m === "dest") ouvrirNavigation(c.adresse_arrivee);
+      if (b.dataset.m === "dest") ouvrirNavigation(c.adresse_arrivee, [], TWGeo.coordsCourse(c, "arrivee"));
       if (b.dataset.m === "bord") { ecrireEtape(c.id, i + 1); rendreBloc(); parler(phraseEtape(c, et, i + 1)); }
       if (b.dataset.m === "retour") { ecrireEtape(c.id, Math.max(0, et.length - 1)); rendreBloc(); }
     });
@@ -5789,6 +6062,54 @@ function twChoixCapture() {
     } catch (e) {}
   });
 })();
+</script>
+
+<script>
+// ================== ⏸️ DISPONIBLE / PAUSE (une seule commande, toujours visible) ==================
+// Pause = interruption dans la feuille ouverte (même donnée que « Horaires & interruptions ») + disponible=false.
+// Le suivi GPS continue (il dépend seulement de la feuille ouverte).
+function rsHeure() { const d = new Date(); return String(d.getHours()).padStart(2, "0") + ":" + String(d.getMinutes()).padStart(2, "0"); }
+function rsCle() { return feuilleOuverteId ? "taxiwal_pause_en_cours_" + feuilleOuverteId : null; }
+function rsPause() { try { const k = rsCle(); const x = k && JSON.parse(localStorage.getItem(k) || "null"); return x && x.debut ? x : null; } catch (e) { return null; } }
+function rsFixerDispo(on) {
+  dispoActive = on; switchDispo.classList.toggle("actif", on);
+  majDisponibilite(on);
+}
+function rsMaj() {
+  const p = rsPause(), bD = document.getElementById("rs-dispo"), bP = document.getElementById("rs-pause"), inf = document.getElementById("rs-info");
+  if (!bD) return;
+  bD.classList.toggle("actif", !p && dispoActive);
+  bP.classList.toggle("actif", !!p || !dispoActive);
+  bP.textContent = p ? "▶️ Reprendre" : "⏸️ Pause";
+  inf.textContent = p ? "en pause depuis " + p.debut : (feuilleOuverteId ? "" : "pas de feuille ouverte");
+}
+async function rsFinirPause(p) {
+  const fin = rsHeure();
+  if (p.debut !== fin && feuilleOuverteId) {
+    const { data: f } = await supabase.from("feuilles_route").select("interruptions").eq("id", feuilleOuverteId).maybeSingle();
+    const avant = String((f && f.interruptions) || "").trim();
+    const { error } = await supabase.from("feuilles_route").update({ interruptions: (avant ? avant + ", " : "") + p.debut + "-" + fin }).eq("id", feuilleOuverteId);
+    if (error) { alert("⚠️ Pause non enregistrée : " + error.message); return false; }
+  }
+  try { localStorage.removeItem(rsCle()); } catch (e) {}
+  return true;
+}
+document.getElementById("rs-pause").addEventListener("click", async () => {
+  const p = rsPause();
+  if (p) { if (await rsFinirPause(p)) rsFixerDispo(true); rsMaj(); return; }
+  if (feuilleOuverteId) { try { localStorage.setItem(rsCle(), JSON.stringify({ debut: rsHeure(), t: Date.now() })); } catch (e) {} }
+  rsFixerDispo(false); rsMaj();
+});
+document.getElementById("rs-dispo").addEventListener("click", async () => {
+  const p = rsPause();
+  if (p && !(await rsFinirPause(p))) return;
+  if (modePrive) { try { definirModePrive(false, { silencieux: true }); } catch (e) {} }
+  rsFixerDispo(true); rsMaj();
+  if (suiviGpsId === null) { alertePermissionSuiviMontree = false; demarrerPartagePosition(); }
+});
+setInterval(rsMaj, 15000);
+window.addEventListener("storage", rsMaj);
+setTimeout(rsMaj, 1500);
 </script>
 </body>
 
