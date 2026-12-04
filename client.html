@@ -645,6 +645,10 @@ fr: {
   "ch.carteIndispo": "Carte indisponible pour le moment.",
   "eta.versDepart": "🚖 Votre chauffeur arrive dans ≈ {min} min · {km} km",
   "eta.arrive": "Votre chauffeur est arrivé 📍",
+  "eta2.vient": "🚕 Votre chauffeur {nom} arrive dans",
+  "eta2.versDest": "🏁 Arrivée à destination dans",
+  "eta2.arriveeVers": "Arrivée vers {heure}",
+  "eta2.maj": "Position mise à jour automatiquement toutes les 20 s",
   "eta.versArrivee": "🏁 Arrivée à destination dans ≈ {min} min (vers {heure})",
   "eta.terminee": "Course terminée",
   "eta.msgChauffeur": "Message de votre chauffeur",
@@ -1180,6 +1184,10 @@ nl: {
   "ch.carteIndispo": "Kaart momenteel niet beschikbaar.",
   "eta.versDepart": "🚖 Uw chauffeur is er over ≈ {min} min · {km} km",
   "eta.arrive": "Uw chauffeur is aangekomen 📍",
+  "eta2.vient": "🚕 Uw chauffeur {nom} komt aan over",
+  "eta2.versDest": "🏁 Aankomst op bestemming over",
+  "eta2.arriveeVers": "Aankomst rond {heure}",
+  "eta2.maj": "Positie wordt elke 20 s automatisch bijgewerkt",
   "eta.versArrivee": "🏁 Aankomst op bestemming over ≈ {min} min (rond {heure})",
   "eta.terminee": "Rit beëindigd",
   "eta.msgChauffeur": "Bericht van uw chauffeur",
@@ -1737,6 +1745,10 @@ en: {
   "ch.carteIndispo": "Map currently unavailable.",
   "eta.versDepart": "🚖 Your driver arrives in ≈ {min} min · {km} km",
   "eta.arrive": "Your driver has arrived 📍",
+  "eta2.vient": "🚕 Your driver {nom} arrives in",
+  "eta2.versDest": "🏁 Arrival at destination in",
+  "eta2.arriveeVers": "Arrival around {heure}",
+  "eta2.maj": "Position updated automatically every 20 s",
   "eta.versArrivee": "🏁 Arrival at destination in ≈ {min} min (around {heure})",
   "eta.terminee": "Ride completed",
   "eta.msgChauffeur": "Message from your driver",
@@ -2403,6 +2415,14 @@ function twPrompt(m, d) { return twDialogue("prompt", m, d); }
   .bloc-chauffeur-assigne .mini-carte-chauffeur{ height:min(58vh,380px); }
   .eta-chauffeur{ font-size:1.25rem !important; padding:12px 14px !important; text-align:center; }
   .eta-chauffeur small{ display:block; font-weight:400; font-size:.75rem; opacity:.7; }
+  .eta-chauffeur.eta2{ background:#fff; border:3px solid #1a7f37; color:#0f172a; padding:16px 14px !important; }
+  .eta2 .e2-titre{ font-size:1.15rem; font-weight:800; line-height:1.3; }
+  .eta2 .e2-min{ font-size:3rem; font-weight:900; color:#1a7f37; line-height:1.05; margin:4px 0; }
+  .eta2 .e2-min span{ font-size:1.4rem; }
+  .eta2 .e2-ligne{ font-size:1.2rem; font-weight:700; margin-top:4px; }
+  .eta2 .e2-auto{ font-size:1.2rem; font-weight:700; margin-top:10px; padding-top:10px; border-top:1px solid #d1e7d6; }
+  .eta2 .e2-auto b{ white-space:nowrap; background:#fde68a; padding:1px 8px; border-radius:6px; letter-spacing:.05em; }
+  .eta2 small{ font-size:.85rem !important; opacity:.75; margin-top:8px; }
   .msg-chauffeur-banniere{ margin:8px 0 0; padding:10px 12px; border-radius:10px; background:#fff4d6; border:1px solid #e6b800; color:#5a4300; font-weight:600; }
   .msg-chauffeur-banniere small{ display:block; font-weight:400; font-size:.75rem; }
   .mini-carte-chauffeur{ height:160px; border-radius:10px; overflow:hidden; margin:8px 0; background:#e8e8e5; }
@@ -3030,6 +3050,7 @@ label:has(> #resa-cgv),label:has(> #qr-cgv),label:has(> .cb-fs-conditions),label
       <div class="champ-adresse-rr"><input type="text" id="input-depart" placeholder="Commence à taper : ex. Rue de Boussu 12" data-i18n-placeholder="f.depart.ph"></div>
       <div class="rr-rangee">
         <button type="button" id="rr-position-depart" data-i18n="f.position">📍 Ma position actuelle</button>
+        <button type="button" id="rr-aero-depart" class="rr-aero" data-i18n="a88.btn">✈️ Aéroport</button>
       </div>
       <div class="geo-note" id="geo-note-depart"></div>
       <div class="favoris-rapides" id="favoris-rapides-depart"></div>
@@ -3040,6 +3061,7 @@ label:has(> #resa-cgv),label:has(> #qr-cgv),label:has(> .cb-fs-conditions),label
       <div class="champ-adresse-rr"><input type="text" id="input-arrivee" placeholder="Commence à taper : ex. Aéroport de Charleroi" data-i18n-placeholder="f.arrivee.ph"></div>
       <div class="rr-rangee">
         <button type="button" id="rr-position-arrivee" data-i18n="f.positionArr">📍 Ma position</button>
+        <button type="button" id="rr-aero-arrivee" class="rr-aero" data-i18n="a88.btn">✈️ Aéroport</button>
       </div>
       <div class="geo-note" id="geo-note-arrivee"></div>
       <div class="favoris-rapides" id="favoris-rapides-arrivee"></div>
@@ -3255,6 +3277,341 @@ label:has(> #resa-cgv),label:has(> #qr-cgv),label:has(> .cb-fs-conditions),label
 </div>
 <div id="toast-client" role="status" aria-live="polite"></div>
 
+<script>
+/* ===== v88 : ✈️ aéroports · numéro de vol · ↩️ retour lié · paiement aller-retour aéroport ===== */
+(function () {
+  var X = {
+    fr: {
+      "a88.btnDep": "✈️ Partir d'un aéroport", "a88.btnArr": "✈️ Aller à l'aéroport", "a88.btn": "✈️ Aéroport",
+      "a88.titre": "Choisir un aéroport", "a88.sousDep": "Adresse de départ", "a88.sousArr": "Adresse d'arrivée", "a88.fermer": "Fermer",
+      "a88.q": "Rechercher : Charleroi, CDG, Schiphol…", "a88.vide": "Aucun aéroport trouvé.",
+      "a88.p.be": "Belgique", "a88.p.fr": "Nord de la France & Paris", "a88.p.nl": "Pays-Bas", "a88.p.de": "Allemagne", "a88.p.lu": "Luxembourg",
+      "a88.volT": "✈️ Votre vol (facultatif)", "a88.volTArr": "✈️ Votre vol d'arrivée (facultatif)", "a88.vol": "Numéro de vol", "a88.volArr": "N° de vol d'arrivée", "a88.vol.ph": "ex. SN1234",
+      "a88.heure": "Heure du vol", "a88.volAide": "Votre chauffeur suit votre vol en cas de retard.",
+      "r88.pense": "Pensez à réserver votre retour", "r88.penseM": "Réservez-le maintenant, en 1 minute : adresses déjà remplies.",
+      "r88.penseAero": "Aller-retour aéroport : −10 % sur le retour payé en ligne à l'avance.",
+      "r88.btn": "↩️ Réserver le retour", "r88.bandeau": "↩️ Retour de la course n° {num}", "r88.bandeauM": "Adresses inversées et passagers repris : choisissez seulement la date et l'heure du retour.",
+      "r88.annuler": "Annuler le retour", "r88.payAero": "💳 Aller-retour aéroport : paiement en ligne à l'avance demandé pour confirmer — −10 % sur le prix du retour.",
+      "r88.lie": "🔗 Aller-retour — course n° {a} ↔ n° {b}", "r88.lieOk": "🔗 Aller-retour enregistré : n° {a} ↔ n° {b}",
+      "r88.suiteAero": "Prochaine étape : dès que Taxi Wal vous envoie le prix, payez en ligne pour confirmer (−10 % sur le retour).",
+      "p88.remise": "🎁 −{p} % sur ce retour en payant en ligne maintenant : {m} au lieu de {avant}",
+      "p88.remiseNote": "La remise s'applique au paiement en ligne (Bancontact).",
+      "p88.requis": "💳 Aller-retour aéroport : le paiement en ligne à l'avance est demandé pour confirmer votre réservation.",
+      "p88.autre": "Je ne peux pas payer en ligne — demander une autre solution",
+      "p88.autreT": "Pourquoi ne pouvez-vous pas payer en ligne ?", "p88.m.carte_bord": "💳 Je préfère payer à bord par carte",
+      "p88.m.cash": "💶 Je préfère payer en cash", "p88.m.pas_argent": "🏦 Pas d'argent sur le compte maintenant", "p88.m.autre": "✍️ Autre raison",
+      "p88.texte.ph": "Expliquez en quelques mots (facultatif, obligatoire pour « Autre »)", "p88.envoyer": "Envoyer ma demande à Taxi Wal",
+      "p88.choisis": "Choisissez une raison.", "p88.ecris": "Expliquez votre situation en quelques mots.",
+      "p88.attente": "⏳ Demande envoyée — en attente de validation par Taxi Wal. Vous serez prévenu(e) dans l'app.",
+      "p88.acceptee": "✅ Taxi Wal a accepté : vous payez directement au chauffeur (sans remise).",
+      "p88.refusee": "❌ Taxi Wal demande le paiement en ligne pour cet aller-retour. Vous pouvez payer ci-dessous.",
+      "p88.envoye": "Votre demande a été envoyée à Taxi Wal."
+    },
+    nl: {
+      "a88.btnDep": "✈️ Vertrek vanaf luchthaven", "a88.btnArr": "✈️ Naar de luchthaven", "a88.btn": "✈️ Luchthaven",
+      "a88.titre": "Kies een luchthaven", "a88.sousDep": "Vertrekadres", "a88.sousArr": "Aankomstadres", "a88.fermer": "Sluiten",
+      "a88.q": "Zoeken: Charleroi, CDG, Schiphol…", "a88.vide": "Geen luchthaven gevonden.",
+      "a88.p.be": "België", "a88.p.fr": "Noord-Frankrijk & Parijs", "a88.p.nl": "Nederland", "a88.p.de": "Duitsland", "a88.p.lu": "Luxemburg",
+      "a88.volT": "✈️ Uw vlucht (optioneel)", "a88.volTArr": "✈️ Uw aankomstvlucht (optioneel)", "a88.vol": "Vluchtnummer", "a88.volArr": "Vluchtnr. aankomst", "a88.vol.ph": "bv. SN1234",
+      "a88.heure": "Vluchtuur", "a88.volAide": "Uw chauffeur volgt uw vlucht bij vertraging.",
+      "r88.pense": "Denk aan uw terugrit", "r88.penseM": "Reserveer hem nu in 1 minuut: adressen al ingevuld.",
+      "r88.penseAero": "Heen en terug luchthaven: −10 % op de terugrit bij online vooruitbetaling.",
+      "r88.btn": "↩️ Terugrit reserveren", "r88.bandeau": "↩️ Terugrit van rit nr. {num}", "r88.bandeauM": "Adressen omgewisseld: kies enkel datum en uur van de terugrit.",
+      "r88.annuler": "Terugrit annuleren", "r88.payAero": "💳 Heen en terug luchthaven: online vooruitbetaling gevraagd — −10 % op de terugrit.",
+      "r88.lie": "🔗 Heen en terug — rit nr. {a} ↔ nr. {b}", "r88.lieOk": "🔗 Heen en terug geregistreerd: nr. {a} ↔ nr. {b}",
+      "r88.suiteAero": "Volgende stap: zodra Taxi Wal de prijs stuurt, betaal online om te bevestigen (−10 % op de terugrit).",
+      "p88.remise": "🎁 −{p} % op deze terugrit bij online betaling nu: {m} in plaats van {avant}",
+      "p88.remiseNote": "De korting geldt voor online betaling (Bancontact).",
+      "p88.requis": "💳 Heen en terug luchthaven: online vooruitbetaling is nodig om te bevestigen.",
+      "p88.autre": "Ik kan niet online betalen — een andere oplossing vragen",
+      "p88.autreT": "Waarom kunt u niet online betalen?", "p88.m.carte_bord": "💳 Liever met kaart in de wagen",
+      "p88.m.cash": "💶 Liever cash", "p88.m.pas_argent": "🏦 Nu geen geld op de rekening", "p88.m.autre": "✍️ Andere reden",
+      "p88.texte.ph": "Leg kort uit (optioneel, verplicht bij « Andere »)", "p88.envoyer": "Mijn vraag naar Taxi Wal sturen",
+      "p88.choisis": "Kies een reden.", "p88.ecris": "Leg uw situatie kort uit.",
+      "p88.attente": "⏳ Vraag verzonden — wacht op goedkeuring van Taxi Wal.",
+      "p88.acceptee": "✅ Taxi Wal gaat akkoord: u betaalt aan de chauffeur (zonder korting).",
+      "p88.refusee": "❌ Taxi Wal vraagt online betaling voor deze heen- en terugrit.", "p88.envoye": "Uw vraag werd naar Taxi Wal gestuurd."
+    },
+    en: {
+      "a88.btnDep": "✈️ From an airport", "a88.btnArr": "✈️ To the airport", "a88.btn": "✈️ Airport",
+      "a88.titre": "Choose an airport", "a88.sousDep": "Pickup address", "a88.sousArr": "Destination", "a88.fermer": "Close",
+      "a88.q": "Search: Charleroi, CDG, Schiphol…", "a88.vide": "No airport found.",
+      "a88.p.be": "Belgium", "a88.p.fr": "Northern France & Paris", "a88.p.nl": "Netherlands", "a88.p.de": "Germany", "a88.p.lu": "Luxembourg",
+      "a88.volT": "✈️ Your flight (optional)", "a88.volTArr": "✈️ Your arrival flight (optional)", "a88.vol": "Flight number", "a88.volArr": "Arrival flight no.", "a88.vol.ph": "e.g. SN1234",
+      "a88.heure": "Flight time", "a88.volAide": "Your driver follows your flight if it is delayed.",
+      "r88.pense": "Remember to book your return", "r88.penseM": "Book it now in 1 minute: addresses already filled in.",
+      "r88.penseAero": "Airport round trip: 10% off the return when paid online in advance.",
+      "r88.btn": "↩️ Book the return", "r88.bandeau": "↩️ Return of ride no. {num}", "r88.bandeauM": "Addresses swapped: just choose the date and time of the return.",
+      "r88.annuler": "Cancel return", "r88.payAero": "💳 Airport round trip: online prepayment required to confirm — 10% off the return.",
+      "r88.lie": "🔗 Round trip — ride no. {a} ↔ no. {b}", "r88.lieOk": "🔗 Round trip saved: no. {a} ↔ no. {b}",
+      "r88.suiteAero": "Next step: as soon as Taxi Wal sends the price, pay online to confirm (10% off the return).",
+      "p88.remise": "🎁 {p}% off this return if you pay online now: {m} instead of {avant}",
+      "p88.remiseNote": "The discount applies to online payment (Bancontact).",
+      "p88.requis": "💳 Airport round trip: online prepayment is required to confirm your booking.",
+      "p88.autre": "I can't pay online — ask for another solution",
+      "p88.autreT": "Why can't you pay online?", "p88.m.carte_bord": "💳 I'd rather pay by card on board",
+      "p88.m.cash": "💶 I'd rather pay cash", "p88.m.pas_argent": "🏦 No money on the account right now", "p88.m.autre": "✍️ Other reason",
+      "p88.texte.ph": "Explain in a few words (optional, required for “Other”)", "p88.envoyer": "Send my request to Taxi Wal",
+      "p88.choisis": "Choose a reason.", "p88.ecris": "Explain your situation in a few words.",
+      "p88.attente": "⏳ Request sent — waiting for Taxi Wal's approval.",
+      "p88.acceptee": "✅ Taxi Wal agreed: you pay the driver directly (no discount).",
+      "p88.refusee": "❌ Taxi Wal asks for online payment for this round trip.", "p88.envoye": "Your request was sent to Taxi Wal."
+    }
+  };
+  Object.keys(X).forEach(function (l) { if (typeof I18N !== "undefined" && I18N[l]) Object.assign(I18N[l], X[l]); });
+
+  // Aérogares (adresse officielle + coordonnées du terminal passagers, vérifiées sur OpenStreetMap le 04/12/2026)
+  var AEROPORTS = [
+    { p: "be", iata: "BRU", nom: "Bruxelles-Zaventem", ville: "Zaventem", adresse: "Aéroport de Bruxelles-Zaventem (BRU), Leopoldlaan, 1930 Zaventem", lat: 50.8983, lon: 4.4839 },
+    { p: "be", iata: "CRL", nom: "Charleroi Brussels South", ville: "Gosselies", adresse: "Aéroport de Charleroi Brussels South (CRL), Rue des Frères Wright 8, 6041 Gosselies", lat: 50.4698, lon: 4.4727 },
+    { p: "be", iata: "LGG", nom: "Liège Airport", ville: "Grâce-Hollogne", adresse: "Aéroport de Liège (LGG), Rue de l'Aéroport, 4460 Grâce-Hollogne", lat: 50.6433, lon: 5.4611 },
+    { p: "be", iata: "ANR", nom: "Anvers (Antwerp Airport)", ville: "Deurne", adresse: "Aéroport d'Anvers (ANR), Luchthavenlei 1, 2100 Deurne", lat: 51.1889, lon: 4.4513 },
+    { p: "be", iata: "OST", nom: "Ostende-Bruges", ville: "Ostende", adresse: "Aéroport d'Ostende-Bruges (OST), Nieuwpoortsesteenweg 889, 8400 Oostende", lat: 51.2042, lon: 2.8699 },
+    { p: "fr", iata: "LIL", nom: "Lille-Lesquin", ville: "Lesquin", adresse: "Aéroport de Lille-Lesquin (LIL), Route de l'Aéroport, 59810 Lesquin, France", lat: 50.5715, lon: 3.1069 },
+    { p: "fr", iata: "CDG", nom: "Paris-Charles-de-Gaulle", ville: "Roissy-en-France", adresse: "Aéroport Paris-Charles-de-Gaulle (CDG), 95700 Roissy-en-France, France", lat: 49.0038, lon: 2.5643 },
+    { p: "fr", iata: "ORY", nom: "Paris-Orly", ville: "Orly", adresse: "Aéroport de Paris-Orly (ORY), 94390 Orly, France", lat: 48.7289, lon: 2.3595 },
+    { p: "fr", iata: "BVA", nom: "Beauvais-Tillé", ville: "Tillé", adresse: "Aéroport de Beauvais-Tillé (BVA), Route de l'Aéroport, 60000 Tillé, France", lat: 49.4591, lon: 2.1109 },
+    { p: "nl", iata: "AMS", nom: "Amsterdam Schiphol", ville: "Schiphol", adresse: "Aéroport d'Amsterdam Schiphol (AMS), Evert van de Beekstraat 202, 1118 CP Schiphol, Pays-Bas", lat: 52.3097, lon: 4.7626 },
+    { p: "nl", iata: "EIN", nom: "Eindhoven", ville: "Eindhoven", adresse: "Aéroport d'Eindhoven (EIN), Luchthavenweg 25, 5657 EA Eindhoven, Pays-Bas", lat: 51.4583, lon: 5.3915 },
+    { p: "nl", iata: "MST", nom: "Maastricht Aachen", ville: "Beek", adresse: "Aéroport de Maastricht Aachen (MST), Vliegveldweg 90, 6199 AD Maastricht-Airport, Pays-Bas", lat: 50.9155, lon: 5.7694 },
+    { p: "nl", iata: "RTM", nom: "Rotterdam The Hague", ville: "Rotterdam", adresse: "Aéroport de Rotterdam The Hague (RTM), Rotterdam Airportplein 60, 3045 AP Rotterdam, Pays-Bas", lat: 51.9491, lon: 4.4341 },
+    { p: "de", iata: "DUS", nom: "Düsseldorf", ville: "Düsseldorf", adresse: "Aéroport de Düsseldorf (DUS), Flughafenstraße 105, 40474 Düsseldorf, Allemagne", lat: 51.2784, lon: 6.7662 },
+    { p: "de", iata: "CGN", nom: "Cologne-Bonn", ville: "Cologne", adresse: "Aéroport de Cologne-Bonn (CGN), Kennedystraße, 51147 Köln, Allemagne", lat: 50.8787, lon: 7.1215 },
+    { p: "de", iata: "FRA", nom: "Francfort", ville: "Francfort-sur-le-Main", adresse: "Aéroport de Francfort (FRA), Terminal 1, 60547 Frankfurt am Main, Allemagne", lat: 50.0506, lon: 8.5733 },
+    { p: "lu", iata: "LUX", nom: "Luxembourg-Findel", ville: "Luxembourg", adresse: "Aéroport de Luxembourg-Findel (LUX), Route de Trèves, 1110 Luxembourg", lat: 49.6343, lon: 6.2167 }
+  ];
+  var st = document.createElement("style"); st.id = "v88-style";
+  st.textContent = [
+    ".a88{position:fixed;inset:0;z-index:100000;background:#f4f6f8;display:flex;flex-direction:column;overflow:hidden}.a88[hidden]{display:none!important}",
+    ".a88-barre{flex:none;background:#0e1a2c;color:#fff;padding:calc(env(safe-area-inset-top,0px) + 10px) 14px 12px;box-shadow:0 2px 10px rgba(0,0,0,.15)}",
+    ".a88-l1{display:flex;align-items:center;gap:10px}.a88-l1 img{width:40px;height:40px;border-radius:10px;flex:none}",
+    ".a88-tit{flex:1;min-width:0}.a88-tit b{display:block;font-size:1.12rem;line-height:1.2}.a88-tit small{color:#b9c4d3;font-size:.82rem}",
+    ".a88-x{width:auto;min-height:0;margin:0;padding:9px 13px;border:0;border-radius:10px;background:#22b35e;color:#fff;font-weight:800;font-size:.9rem;cursor:pointer}",
+    ".a88-q{display:block;width:100%;box-sizing:border-box;margin:12px 0 0;padding:12px 14px;border:0;border-radius:12px;font-size:16px}",
+    ".a88-liste{flex:1;overflow-y:auto;-webkit-overflow-scrolling:touch;padding:4px 12px calc(env(safe-area-inset-bottom,0px) + 30px)}",
+    ".a88-pays{display:flex;align-items:center;gap:8px;margin:18px 4px 8px;font-weight:800;color:#0e1a2c;font-size:.86rem;text-transform:uppercase;letter-spacing:.04em}.a88-pays span{font-size:1.25rem}",
+    ".a88-c{display:flex;align-items:center;gap:12px;width:100%;min-height:64px;margin:0 0 8px;padding:11px 12px;border:1px solid #e3e7ec;border-radius:14px;background:#fff;color:#0e1a2c;text-align:left;font:inherit;box-shadow:0 1px 4px rgba(0,0,0,.05);cursor:pointer}",
+    ".a88-c:active{transform:scale(.985);background:#eef8f1}",
+    ".a88-c i{font-style:normal;width:40px;height:40px;flex:none;border-radius:50%;background:#eef8f1;display:flex;align-items:center;justify-content:center;font-size:1.15rem}",
+    ".a88-n{flex:1;min-width:0}.a88-n b{display:block;font-size:1rem;line-height:1.25}.a88-n small{color:#6b7383;font-size:.84rem}",
+    ".a88-code{flex:none;padding:6px 9px;border-radius:9px;background:#178a46;color:#fff;font-weight:900;letter-spacing:.06em;font-size:.92rem}",
+    ".a88-vide{text-align:center;color:#6b7383;padding:30px}",
+    ".rr-rangee > button.rr-aero{border-color:#178a46;color:#137a3e;background:#fff}",
+    ".qr-aero{display:flex;gap:8px;margin:10px 0 0}",
+    ".qr-aero button{flex:1 1 0;width:auto;min-width:0;min-height:46px;margin:0;padding:9px 6px;border:2px solid #178a46;border-radius:12px;background:#fff;color:#137a3e;font:inherit;font-size:.86rem;font-weight:800;line-height:1.2;cursor:pointer}",
+    ".qr-aero button:active{background:#eef8f1}",
+    ".v88-vol{margin:10px 0 0;padding:12px;border-radius:14px;background:#eef4fb;border:1px solid #cfe0f3}.v88-vol[hidden]{display:none!important}",
+    ".v88-vol-t{font-weight:800;font-size:.95rem;margin-bottom:8px;color:#1d4f86}",
+    ".v88-vol-g{display:grid;grid-template-columns:1.25fr 1fr;gap:8px}",
+    ".v88-vol-c{display:flex;flex-direction:column;gap:3px;min-width:0;font-size:.76rem;font-weight:700;color:#4d5a6b}",
+    ".v88-vol-c input{display:block;width:100%;box-sizing:border-box;min-height:46px;margin:0;padding:10px;border:1px solid #cfd4da;border-radius:10px;background:#fff;font-size:16px}",
+    ".v88-vol-c:not(.h) input{text-transform:uppercase;letter-spacing:.04em}",
+    ".v88-vol-c input::placeholder{text-transform:none;letter-spacing:0}",
+    ".v88-vol small{display:block;margin-top:7px;color:#4d5a6b;font-size:.78rem}",
+    ".r88-band{margin:0 0 12px;padding:12px 14px;border-radius:14px;background:#178a46;color:#fff}.r88-band b{display:block;font-size:1.02rem}.r88-band small{display:block;margin-top:3px;font-size:.84rem;opacity:.95}",
+    ".r88-band button{width:auto;min-height:0;margin:8px 0 0;padding:6px 12px;border:1px solid rgba(255,255,255,.7);border-radius:9px;background:transparent;color:#fff;font:inherit;font-size:.82rem;font-weight:700;cursor:pointer}",
+    ".r88-pay{margin:0 0 12px;padding:10px 12px;border-radius:12px;background:#fff7e0;border:1px solid #f0d58a;color:#6b4c00;font-size:.86rem;font-weight:700}",
+    ".r88-pense{margin:14px 0 10px;padding:14px;border-radius:16px;background:#eef8f1;border:2px solid #22b35e;text-align:left}",
+    ".r88-pense.aero{background:#0e1a2c;border-color:#0e1a2c;color:#fff}.r88-pense b{display:block;font-size:1.08rem}.r88-pense small{display:block;margin-top:4px;font-size:.86rem;opacity:.9}",
+    ".r88-pense button{display:block;width:100%;min-height:50px;margin:12px 0 0;padding:12px;border:0;border-radius:12px;background:#22b35e;color:#fff;font:inherit;font-size:1.05rem;font-weight:800;cursor:pointer}",
+    ".r88-lie{margin:12px 0 4px;padding:10px 12px;border-radius:12px;background:#eef4fb;color:#1d4f86;font-weight:800;font-size:.92rem;text-align:left}",
+    ".r88-lie small{display:block;margin-top:4px;font-weight:600;color:#3d4757}",
+    ".v88-badges{display:flex;flex-wrap:wrap;gap:6px;margin:6px 0}",
+    ".v88-badge{display:inline-block;padding:4px 10px;border-radius:999px;font-size:.8rem;font-weight:800}.v88-badge.lien{background:#eef4fb;color:#1d4f86}.v88-badge.vol{background:#0e1a2c;color:#fff}",
+    ".r88-carte-btn{display:block;width:100%;min-height:44px;margin:10px 0 0;padding:10px;border:2px solid #22b35e;border-radius:12px;background:#fff;color:#137a3e;font:inherit;font-weight:800;cursor:pointer}.r88-carte-btn.aero{background:#22b35e;color:#fff}",
+    ".p88-zone{margin:12px 0 0}.p88-requis{padding:10px 12px;border-radius:12px;background:#fff7e0;border:1px solid #f0d58a;color:#6b4c00;font-size:.88rem;font-weight:700}",
+    ".p88-remise{margin:8px 0;padding:10px 12px;border-radius:12px;background:#eef8f1;border:2px solid #22b35e;color:#0e5a2e}.p88-remise b{display:block}.p88-remise small{display:block;margin-top:2px;color:#3d4757}",
+    ".p88-lien{display:block;width:100%;min-height:0;margin:10px 0 0;padding:8px 4px;border:0;background:transparent;color:#1d4f86;font:inherit;font-size:.9rem;font-weight:700;text-decoration:underline;text-align:center;cursor:pointer}",
+    ".p88-form{margin-top:8px;padding:12px;border-radius:12px;background:#f4f6f8;border:1px solid #e3e7ec}.p88-form[hidden]{display:none!important}.p88-t{font-weight:800;margin-bottom:8px}",
+    ".p88-m{display:flex;align-items:center;gap:10px;margin:0 0 6px;padding:10px 12px;border:1px solid #cfd4da;border-radius:10px;background:#fff;cursor:pointer;font-size:.92rem}.p88-m input{width:20px;height:20px;margin:0;flex:none}.p88-m span{flex:1;text-align:left}.p88-form{text-align:left}",
+    ".p88-txt{display:block;width:100%;box-sizing:border-box;margin:4px 0 0;padding:10px;border:1px solid #cfd4da;border-radius:10px;font:inherit;font-size:16px}",
+    ".p88-err{color:#c81e2c;font-size:.85rem;min-height:1em;margin:4px 0}",
+    ".p88-env{display:block;width:100%;min-height:46px;margin:4px 0 0;border:0;border-radius:12px;background:#1d4f86;color:#fff;font:inherit;font-weight:800;cursor:pointer}",
+    ".p88-etat{margin-top:10px;padding:10px 12px;border-radius:12px;font-weight:700;font-size:.9rem}.p88-etat.att{background:#eef4fb;color:#1d4f86}.p88-etat.ok{background:#eef8f1;color:#137a3e}.p88-etat.ko{background:#fdecee;color:#7a0f14}"
+  ].join("\n");
+  document.head.appendChild(st);
+  var PAYS = [["be", "🇧🇪"], ["fr", "🇫🇷"], ["nl", "🇳🇱"], ["de", "🇩🇪"], ["lu", "🇱🇺"]];
+  var RE_AERO = /(a[ée]roport|airport|luchthaven|flughafen|schiphol|zaventem|\((BRU|CRL|LGG|ANR|OST|LIL|CDG|ORY|BVA|AMS|EIN|MST|RTM|DUS|CGN|FRA|LUX)\))/i;
+  var e = function (s) { return String(s == null ? "" : s).replace(/[&<>"']/g, function (c) { return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]; }); };
+  var norm = function (s) { return String(s || "").normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase(); };
+
+  function trouverAeroport(adr) {
+    var a = String(adr || "").trim(); if (!a) return null;
+    var m = a.match(/\(([A-Z]{3})\)/);
+    return AEROPORTS.filter(function (x) { return x.adresse === a || (m && x.iata === m[1]); })[0] || null;
+  }
+  function estAeroport(adr) { return !!trouverAeroport(adr) || RE_AERO.test(String(adr || "")); }
+
+  // ---------- Page plein écran « Choisir un aéroport » ----------
+  var cibleCourante = null, rappel = null;
+  function construire() {
+    var d = document.createElement("div"); d.id = "a88"; d.className = "a88"; d.hidden = true; d.setAttribute("role", "dialog"); d.setAttribute("aria-modal", "true");
+    d.innerHTML = '<div class="a88-barre"><div class="a88-l1"><img src="logo-taxiwal-96.webp" onerror="this.onerror=null;this.src=\'icon-192.png\'" alt="Taxi Wal" width="40" height="40">'
+      + '<div class="a88-tit"><b id="a88-titre"></b><small id="a88-sous"></small></div><button type="button" class="a88-x" id="a88-x"></button></div>'
+      + '<input type="search" class="a88-q" id="a88-q" autocomplete="off" enterkeyhint="search"></div><div class="a88-liste" id="a88-liste"></div>';
+    document.body.appendChild(d);
+    document.getElementById("a88-x").addEventListener("click", fermer);
+    document.getElementById("a88-q").addEventListener("input", rendre);
+    d.addEventListener("click", function (ev) {
+      var b = ev.target.closest("[data-iata]"); if (!b) return;
+      var a = AEROPORTS.filter(function (x) { return x.iata === b.dataset.iata; })[0]; if (a) choisir(a);
+    });
+    document.addEventListener("keydown", function (ev) { if (ev.key === "Escape" && !d.hidden) fermer(); });
+  }
+  function rendre() {
+    var q = norm(document.getElementById("a88-q").value).trim();
+    var h = "";
+    PAYS.forEach(function (p) {
+      var l = AEROPORTS.filter(function (a) { return a.p === p[0] && (!q || norm(a.iata + " " + a.nom + " " + a.ville + " " + a.adresse).indexOf(q) >= 0); });
+      if (!l.length) return;
+      h += '<div class="a88-pays"><span>' + p[1] + '</span>' + e(t("a88.p." + p[0])) + '</div>';
+      h += l.map(function (a) {
+        return '<button type="button" class="a88-c" data-iata="' + a.iata + '"><i>✈️</i><span class="a88-n"><b>' + e(a.nom) + '</b><small>' + e(a.ville) + '</small></span><span class="a88-code">' + a.iata + '</span></button>';
+      }).join("");
+    });
+    document.getElementById("a88-liste").innerHTML = h || '<div class="a88-vide">' + e(t("a88.vide")) + '</div>';
+  }
+  function ouvrir(input, cb) {
+    if (!input) return;
+    if (!document.getElementById("a88")) construire();
+    cibleCourante = input; rappel = cb || null;
+    var dep = /depart/.test(input.id);
+    document.getElementById("a88-titre").textContent = t("a88.titre");
+    document.getElementById("a88-sous").textContent = t(dep ? "a88.sousDep" : "a88.sousArr");
+    document.getElementById("a88-x").textContent = t("a88.fermer");
+    var q = document.getElementById("a88-q"); q.placeholder = t("a88.q"); q.value = "";
+    rendre();
+    var d = document.getElementById("a88"); d.hidden = false; d.scrollTop = 0; document.getElementById("a88-liste").scrollTop = 0;
+    document.documentElement.style.overflow = "hidden";
+  }
+  function fermer() { var d = document.getElementById("a88"); if (d) d.hidden = true; document.documentElement.style.overflow = ""; }
+  function choisir(a) {
+    var c = cibleCourante; fermer();
+    if (!c) return;
+    c.value = a.adresse;
+    try { if (window.TWGeo && window.TWGeo.memoriserPoint) window.TWGeo.memoriserPoint(a.adresse, a.lat, a.lon); } catch (x) {}
+    c.dispatchEvent(new Event("input", { bubbles: true })); c.dispatchEvent(new Event("change", { bubbles: true }));
+    if (rappel) try { rappel(a); } catch (x) { console.warn(x); }
+  }
+
+  // ---------- Bloc « vol » (numéro + heure) ----------
+  function blocVolHtml(prefixe) {
+    return '<div class="v88-vol" id="' + prefixe + '-vol" hidden><div class="v88-vol-t" id="' + prefixe + '-vol-t"></div><div class="v88-vol-g">'
+      + '<label class="v88-vol-c"><span id="' + prefixe + '-vol-l"></span><input type="text" id="' + prefixe + '-numvol" maxlength="10" autocomplete="off" autocapitalize="characters" spellcheck="false"></label>'
+      + '<label class="v88-vol-c h"><span id="' + prefixe + '-heure-l"></span><input type="time" id="' + prefixe + '-heurevol" step="300"></label></div>'
+      + '<small id="' + prefixe + '-vol-aide"></small></div>';
+  }
+  function majVol(prefixe, dep, arr) {
+    var z = document.getElementById(prefixe + "-vol"); if (!z) return false;
+    var aDep = estAeroport(dep), aArr = estAeroport(arr), vis = aDep || aArr;
+    z.hidden = !vis;
+    document.getElementById(prefixe + "-vol-t").textContent = t(aDep ? "a88.volTArr" : "a88.volT");
+    document.getElementById(prefixe + "-vol-l").textContent = t(aDep ? "a88.volArr" : "a88.vol");
+    document.getElementById(prefixe + "-heure-l").textContent = t("a88.heure");
+    document.getElementById(prefixe + "-vol-aide").textContent = t("a88.volAide");
+    document.getElementById(prefixe + "-numvol").placeholder = t("a88.vol.ph");
+    return vis;
+  }
+  function valeursVol(prefixe) {
+    var z = document.getElementById(prefixe + "-vol"); if (!z || z.hidden) return {};
+    var n = String(document.getElementById(prefixe + "-numvol").value || "").toUpperCase().replace(/\s+/g, "").slice(0, 10);
+    var h = String(document.getElementById(prefixe + "-heurevol").value || "").slice(0, 5);
+    var o = {}; if (n) o.numero_vol = n; if (/^\d{2}:\d{2}$/.test(h)) o.heure_vol = h; return o;
+  }
+  function coordsAdresses(dep, arr) {
+    var o = {}, a = trouverAeroport(dep), b = trouverAeroport(arr);
+    if (a) { o.depart_lat = a.lat; o.depart_lon = a.lon; }
+    if (b) { o.arrivee_lat = b.lat; o.arrivee_lon = b.lon; }
+    return o;
+  }
+
+  // ---------- Mes courses : badges lien / vol, demande « autre solution de paiement », bouton retour ----------
+  function numeroDe(id, liste) { var c = (liste || []).filter(function (x) { return x.id === id; })[0]; return c && c.numero_reservation || "…"; }
+  function estAllerRetourAero(c, liste) {
+    if (!c) return false;
+    if (c.prepaiement_aller_retour) return true;
+    var l = c.course_liee_id && (liste || []).filter(function (x) { return x.id === c.course_liee_id; })[0];
+    return !!(c.course_liee_id && (estAeroport(c.adresse_depart) || estAeroport(c.adresse_arrivee) || (l && (estAeroport(l.adresse_depart) || estAeroport(l.adresse_arrivee)))));
+  }
+  function arrondi(n) { return Math.round(Number(n || 0) * 100) / 100; }
+  function montantRemise(c, total) {
+    var p = Number(c && c.remise_retour_pct) || 0;
+    if (!(p > 0) || !c.course_liee_id || c.remise_retour_eur != null) return null;
+    return { pct: p, montant: arrondi(total * (1 - p / 100)), avant: arrondi(total) };
+  }
+  function blocRemiseHtml(c, total) {
+    var r = montantRemise(c, total); if (!r) return "";
+    return '<div class="p88-remise"><b>' + e(t("p88.remise", { p: r.pct, m: fmtEur(r.montant), avant: fmtEur(r.avant) })) + '</b><small>' + e(t("p88.remiseNote")) + '</small></div>';
+  }
+  function blocAutrePaiement(c) {
+    var d = document.createElement("div"); d.className = "p88-autre";
+    var st = c.autre_paiement_statut;
+    if (st === "en_attente") { d.innerHTML = '<div class="p88-etat att">' + e(t("p88.attente")) + '</div>'; return d; }
+    if (st === "acceptee") { d.innerHTML = '<div class="p88-etat ok">' + e(t("p88.acceptee")) + '</div>'; return d; }
+    var motifs = ["carte_bord", "cash", "pas_argent", "autre"];
+    d.innerHTML = (st === "refusee" ? '<div class="p88-etat ko">' + e(t("p88.refusee")) + '</div>' : "")
+      + '<button type="button" class="p88-lien">' + e(t("p88.autre")) + '</button>'
+      + '<div class="p88-form" hidden><div class="p88-t">' + e(t("p88.autreT")) + '</div>'
+      + motifs.map(function (m) { return '<label class="p88-m"><input type="radio" name="p88-m-' + e(c.id) + '" value="' + m + '"><span>' + e(t("p88.m." + m)) + '</span></label>'; }).join("")
+      + '<textarea rows="3" class="p88-txt" maxlength="500" placeholder="' + e(t("p88.texte.ph")) + '"></textarea>'
+      + '<div class="p88-err"></div><button type="button" class="p88-env">' + e(t("p88.envoyer")) + '</button></div>';
+    d.addEventListener("change", function () { var er = d.querySelector(".p88-err"); if (er) er.textContent = ""; });
+    d.querySelector(".p88-lien").addEventListener("click", function () { var f = d.querySelector(".p88-form"); f.hidden = !f.hidden; });
+    d.querySelector(".p88-env").addEventListener("click", async function (ev) {
+      var r = d.querySelector('input[type=radio]:checked'), txt = d.querySelector(".p88-txt").value.trim(), err = d.querySelector(".p88-err");
+      if (!r) { err.textContent = t("p88.choisis"); return; }
+      if (r.value === "autre" && !txt) { err.textContent = t("p88.ecris"); return; }
+      var b = ev.currentTarget; b.disabled = true; b.textContent = t("envoi");
+      var res = await supabase.rpc("client_demander_autre_paiement", { p_course: c.id, p_motif: r.value, p_texte: txt || null });
+      if (res && res.error) { b.disabled = false; b.textContent = t("p88.envoyer"); err.textContent = t("erreur", { msg: res.error.message }); return; }
+      c.autre_paiement_statut = "en_attente";
+      d.innerHTML = '<div class="p88-etat att">' + e(t("p88.attente")) + '</div>';
+      try { if (typeof chargerMesCourses === "function") chargerMesCourses(); } catch (x) {}
+    });
+    return d;
+  }
+  var STATUTS_PAYABLES = ["en_attente", "prix_envoye", "attente_acompte"];
+  function decorerCarte(el, c, liste) {
+    if (!el || !c) return;
+    var h = "";
+    if (c.course_liee_id) {
+      var autre = numeroDe(c.course_liee_id, liste);
+      var l = (liste || []).filter(function (x) { return x.id === c.course_liee_id; })[0];
+      var estRetourLie = l && new Date(l.date_heure) < new Date(c.date_heure);
+      h += '<div class="v88-badge lien">' + e(t("r88.lie", { a: estRetourLie ? autre : (c.numero_reservation || "…"), b: estRetourLie ? (c.numero_reservation || "…") : autre })) + '</div>';
+    }
+    if (c.numero_vol || c.heure_vol) h += '<div class="v88-badge vol">✈️ ' + e([c.numero_vol, c.heure_vol].filter(Boolean).join(" · ")) + '</div>';
+    if (h) { var b = document.createElement("div"); b.className = "v88-badges"; b.innerHTML = h; el.insertBefore(b, el.children[1] || null); }
+    var aRegler = STATUTS_PAYABLES.indexOf(c.statut) >= 0 && !c.acompte_paye;
+    if (aRegler && estAllerRetourAero(c, liste) && !c.sans_acompte_autorise) {
+      var z = document.createElement("div"); z.className = "p88-zone";
+      if (c.autre_paiement_statut !== "acceptee") z.innerHTML = '<div class="p88-requis">' + e(t("p88.requis")) + '</div>';
+      z.appendChild(blocAutrePaiement(c));
+      var bp = el.querySelector(".bloc-paiement");
+      if (bp) { var pm = bp.querySelector("#btn-pas-moyen"); if (pm) pm.style.display = "none"; bp.appendChild(z); }
+      else el.appendChild(z);
+    }
+    // ↩️ Réserver le retour (course aller à venir, pas encore liée)
+    if (!c.course_liee_id && !c.est_retour && ["annulee", "refusee", "terminee", "en_cours"].indexOf(c.statut) < 0 && c.date_heure && new Date(c.date_heure) > new Date()
+        && typeof window.__twQrRetour === "function") {
+      var rb = document.createElement("button"); rb.type = "button"; rb.className = "r88-carte-btn" + (estAeroport(c.adresse_depart) || estAeroport(c.adresse_arrivee) ? " aero" : "");
+      rb.textContent = t("r88.btn");
+      rb.addEventListener("click", function (ev) { ev.stopPropagation(); window.__twQrRetour({ id: c.id, numero: c.numero_reservation || "", dep: c.adresse_depart, arr: c.adresse_arrivee, passagers: c.passagers || 1, modele: c.modele_vehicule || null, vehicule: c.vehicule_souhaite || null }); });
+      el.appendChild(rb);
+    }
+  }
+
+  // Parcours complet : boutons « ✈️ Aéroport » à côté de « Ma position »
+  [["rr-aero-depart", "input-depart"], ["rr-aero-arrivee", "input-arrivee"]].forEach(function (p) {
+    var b = document.getElementById(p[0]); if (b) b.addEventListener("click", function () { ouvrir(document.getElementById(p[1])); });
+  });
+  window.__tw88 = {
+    AEROPORTS: AEROPORTS, trouverAeroport: trouverAeroport, estAeroport: estAeroport, ouvrir: ouvrir, fermer: fermer,
+    blocVolHtml: blocVolHtml, majVol: majVol, valeursVol: valeursVol, coordsAdresses: coordsAdresses,
+    blocRemiseHtml: blocRemiseHtml, montantRemise: montantRemise, decorerCarte: decorerCarte, estAllerRetourAero: estAllerRetourAero
+  };
+})();
+</script>
 <script src="https://unpkg.com/@supabase/supabase-js@2.45.4/dist/umd/supabase.js" crossorigin="anonymous"></script>
 <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin="anonymous"></script>
 <script>
@@ -3916,7 +4273,8 @@ async function envoyerDemandeCourse(opts) {
     modele_vehicule: (window.__modeleVehicule && window.__modeleVehicule()) || null,
     societe_facturation_id: (window.__societeFacturation && window.__societeFacturation()) || null,
     lieu_partenaire_id: (window.__twLieuPartenaire && window.__twLieuPartenaire()) || null,
-    ...(cp ? (cp.champs || {}) : {})
+    ...(cp ? (cp.champs || {}) : {}),
+    ...((opts && opts.extra) || {})
   };
   const insererCourse = d => supabase.from("courses").insert(d).select("id, numero_reservation, reservation_directe").maybeSingle();
   let { data: nouvelleCourse, error } = await insererCourse(donneesCourse);
@@ -4224,7 +4582,7 @@ async function chargerMesCourses() {
   videMsg.style.display = "none";
 
   if (window.TWSoc) { try { await window.TWSoc.chargerFacturesCourses(); } catch (e) {} }
-  for (const c of courses) conteneur.appendChild(await construireCarteCourseClient(c));
+  for (const c of courses) { const el = await construireCarteCourseClient(c); try { if (window.__tw88) window.__tw88.decorerCarte(el, c, courses); } catch (e) { console.warn("[v88]", e); } conteneur.appendChild(el); }
 }
 
 // ---------- AGENDA / CALENDRIER (mes réservations) ----------
@@ -4969,6 +5327,9 @@ async function construireCarteCourseClient(course) {
     const exige = course.paiement_exige || "choix";
     const payeTout = exige === "total" || (exige === "choix" && course.paiement_choisi === "total");
     const montantAPayer = (payeTout ? totalCourse : Number(course.acompte_montant) || 0).toFixed(2);
+    // v88 : retour d'un aller-retour aéroport → −10 % si payé en ligne (montant final calculé par le serveur)
+    const remise88 = payeTout && window.__tw88 ? window.__tw88.montantRemise(course, totalCourse) : null;
+    const montantEnLigne = remise88 ? remise88.montant.toFixed(2) : montantAPayer;
     const bloc = document.createElement("div");
     bloc.className = "bloc-paiement";
     bloc.innerHTML = `
@@ -4979,6 +5340,7 @@ async function construireCarteCourseClient(course) {
       </div>
       ${exige === "choix" ? `<div class="note-instant" style="color:var(--gris); margin-top:4px;">${esc(t("pb.changer"))}</div>` : ""}
       <div style="font-weight:700; margin:10px 0 4px;">${exige === "choix" ? "2️⃣ " : ""}${esc(t(payeTout ? "pb.ligneTotal" : "pb.ligneAcompte", { m: fmtEur(montantAPayer) }))}</div>
+      ${remise88 ? window.__tw88.blocRemiseHtml(course, totalCourse) : ""}
       ${exige === "total" ? `<div class="note-instant" style="margin-top:0;">${esc(estCourseDeNuit(course.date_heure) ? t("pb.nuit") : t("pb.totalDemande"))}</div>` : ""}
       ${exige === "total" ? `<div class="zone-contact-total"></div>` : ""}
       ${exige === "acompte" ? `<div class="note-instant" style="margin-top:0;">${esc(t("pb.resteChauffeur", { m: fmtEur(totalCourse - Number(course.acompte_montant || 0)) }))}</div>` : ""}
@@ -4990,7 +5352,7 @@ async function construireCarteCourseClient(course) {
       </label>
       <div class="note-instant aide-conditions" style="color:var(--rouge); margin-top:0; ">${esc(t("pb.cocher"))}</div>
       <div class="zone-paiement-en-ligne" style="display:none;">
-        <button type="button" class="btn-payer-en-ligne">${esc(t("pb.bancontact", { m: fmtEur(montantAPayer) }))}</button>
+        <button type="button" class="btn-payer-en-ligne">${esc(t("pb.bancontact", { m: fmtEur(montantEnLigne) }))}</button>
         <div class="payer-moyens">${esc(t("pb.securise"))}</div>
         <div class="payer-ou">${esc(t("pb.ouVirement"))}</div>
       </div>
@@ -5044,11 +5406,11 @@ async function construireCarteCourseClient(course) {
       zp.querySelector(".btn-payer-en-ligne").addEventListener("click", async (e) => {
         if (!conditionsCochees()) { twAlert(t("cond.dabord")); return; }
         const btn = e.currentTarget;
-        if (!course._preuveConditions && !(await enregistrerAcceptationConditions(course, montantAPayer))) return;
+        if (!course._preuveConditions && !(await enregistrerAcceptationConditions(course, montantEnLigne))) return;
         btn.disabled = true; btn.textContent = t("pay.ouverture");
         const { data, error } = await supabase.functions.invoke("paiement-en-ligne", { body: { action: "creer", course_id: course.id, retour: location.origin + location.pathname } });
         if (error || !data || !data.url) {
-          btn.disabled = false; btn.textContent = t("pb.bancontact", { m: fmtEur(montantAPayer) });
+          btn.disabled = false; btn.textContent = t("pb.bancontact", { m: fmtEur(montantEnLigne) });
           twAlert(await messageErreurPaiement(error, data, t("pay.indispoDessous")));
           return;
         }
@@ -5475,6 +5837,19 @@ async function afficherCarteChauffeurClient(courseId, chauffeurId, course) {
     return cacheRoute[cle];
   };
   const distKm = distKmHaversine;
+  // v87 : grand panneau clair (prénom, minutes, km, heure d'arrivée, voiture + plaque)
+  const prenomCh = String((course.profils && course.profils.nom) || "").trim().split(/\s+/)[0];
+  const voitureTxt = course.vehicules ? [course.vehicules.nom, course.vehicules.plaque ? "<b>" + esc(course.vehicules.plaque) + "</b>" : ""].filter(Boolean).map((x, k) => k ? x : esc(x)).join(" · ") : "";
+  const afficherPanneau = (min, km, versArrivee, noteEst) => {
+    const heure = new Date(Date.now() + min * 60000).toLocaleTimeString(LOCALE(), { hour: "2-digit", minute: "2-digit" });
+    panneau.classList.add("eta2");
+    panneau.innerHTML = `<div class="e2-titre">${esc(versArrivee ? t("eta2.versDest") : t("eta2.vient", { nom: prenomCh || "" }).replace(/\s+/g, " "))}</div>
+      <div class="e2-min">${min} <span>min</span></div>
+      <div class="e2-ligne">≈ ${esc(fmtNombre(km, 1))} km · ${esc(t("eta2.arriveeVers", { heure }))}${noteEst ? " " + esc(noteEst) : ""}</div>
+      ${voitureTxt ? `<div class="e2-auto">🚗 ${voitureTxt}</div>` : ""}
+      <small>${esc(t("eta2.maj"))}</small>`;
+  };
+  let derniereRoute = null;   // cache « itineraire » : 1 appel max / 30 s
 
   let dernierePos = [position.latitude, position.longitude];
   let marqueurCible = null, ligneCible = null, ligneRoute = null;
@@ -5508,7 +5883,7 @@ async function afficherCarteChauffeurClient(courseId, chauffeurId, course) {
       const d = distKm(pos, [depart.lat, depart.lon]);
       if (d < 0.3) {
         aEtePresDuDepart = true;
-        panneau.textContent = t("eta.arrive");
+        panneau.classList.remove("eta2"); panneau.textContent = t("eta.arrive");
         cible = depart;
         cible && placerCible(cible, false);
         return;
@@ -5522,7 +5897,10 @@ async function afficherCarteChauffeurClient(courseId, chauffeurId, course) {
     //    trajet chauffeur → prise en charge, ou → destination quand le client est à bord).
     let rt = null;
     try {
-      const { data: it, error: errIt } = await supabase.functions.invoke("itineraire", { body: { course_id: courseId, a_bord: !!versArrivee } });
+      const frais = derniereRoute && derniereRoute.a_bord === !!versArrivee && Date.now() - derniereRoute.t < 30000;
+      const { data: it, error: errIt } = frais ? { data: derniereRoute.it, error: null }
+        : await supabase.functions.invoke("itineraire", { body: { course_id: courseId, a_bord: !!versArrivee } });
+      if (!frais && !errIt && it) derniereRoute = { t: Date.now(), a_bord: !!versArrivee, it };
       if (!errIt && it && it.legs && it.legs[0]) {
         rt = { km: it.legs[0].km, min: it.legs[0].min, estimation: !!it.estimation };
         if (Array.isArray(it.geometry) && it.geometry.length > 1 && carte && minuterie) {
@@ -5538,12 +5916,7 @@ async function afficherCarteChauffeurClient(courseId, chauffeurId, course) {
     if (!rt || !minuterie) return;
     const min = Math.max(1, Math.round(rt.min));
     const noteEst = rt.estimation ? " (" + t("eta.estimation") + ")" : "";
-    if (versArrivee) {
-      const heure = new Date(Date.now() + min * 60000).toLocaleTimeString(LOCALE(), { hour: "2-digit", minute: "2-digit" });
-      panneau.textContent = t("eta.versArrivee", { min, heure }) + noteEst;
-    } else {
-      panneau.textContent = t("eta.versDepart", { min, km: fmtNombre(rt.km, 1) }) + noteEst;
-    }
+    afficherPanneau(min, rt.km, versArrivee, noteEst.trim());
   };
   const placerCible = (cible, versArrivee) => {
     if (!carte) return;
@@ -5572,9 +5945,9 @@ async function afficherCarteChauffeurClient(courseId, chauffeurId, course) {
       marqueur.setLatLng(dernierePos); if (!ligneRoute) carte.panTo(dernierePos);
       if (ligneCible && marqueurCible) ligneCible.setLatLngs([dernierePos, marqueurCible.getLatLng()]);
       majMessageChauffeur();
-    }, 15000);
-    // Temps d'arrivée recalculé toutes les 30 s (routes mises en cache par minute)
-    minuterieEta = setInterval(() => { if (!document.hidden) majEta(); }, 15000);
+    }, 20000);
+    // Temps d'arrivée recalculé toutes les 20 s (« itineraire » : 1 appel max / 30 s)
+    minuterieEta = setInterval(() => { if (!document.hidden) majEta(); }, 20000);
     majEta(); majMessageChauffeur();
   } catch (e) {
     arreter();
@@ -7656,7 +8029,7 @@ appliquerLangue();
   if (badge) badge.after(zone); else section.prepend(zone);
   section.classList.add("qr-on");
 
-  let quand = null, passagers = 1, contactOuvert = false, derniere = null, minuterieEtat = null, cgvRapide = false;
+  let quand = null, passagers = 1, contactOuvert = false, derniere = null, minuterieEtat = null, cgvRapide = false, retour88 = null;
   const deux = n => String(n).padStart(2, "0");
   const versChamp = d => d.getFullYear() + "-" + deux(d.getMonth() + 1) + "-" + deux(d.getDate()) + "T" + deux(d.getHours()) + ":" + deux(d.getMinutes());
   const arrondir5 = d => { d.setSeconds(0, 0); d.setMinutes(Math.ceil(d.getMinutes() / 5) * 5); return d; };
@@ -7667,8 +8040,11 @@ appliquerLangue();
     clearInterval(minuterieEtat); derniere = null;
     const vals = { dep: $("qr-depart") ? $("qr-depart").value : "", arr: $("qr-arrivee") ? $("qr-arrivee").value : "", date: $("qr-date") ? $("qr-date").value : "",
       nom: $("qr-nom") ? $("qr-nom").value : null, tel: $("qr-tel") ? $("qr-tel").value : null };
+    const vol88 = { n: $("qr-numvol") ? $("qr-numvol").value : "", h: $("qr-heurevol") ? $("qr-heurevol").value : "" };
+    const r88 = retour88 ? `<div class="r88-band" id="r88-band"><b>${esc(t("r88.bandeau", { num: retour88.numero || "…" }))}</b><small>${esc(t("r88.bandeauM"))}</small><button type="button" id="r88-annuler">${esc(t("r88.annuler"))}</button></div>${retour88.aero ? `<div class="r88-pay">${esc(t("r88.payAero"))}</div>` : ""}` : "";
     zone.innerHTML = `<button type="button" class="qr-retour" id="qr-retour">${esc(t("qr.retour"))}</button>
     <div class="qr-carte" id="qr-carte">
+      ${r88}
       <h2 class="qr-titre">${esc(t("qr.titre"))}</h2>
       <div class="qr-trajet">
         <div class="qr-ligne"><span class="qr-point"></span><div class="champ-adresse-rr"><input type="text" id="qr-depart" placeholder="${esc(t("qr.depart.ph"))}" aria-label="${esc(t("qr.depart.ph"))}"></div></div>
@@ -7676,6 +8052,7 @@ appliquerLangue();
         <button type="button" class="tw-inv" id="qr-inverser" aria-label="Inverser départ et arrivée" title="Inverser départ et arrivée">⇅</button>
       </div>
       <div class="qr-err" id="qr-err-depart"></div><div class="qr-err" id="qr-err-arrivee"></div>
+      ${window.__tw88 ? `<div class="qr-aero"><button type="button" id="qr-aero-dep" data-a88="qr-depart">${esc(t("a88.btnDep"))}</button><button type="button" id="qr-aero-arr" data-a88="qr-arrivee">${esc(t("a88.btnArr"))}</button></div>${window.__tw88.blocVolHtml("qr")}` : ""}
       ${$("rr-position-depart") && navigator.geolocation ? `<button type="button" class="qr-pos" id="qr-pos">${esc(t("qr.position"))}</button>` : ""}
       <div class="qr-bloc" id="qr-flotte"></div>
       <div class="qr-bloc"><div class="qr-label">${esc(t("qr.quand"))}</div>
@@ -7691,6 +8068,14 @@ appliquerLangue();
       <button type="button" class="qr-plus" id="qr-plus-options">${esc(t("qr.plus"))}</button>
     </div>`;
     $("qr-depart").value = vals.dep; $("qr-arrivee").value = vals.arr; $("qr-date").value = vals.date;
+    if (window.__tw88) {
+      if ($("qr-numvol")) { $("qr-numvol").value = vol88.n; $("qr-heurevol").value = vol88.h; }
+      const majVol88 = () => window.__tw88.majVol("qr", $("qr-depart").value, $("qr-arrivee").value);
+      zone.querySelectorAll("[data-a88]").forEach(b => b.addEventListener("click", () => window.__tw88.ouvrir($(b.dataset.a88), () => { effacer(b.dataset.a88); majVol88(); })));
+      ["qr-depart", "qr-arrivee"].forEach(id => { $(id).addEventListener("input", majVol88); $(id).addEventListener("change", majVol88); });
+      majVol88();
+    }
+    if ($("r88-annuler")) $("r88-annuler").addEventListener("click", () => { retour88 = null; $("qr-depart").value = ""; $("qr-arrivee").value = ""; rendreFormulaire(); });
     if (typeof attacherSuggestionsAdresse === "function") ["qr-depart", "qr-arrivee"].forEach(id => attacherSuggestionsAdresse($(id), $(id).parentNode));
     rendreContact(vals.nom, vals.tel);
     try { if (window.__twFlotteForm) window.__twFlotteForm($("qr-flotte")); } catch (e) { console.warn(e); }
@@ -7700,6 +8085,7 @@ appliquerLangue();
     try { $("qr-inverser").addEventListener("click", () => { twInverserChamps($("qr-depart"), $("qr-arrivee")); effacer("qr-depart"); effacer("qr-arrivee"); }); } catch (e) { console.warn(e); }
     $("qr-date").addEventListener("change", () => { quand = null; majPuces(); effacer("qr-date"); });
     zone.querySelectorAll("[data-qr-quand]").forEach(b => b.addEventListener("click", () => choisirQuand(b.dataset.qrQuand)));
+    $("qr-inverser").addEventListener("click", () => { if (window.__tw88) window.__tw88.majVol("qr", $("qr-depart").value, $("qr-arrivee").value); });
     $("qr-moins").addEventListener("click", () => { passagers = Math.max(1, passagers - 1); $("qr-nb").textContent = passagers; });
     $("qr-plus").addEventListener("click", () => { passagers = Math.min(16, passagers + 1); $("qr-nb").textContent = passagers; });
     $("qr-envoyer").addEventListener("click", envoyer);
@@ -7808,14 +8194,21 @@ appliquerLangue();
     if ($("rz-nom")) $("rz-nom").value = nom; if ($("rz-tel")) $("rz-tel").value = tel;
     window.__distanceTrajetKm = null; window.__dureeTrajetMin = null;   // pas de distance d'un ancien trajet
 
+    // v88 : vol, heure du vol, coordonnées exactes des aérogares, course aller liée (retour)
+    const extra88 = window.__tw88 ? Object.assign({}, window.__tw88.valeursVol("qr"), window.__tw88.coordsAdresses(dep, arr)) : {};
+    if (retour88 && retour88.id) extra88.course_liee_id = retour88.id;
+    const aero88 = !!(window.__tw88 && (window.__tw88.estAeroport(dep) || window.__tw88.estAeroport(arr)));
     const b = $("qr-envoyer"); b.disabled = true; b.textContent = t("qr.envoi");
     let r = null;
-    try { r = await envoyerDemandeCourse({ rapide: true }); } catch (e) { r = { ok: false, erreur: t("erreur", { msg: e.message || e }) }; }
+    try { r = await envoyerDemandeCourse({ rapide: true, extra: extra88 }); } catch (e) { r = { ok: false, erreur: t("erreur", { msg: e.message || e }) }; }
     if (!$("qr-envoyer")) return;
     b.disabled = false; b.textContent = t("qr.reserver");
     if (!r || !r.ok) { $("qr-err-envoi").textContent = (r && r.erreur) || $("erreur-reservation").textContent || t("resa.errOblig"); return; }
-    derniere = { id: r.course.id, numero: r.course.numero_reservation || "", reservation_directe: !!r.course.reservation_directe, dep, arr, date: v, passagers };
+    derniere = { id: r.course.id, numero: r.course.numero_reservation || "", reservation_directe: !!r.course.reservation_directe, dep, arr, date: v, passagers,
+      aero: aero88, modele: qrM, retourDe: retour88 ? { id: retour88.id, numero: retour88.numero, aero: retour88.aero || aero88 } : null };
+    retour88 = null;
     $("qr-depart").value = ""; $("qr-arrivee").value = ""; $("qr-date").value = ""; quand = null; passagers = 1; cgvRapide = false;
+    if ($("qr-numvol")) { $("qr-numvol").value = ""; $("qr-heurevol").value = ""; }
     rendreConfirmation();
   }
 
@@ -7841,9 +8234,12 @@ appliquerLangue();
         <div><i>🔴</i><span>${esc(derniere.arr)}</span></div>
         <div><i>👥</i><span>${esc(t("qr.ok.pass", { n: derniere.passagers }))}</span></div>
       </div>
+      ${derniere.retourDe ? `<div class="r88-lie" id="r88-lie">${esc(t("r88.lieOk", { a: derniere.retourDe.numero || "…", b: derniere.numero || "…" }))}${derniere.retourDe.aero ? `<small>${esc(t("r88.suiteAero"))}</small>` : ""}</div>`
+        : `<div class="r88-pense${derniere.aero ? " aero" : ""}" id="r88-pense"><b>↩️ ${esc(t("r88.pense"))}</b><small>${esc(t(derniere.aero ? "r88.penseAero" : "r88.penseM"))}</small><button type="button" id="r88-btn">${esc(t("r88.btn"))}</button></div>`}
       <button type="button" class="qr-envoyer" id="qr-voir">${esc(t("qr.ok.voir"))}</button>
       <button type="button" class="qr-secondaire" id="qr-nouvelle">${esc(t("qr.ok.nouvelle"))}</button>
     </div>`;
+    if ($("r88-btn")) $("r88-btn").addEventListener("click", () => reserverRetour88({ id: derniere.id, numero: derniere.numero, dep: derniere.dep, arr: derniere.arr, passagers: derniere.passagers, modele: derniere.modele }));
     $("qr-voir").addEventListener("click", () => { const o = document.querySelector('[data-onglet="mes-courses"]'); if (o) o.click(); });
     $("qr-nouvelle").addEventListener("click", rendreFormulaire);
     zone.scrollIntoView({ block: "start" });
@@ -7853,6 +8249,23 @@ appliquerLangue();
       const n = etatCourse(); el.className = "qr-etat " + n.cls; el.innerHTML = `<b>${esc(n.b)}</b>${n.m ? `<small>${esc(n.m)}</small>` : ""}`;
     }, 5000);
   }
+  // ↩️ v88 : réserver le retour (course séparée, liée à l'aller) — adresses inversées, mêmes passagers / voiture
+  function reserverRetour88(info) {
+    if (!info || !info.id) return;
+    const o = document.querySelector('nav.onglets button[data-onglet="reserver"]'); if (o && !o.classList.contains("actif")) o.click();
+    basculer(true);
+    clearInterval(minuterieEtat); derniere = null;
+    const aero = !!(window.__tw88 && (window.__tw88.estAeroport(info.dep) || window.__tw88.estAeroport(info.arr)));
+    retour88 = { id: info.id, numero: info.numero || "", aero };
+    passagers = Math.max(1, Math.min(16, parseInt(info.passagers, 10) || 1)); quand = null; cgvRapide = false;
+    if (info.modele && window.__twFixerModele) { try { window.__twQrModele = info.modele; } catch (e) {} }
+    rendreFormulaire();
+    $("qr-depart").value = info.arr || ""; $("qr-arrivee").value = info.dep || ""; $("qr-date").value = "";
+    if (window.__tw88) window.__tw88.majVol("qr", $("qr-depart").value, $("qr-arrivee").value);
+    zone.scrollIntoView({ block: "start" });
+    setTimeout(() => { try { $("qr-date").focus({ preventScroll: true }); } catch (e) {} }, 300);
+  }
+  window.__twQrRetour = reserverRetour88;
   window.__hooksLangue.push(() => { if (derniere && $("qr-confirmation")) rendreConfirmation(); else rendreFormulaire(); });
   rendreFormulaire();
 })();
@@ -8520,10 +8933,16 @@ var CP_MERCEDES_CONFIG = {
 .twg .twg-act a,.twg .twg-act button{flex:1 1 40%;width:auto;min-height:0;margin:0;padding:10px;border:1px solid #cfd4da;border-radius:10px;background:#fff;color:#0e1a2c;font:inherit;font-size:.9rem;font-weight:700;text-align:center;text-decoration:none;cursor:pointer}
 .twg .twg-act .go{flex-basis:100%;background:#22b35e;border-color:#22b35e;color:#fff;font-size:1.05rem;padding:13px}
 .twg .twg-vide{text-align:center;color:#6b7383;padding:30px 10px}
+.twg .twg-c p.twg-h{display:inline-block;margin:6px 0 2px;padding:3px 10px;border-radius:999px;font-size:.8rem;font-weight:800}
+.twg .twg-c p.twg-h.o{background:#eef8f1;color:#137a3e}.twg .twg-c p.twg-h.f{background:#fdecee;color:#9b1c24}
+.twg .twg-c p.twg-src{font-size:.72rem;color:#8a93a1;margin-top:4px}
+.twg .twg-src-pied{text-align:center;font-size:.75rem;color:#8a93a1;padding:4px 0 10px}
 .twc .twc-gal{position:relative;margin-bottom:6px}
 .twc .twc-gal-p{display:flex;height:150px;overflow-x:auto;scroll-snap-type:x mandatory;scrollbar-width:none;border-radius:12px;background:#f4f6f8}
 .twc .twc-gal-p::-webkit-scrollbar{display:none}
-.twc .twc-gal-p img{flex:0 0 100%;scroll-snap-align:start;width:100%;height:150px;object-fit:cover;margin:0}
+.twc .twc-gal-p img{flex:0 0 100%;scroll-snap-align:start;width:100%;height:auto;aspect-ratio:16/10;object-fit:cover;object-position:center;margin:0;background:#e9edf1}
+.twc.twc-form .twc-gal-p{height:auto;aspect-ratio:16/10;border-radius:14px;box-shadow:0 2px 10px rgba(14,26,44,.12)}
+.twc.twc-form .tfm-v{border-radius:18px;box-shadow:0 4px 16px rgba(14,26,44,.08)}
 .twc .twc-gal-n{position:absolute;right:8px;bottom:8px;padding:2px 8px;border-radius:10px;background:rgba(14,26,44,.7);color:#fff;font-size:.72rem;font-weight:700;pointer-events:none}
 .twc.twc-form .tfm-v{flex-basis:78%}
 #section-reserver.qr-on > #twg-carte#twg-carte{display:block!important}
@@ -8554,25 +8973,112 @@ var CP_MERCEDES_CONFIG = {
       "twc.sous":"Swipe and tap a car to choose it","twc.formT":"Your car","twc.formS":"Tap a car to choose it · tap the photo to see more","twc.photo":"Next photo","twc.confort":"Comfort","twc.confortM":"Toyota Corolla or similar","twc.confortB":"Comfortable and good value, ideal every day","twc.van":"Van · up to 7 passengers","twc.vanM":"Renault Trafic or similar","twc.vanB":"Perfect for families, groups and big luggage","twc.premium":"Premium","twc.premiumM":"Mercedes E-Class or similar","twc.premiumB":"Elegance for your meetings and occasions","twc.cpm":"Discover the Private chauffeur →"}
   };
   ["fr","nl","en"].forEach(function(l){ if (I18N[l]) for (var k in X[l]) if (I18N[l][k] == null || /^twg\.(c\.|tuilesT|planifier|gard)/.test(k)) I18N[l][k] = X[l][k]; });
+  // v88 : guide enrichi (OpenStreetMap) — casinos, night shops, stations-service, horaires « ouvert maintenant »
+  var X88 = {
+    fr:{"twg.q":"Rechercher une ville : Mons, Boussu, La Louvière, Péruwelz…","twg.c.casino":"Casinos","twg.c.nuit":"Night shops (ouverts la nuit)","twg.c.station":"Stations-service",
+      "twg.ouvertMaint":"🟢 Ouvert maintenant","twg.h.247":"🟢 24h/24","twg.h.jusqua":"🟢 Ouvert · jusqu'à {h}","twg.h.ouvert":"🟢 Ouvert maintenant","twg.h.ferme":"🔴 Fermé maintenant",
+      "twg.h.rouvre":"🔴 Fermé · ouvre à {h}","twg.osm":"Source OpenStreetMap · horaires indicatifs","twg.plus":"{n} autres lieux : précisez la ville ou le nom pour les voir."},
+    nl:{"twg.q":"Zoek een stad: Bergen, Boussu, La Louvière, Péruwelz…","twg.c.casino":"Casino's","twg.c.nuit":"Nachtwinkels","twg.c.station":"Tankstations",
+      "twg.ouvertMaint":"🟢 Nu open","twg.h.247":"🟢 24/7","twg.h.jusqua":"🟢 Open · tot {h}","twg.h.ouvert":"🟢 Nu open","twg.h.ferme":"🔴 Nu gesloten",
+      "twg.h.rouvre":"🔴 Gesloten · opent om {h}","twg.osm":"Bron OpenStreetMap · openingsuren ter info","twg.plus":"Nog {n} plaatsen: verfijn stad of naam."},
+    en:{"twg.q":"Search a town: Mons, Boussu, La Louvière, Péruwelz…","twg.c.casino":"Casinos","twg.c.nuit":"Night shops","twg.c.station":"Petrol stations",
+      "twg.ouvertMaint":"🟢 Open now","twg.h.247":"🟢 Open 24/7","twg.h.jusqua":"🟢 Open · until {h}","twg.h.ouvert":"🟢 Open now","twg.h.ferme":"🔴 Closed now",
+      "twg.h.rouvre":"🔴 Closed · opens at {h}","twg.osm":"Source OpenStreetMap · indicative hours","twg.plus":"{n} more places: refine town or name to see them."}
+  };
+  ["fr","nl","en"].forEach(function(l){ if (I18N[l]) for (var k in X88[l]) I18N[l][k] = X88[l][k]; });
   var $ = function(i){ return document.getElementById(i); };
-  var VILLES = ["Mons","Saint-Ghislain","Boussu","Tournai","Ath","La Louvière","Binche","Charleroi"];
+  var VILLES = ["Mons","Boussu","Saint-Ghislain","Quaregnon","Frameries","La Louvière","Binche","Soignies","Péruwelz","Tournai","Ath","Charleroi"];
+  // ---- Horaires OpenStreetMap (opening_hours) : version simplifiée et prudente ----
+  var JOURS_OSM = ["Mo","Tu","We","Th","Fr","Sa","Su"];
+  function hhmm(x){ var m = /^(\d{1,2}):(\d{2})$/.exec(x); return m ? (+m[1]) * 60 + (+m[2]) : null; }
+  function joursDe(spec){
+    var out = [];
+    spec.split(",").forEach(function(p){ p = p.trim(); if (!p || p === "PH") return;
+      var r = p.split("-"), a = JOURS_OSM.indexOf(r[0]), b = r.length > 1 ? JOURS_OSM.indexOf(r[1]) : a;
+      if (a < 0 || b < 0) { out = null; return; }
+      if (out) for (var i = a; ; i = (i + 1) % 7) { out.push(i); if (i === b) break; } });
+    return out;
+  }
+  function analyserOH(oh){
+    oh = String(oh || "").trim(); if (!oh) return null;
+    if (oh === "24/7") return { h247: true, j: [0,1,2,3,4,5,6].map(function(){ return [[0, 1440]]; }) };
+    var J = [null,null,null,null,null,null,null], ok = true;
+    oh.split(";").forEach(function(regle){
+      // une règle peut contenir plusieurs blocs « jours heures » séparés par des virgules (additifs)
+      var blocs = regle.trim().split(/(?<=\d|off|closed),\s*(?=(?:Mo|Tu|We|Th|Fr|Sa|Su|PH)\b)/);
+      var vus = {};
+      blocs.forEach(function(b){
+        b = b.trim(); if (!b) return;
+        var m = /^((?:Mo|Tu|We|Th|Fr|Sa|Su|PH)(?:\s*[-,]\s*(?:Mo|Tu|We|Th|Fr|Sa|Su|PH))*)?\s*(.*)$/.exec(b);
+        var jours = m[1] ? joursDe(m[1].replace(/\s/g, "")) : [0,1,2,3,4,5,6];
+        if (!jours) { if (/^PH/.test(b)) return; ok = false; return; }
+        var tps = (m[2] || "").trim(), plages = [];
+        if (/^(off|closed)$/i.test(tps)) plages = [];
+        else if (!tps) { ok = false; return; }
+        else tps.split(",").forEach(function(x){ var r = x.trim().split("-"); var a = hhmm(r[0]), z = hhmm(r[1] || "");
+          if (a == null || z == null) ok = false; else plages.push([a, z]); });
+        jours.forEach(function(d){ if (!vus[d]) { J[d] = []; vus[d] = 1; } J[d] = J[d].concat(plages); });
+      });
+    });
+    if (!ok) return null;
+    if (J.some(function(p){ return p; })) J = J.map(function(p){ return p || []; });   // jours non cités = fermé (règle OSM)
+    var h247 = J.every(function(p){ return p && p.length === 1 && p[0][0] === 0 && (p[0][1] === 1440 || p[0][1] === 0); });
+    return { h247: h247, j: J };
+  }
+  var fmtH = function(m){ m = ((m % 1440) + 1440) % 1440; return String(Math.floor(m / 60)).padStart(2, "0") + ":" + String(m % 60).padStart(2, "0"); };
+  function etatHoraires(oh, maintenant){
+    var a = analyserOH(oh); if (!a) return null;
+    if (a.h247) return { ouvert: true, txt: t("twg.h.247") };
+    var d = maintenant || new Date(), jour = (d.getDay() + 6) % 7, min = d.getHours() * 60 + d.getMinutes(), hier = (jour + 6) % 7;
+    var plage = null;
+    (a.j[jour] || []).forEach(function(p){ var fin = p[1] <= p[0] ? p[1] + 1440 : p[1]; if (min >= p[0] && min < fin) plage = [p[0], fin]; });
+    (a.j[hier] || []).forEach(function(p){ if (p[1] <= p[0] && min < p[1]) plage = [0, p[1]]; });
+    if (plage) {
+      if (plage[1] === 1440) { var dem = (a.j[(jour + 1) % 7] || []).filter(function(p){ return p[0] === 0 && p[1] > 0 && p[1] < 720; })[0]; if (dem) plage[1] = 1440 + dem[1]; }
+      if (plage[0] === 0 && plage[1] >= 1440) return { ouvert: true, txt: t("twg.h.ouvert") };
+      return { ouvert: true, txt: t("twg.h.jusqua", { h: fmtH(plage[1]) }) };
+    }
+    if (!a.j[jour]) return null;
+    var prochain = (a.j[jour] || []).map(function(p){ return p[0]; }).filter(function(x){ return x > min; }).sort(function(x, y){ return x - y; })[0];
+    return { ouvert: false, txt: prochain != null ? t("twg.h.rouvre", { h: fmtH(prochain) }) : t("twg.h.ferme") };
+  }
+  window.__twEtatHoraires = etatHoraires;
+  var ouvertSeul = false;
   var estMusee = function(l){ return /mus[eé]e|museum/i.test(l.type || ""); };
   var deCat = function(a){ return function(l){ return a.indexOf(l.categorie) >= 0; }; };
   // Catégories exclusives : un bar n'apparaît que dans « Brasseries & bars »
-  var CATS = [["resto","🍽️",deCat(["restaurant"])],["gastro","⭐",deCat(["restaurant_gastronomique"])],["brass","🍺",deCat(["brasserie","bar"])],["sortie","🌙",deCat(["boite_de_nuit"])],
+  var CATS = [["resto","🍽️",deCat(["restaurant","osm_restaurant"])],["gastro","⭐",deCat(["restaurant_gastronomique"])],["brass","🍺",deCat(["brasserie","bar"])],["sortie","🌙",deCat(["boite_de_nuit"])],
     ["musee","🏛️",function(l){ return l.categorie === "attraction" && estMusee(l); }],["ville","🏙️",function(l){ return l.categorie === "attraction" && !estMusee(l); }],
-    ["hotel","🏨",deCat(["hotel"])],["gare","✈️",deCat(["gare","aeroport"])],["fav","❤️",function(l){ return favs().indexOf(l.id) >= 0; }]];
+    ["hotel","🏨",deCat(["hotel","osm_hotel"])],["casino","🎰",deCat(["casino","osm_casino"])],["nuit","🛒",deCat(["osm_nuit"])],["station","⛽",deCat(["osm_station"])],["gare","✈️",deCat(["gare","aeroport"])],["fav","❤️",function(l){ return favs().indexOf(l.id) >= 0; }]];
   var CLE_FAV = "taxiwal_mes_lieux";
   function favs() { try { var a = JSON.parse(localStorage.getItem(CLE_FAV) || "[]"); return Array.isArray(a) ? a : []; } catch (x) { return []; } }
   function basculerFav(id) { var a = favs(), i = a.indexOf(id); if (i >= 0) a.splice(i, 1); else a.push(id); try { localStorage.setItem(CLE_FAV, JSON.stringify(a)); } catch (x) {} majTuiles(); }
   var norm = function(s){ return String(s || "").normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase(); };
   var lieux = null, ville = "", cat = "", erreurCharge = false;
 
+  // Lieux OpenStreetMap (public, ~150 Ko) : chargés une seule fois, seulement quand le Guide s'ouvre
+  var osmPromesse = null;
+  function chargerOSM() {
+    if (osmPromesse) return osmPromesse;
+    osmPromesse = Promise.resolve().then(function(){ return supabase.rpc("guide_osm_json"); }).then(function(r){
+      if (!r || r.error || !Array.isArray(r.data)) return [];
+      return r.data.map(function(x){ return { id: "osm:" + x[0], osm: true, categorie: "osm_" + x[1], nom: x[2], ville: x[3] || "", adresse: x[4] || "", lat: x[5], lon: x[6], oh: x[7] || "", telephone: x[8] || "", site_web: x[9] || "", ordre: 100000 }; });
+    }).catch(function(e){ console.warn("[guide osm]", e); return []; });
+    return osmPromesse;
+  }
   function charger() {
     if (lieux) return Promise.resolve(lieux);
+    return Promise.all([chargerBase(), chargerOSM()]).then(function(r){
+      var base = r[0] || [], cles = {};
+      base.forEach(function(l){ cles[norm(l.nom) + "|" + norm(l.ville)] = 1; });
+      lieux = base.concat((r[1] || []).filter(function(l){ return !cles[norm(l.nom) + "|" + norm(l.ville)]; }));
+      return lieux;
+    });
+  }
+  function chargerBase() {
     return supabase.from("guide_lieux").select("id,nom,categorie,ville,adresse,telephone,site_web,horaires,type,gamme,distinction,partenaire,ordre").eq("actif", true).order("ordre")
       .then(function(r){ if (r.error) throw r.error; erreurCharge = false;
-        lieux = (r.data || []).sort(function(a, b){ return (b.partenaire ? 1 : 0) - (a.partenaire ? 1 : 0) || (a.ordre || 0) - (b.ordre || 0); }); return lieux; })
+        return (r.data || []).sort(function(a, b){ return (b.partenaire ? 1 : 0) - (a.partenaire ? 1 : 0) || (a.ordre || 0) - (b.ordre || 0); }); })
       .catch(function(e){ console.warn("[guide]", e); erreurCharge = true; return []; });
   }
   function filtrer() {
@@ -8582,7 +9088,8 @@ var CP_MERCEDES_CONFIG = {
       if (ville === "autour") { if (VILLES.some(function(x){ return v.indexOf(norm(x)) >= 0; })) return false; }
       else if (ville && v.indexOf(norm(ville)) < 0) return false;
       if (c && !c[2](l)) return false;
-      return !q || (norm(l.nom) + " " + v + " " + norm(l.type)).indexOf(q) >= 0;
+      if (ouvertSeul) { var e88 = etatHoraires(l.oh || ""); if (!e88 || !e88.ouvert) return false; }
+      return !q || (norm(l.nom) + " " + v + " " + norm(l.type) + " " + norm(l.adresse)).indexOf(q) >= 0;
     });
   }
   function puces(id, liste, actif) {
@@ -8591,22 +9098,26 @@ var CP_MERCEDES_CONFIG = {
   function rendre() {
     if (!$("twg")) return;
     puces("twg-villes", [["", t("twg.tout")]].concat(VILLES.map(function(v){ return [v, v]; }), [["autour", t("twg.autour")]]), ville);
-    puces("twg-cats", [["", t("twg.tout")]].concat(CATS.filter(function(c){ return c[0] !== "fav" || favs().length || cat === "fav"; }).map(function(c){ return [c[0], t("twg.c." + c[0])]; })), cat);
+    puces("twg-cats", [["", t("twg.tout")]].concat(CATS.filter(function(c){ return c[0] !== "fav" || favs().length || cat === "fav"; }).map(function(c){ return [c[0], c[1] + " " + t("twg.c." + c[0])]; })), cat);
+    $("twg-cats").insertAdjacentHTML("afterbegin", '<button type="button" data-ouvert="1" class="' + (ouvertSeul ? "on" : "") + '">' + esc(t("twg.ouvertMaint")) + '</button>');
     var z = $("twg-liste");
     if (!lieux) { z.innerHTML = '<div class="twg-vide">' + esc(t("twg.charge")) + '</div>'; return; }
     if (erreurCharge && !lieux.length) { z.innerHTML = '<div class="twg-vide">' + esc(t("twg.err")) + '</div>'; return; }
-    var r = filtrer();
-    z.innerHTML = '<div class="twg-n">' + esc(t("twg.n", { n: r.length })) + '</div>' + (r.length ? r.map(function(l){
+    var r = filtrer(), total = r.length, MAXV = 120, aOSM = r.some(function(l){ return l.osm; });
+    r = r.slice(0, MAXV);
+    z.innerHTML = '<div class="twg-n">' + esc(t("twg.n", { n: total })) + '</div>' + (r.length ? r.map(function(l){
       var tel = String(l.telephone || "").replace(/[^\d+]/g, "");
       return '<div class="twg-c' + (l.partenaire ? " part" : "") + '"><h3>' + esc(l.nom) + '</h3><div class="twg-bd">'
         + (l.partenaire ? '<span class="p">' + esc(t("twg.part")) + '</span>' : "") + (l.distinction ? '<span>' + esc(l.distinction) + '</span>' : "") + '</div>'
         + '<p>' + esc([l.type, l.gamme, l.ville].filter(Boolean).join(" · ")) + '</p>'
         + (l.adresse ? '<p>📍 ' + esc(l.adresse) + '</p>' : "") + (l.horaires ? '<p>🕒 ' + esc(l.horaires) + '</p>' : "")
+        + (function(){ var h = l.oh ? etatHoraires(l.oh) : null; return h ? '<p class="twg-h ' + (h.ouvert ? "o" : "f") + '">' + esc(h.txt) + '</p>' : ""; })()
+        + (l.osm ? '<p class="twg-src">' + esc(t("twg.osm")) + '</p>' : "")
         + '<div class="twg-act">' + (tel ? '<a href="tel:' + esc(tel) + '">' + esc(t("twg.appeler")) + '</a>' : "")
         + (/^https?:\/\//.test(l.site_web || "") ? '<a href="' + esc(l.site_web) + '" target="_blank" rel="noopener">' + esc(t("twg.site")) + '</a>' : "")
         + '<button type="button" class="gar' + (favs().indexOf(l.id) >= 0 ? " on" : "") + '" data-fav="' + esc(l.id) + '">' + esc(t(favs().indexOf(l.id) >= 0 ? "twg.garde" : "twg.garder")) + '</button>'
-        + (l.adresse ? '<button type="button" class="plan" data-plan="' + esc(l.id) + '">' + esc(t("twg.planifier")) + '</button><button type="button" class="go" data-aller="' + esc(l.id) + '">' + esc(t("twg.aller")) + '</button>' : "") + '</div></div>';
-    }).join("") : '<div class="twg-vide">' + esc(t("twg.vide")) + '</div>');
+        + (l.adresse || l.lat != null ? '<button type="button" class="plan" data-plan="' + esc(l.id) + '">' + esc(t("twg.planifier")) + '</button><button type="button" class="go" data-aller="' + esc(l.id) + '">' + esc(t("twg.aller")) + '</button>' : "") + '</div></div>';
+    }).join("") + (total > MAXV ? '<div class="twg-vide">' + esc(t("twg.plus", { n: total - MAXV })) + '</div>' : "") + (aOSM ? '<div class="twg-src-pied">' + esc(t("twg.osm")) + ' · © OpenStreetMap</div>' : "") : '<div class="twg-vide">' + esc(t("twg.vide")) + '</div>');
   }
   function construire() {
     var d = document.createElement("div"); d.id = "twg"; d.className = "twg"; d.hidden = true; d.setAttribute("role", "dialog");
@@ -8616,6 +9127,7 @@ var CP_MERCEDES_CONFIG = {
     $("twg-x").addEventListener("click", fermer);
     $("twg-q").addEventListener("input", rendre);
     d.addEventListener("click", function(ev){
+      if (ev.target.closest("[data-ouvert]")) { ouvertSeul = !ouvertSeul; rendre(); return; }
       var b = ev.target.closest("button[data-v]");
       if (b) { if (b.parentNode.id === "twg-villes") ville = b.dataset.v; else cat = b.dataset.v; rendre(); return; }
       var trouver = function(id){ return (lieux || []).filter(function(x){ return x.id === id; })[0]; };
@@ -8642,9 +9154,12 @@ var CP_MERCEDES_CONFIG = {
   function versReserver() {
     var o = document.querySelector('nav.onglets button[data-onglet="reserver"]'); if (o && !o.classList.contains("actif")) o.click();
   }
+  function adresseLieu(l) { return l.osm ? [l.nom, l.adresse || l.ville].filter(Boolean).join(", ") : l.adresse; }
   function yAller(l) {
     fermer(); versReserver();
-    remplir(["input-arrivee", "qr-arrivee"], l.adresse);
+    var adr = adresseLieu(l);
+    try { if (l.lat != null && window.TWGeo && window.TWGeo.memoriserPoint) window.TWGeo.memoriserPoint(adr, l.lat, l.lon); } catch (x) {}
+    remplir(["input-arrivee", "qr-arrivee"], adr);
     setTimeout(function(){ try {
       var sec = $("section-reserver"), c = sec && sec.classList.contains("qr-on") ? $("qr-arrivee") : $("input-arrivee");
       (c && c.offsetParent ? c : sec).scrollIntoView({ behavior: "smooth", block: "center" });
@@ -8730,14 +9245,15 @@ var CP_MERCEDES_CONFIG = {
   }
   // ---------- Même carrousel dans le formulaire de réservation rapide, avec mini-galerie de photos par voiture ----------
   // Photos : parametres_admin « photos_vehicules » = {"confort":[urls],"van":[urls],"premium":[urls]} (lu une fois), sinon photos actuelles
-  var FLOTTE = [["confort","toyota_corolla","👤×4 🧳×3",["berline.webp","flotte-gare.webp"]],
-    ["van","renault_trafic","👤×7 🧳×7",["flotte-gare-trafic.webp","van-principal.webp","van-bagages.webp"]],
-    ["premium","mercedes_classe_e","👤×4 🧳×3",["mercedes-classe-e-1-vignette.jpg","mercedes-classe-e-2-vignette.jpg","mercedes-classe-e-4-vignette.jpg","mercedes-classe-e-6-vignette.jpg"]]];
+  // v88 : photos retouchées (16:10, 1200×750, WebP) — remplacées par « photos_vehicules » si l'admin en a défini
+  var FLOTTE = [["confort","toyota_corolla","👤×4 🧳×3",["vehicule-corolla-1.webp","vehicule-corolla-2.webp"]],
+    ["van","renault_trafic","👤×7 🧳×7",["vehicule-trafic-1.webp","vehicule-trafic-2.webp","vehicule-trafic-3.webp"]],
+    ["premium","mercedes_classe_e","👤×4 🧳×3",["vehicule-mercedes-1.webp","vehicule-mercedes-2.webp"]]];
   var photosAdmin = null, photosDemande = false;
   function photosDe(f) {
     var a = photosAdmin && Array.isArray(photosAdmin[f[0]]) ? photosAdmin[f[0]].filter(function(u){ return typeof u === "string" && /^(https?:\/\/|[\w.\/-]+$)/.test(u); }) : [];
     if (a.length) return a;
-    var P = window.__twPhotosFlotte || {}, l = f[3].slice(); if (P[f[1]] && l.indexOf(P[f[1]]) < 0) l[0] = P[f[1]]; return l;
+    return f[3].slice();
   }
   function chargerPhotos() {
     if (photosDemande) return; photosDemande = true;

@@ -758,7 +758,7 @@ function htmlVueGlobale(lignes, classe) {
   const v = totauxVueGlobale(lignes);
   return `<div class="${classe || "caisse-ligne"} vue-globale-uber"><span>🚕 Uber (en ligne ${esc(formatEuro(v.uberApp))} + cash ${esc(formatEuro(v.uberCash))})${v.nbUberSansPrix ? " · " + v.nbUberSansPrix + " sans prix" : ""} — hors recette</span><b>${esc(formatEuro(v.uber))}</b></div>${v.nbBolt ? `
     <div class="${classe || "caisse-ligne"} vue-globale-bolt"><span>🟢 Bolt (en ligne ${esc(formatEuro(v.boltApp))} + cash ${esc(formatEuro(v.boltCash))})${v.nbBoltSansPrix ? " · " + v.nbBoltSansPrix + " sans prix" : ""} — hors recette</span><b>${esc(formatEuro(v.bolt))}</b></div>` : ""}
-    <div class="${classe || "caisse-ligne"} vue-globale-total"><span>💰 Recette (cash + carte) <small>(${esc(texteAPartVueGlobale(v))})</small></span><b>${esc(formatEuro(v.recette))}</b></div>`;
+    <div class="${classe || "caisse-ligne"} vue-globale-total"><span>💰 Recette (cash + carte + QR) <small>(${esc(texteAPartVueGlobale(v))})</small></span><b>${esc(formatEuro(v.recette))}</b></div>`;
 }
 // Motifs « pas de prix » qui passent quand même par un paiement (facture, Uber, annulée) → mode obligatoire
 const MOTIFS_AVEC_PAIEMENT = { "Forfait école": "facture", "Contrat / sur facture": "facture", "Uber (prix dans l'app)": "uber", "Course annulée / client absent": "annulee" };
@@ -4967,6 +4967,21 @@ async function afficherCaisse() {
   if (nbForfaits) html += `<div class="caisse-ligne"><span>dont forfaits · ${nbForfaits}</span><b>${formatEuro(totalForfaits)}</b></div>`;
   html += `<div class="caisse-ligne caisse-total"><span>Recette (tous paiements, hors Uber, Bolt et factures)</span><b>${formatEuro(totalGeneral)}</b></div>`;
   try { html += htmlVueGlobale(lignes, "caisse-ligne"); } catch (e) { console.warn(e); }
+  // v85 — ligne de contrôle : Uber + Bolt + Recette (détail par paiement, même règle que la recette) + Factures = Total
+  try {
+    const v = totauxVueGlobale(lignes), parts = { cash: 0, carte: 0, qr: 0, cheque_social: 0, autre: 0 };
+    (lignes || []).forEach(l => {
+      if (l.type_course === "uber" || estPriveOuGarage(l.type_course) || estLigneRelais(l) || ["uber", "uber_cash", "facture"].includes(l.mode_paiement) || estBolt(l)) return;
+      const sm = nombreOuNull(l.sommes_percues); if (!(sm > 0)) return;
+      if (l.mode_paiement === "annulee" && !(sm > 0)) return;
+      parts[parts[l.mode_paiement] != null ? l.mode_paiement : "autre"] += sm;
+    });
+    const r2 = x => Math.round(x * 100) / 100;
+    const detail = [["cash", parts.cash], ["carte", parts.carte], ["QR", parts.qr], ["chèque", parts.cheque_social], ["autre", parts.autre]].filter(x => x[1] > 0).map(x => x[0] + " " + formatEuro(r2(x[1]))).join(" · ") || "—";
+    const fact = r2(totalFactures), total = r2((v.uber || 0) + (v.bolt || 0) + totalGeneral + fact);
+    html += `<div class="caisse-ligne caisse-controle" style="display:block;font-size:.88rem;line-height:1.45;background:#f4f6f8;border-radius:8px;padding:8px 10px;margin-top:6px">
+      <b>🧮 Contrôle :</b> Uber ${formatEuro(r2(v.uber || 0))} + Bolt ${formatEuro(r2(v.bolt || 0))} + Recette ${formatEuro(totalGeneral)} <small>(${esc(detail)})</small>${fact ? " + Factures " + formatEuro(fact) : ""} = <b>${formatEuro(total)}</b></div>`;
+  } catch (e) { console.warn(e); }
   if (totalPourboiresJour > 0) html += `<div class="caisse-ligne caisse-pourboires"><span>💶 Pourboires de cette feuille (non compris dans la recette)</span><b>${formatEuro(totalPourboiresJour)}</b></div>`;
   if (nbAnnulees) html += `<div class="caisse-ligne"><span>❌ Courses annulées (rien encaissé)</span><b>${nbAnnulees}</b></div>`;
   if (sansMode) html += `<div class="caisse-alerte">⚠️ ${sansMode} course(s) sans mode de paiement : choisis Cash, Carte… sinon elles ne comptent pas dans la caisse.</div>`;
@@ -5099,6 +5114,9 @@ function construireLigneHtml(ligne, numeroAffiche) {
   if (anomaliesLigne.length) badge += " · ⚠️ à vérifier";
   if (ligne.signalee_erreur) badge += " · 📨 demande envoyée à la centrale";
   if (ligne.courses?.numero_reservation) badge += " · N° " + String(ligne.courses.numero_reservation).replace(/[^A-Za-z0-9-]/g, "");
+  // v88 : ✈️ numéro / heure du vol · 🔗 course liée (aller-retour réservé en 2 courses)
+  if (ligne.courses?.numero_vol || ligne.courses?.heure_vol) badge += " · ✈️ " + [ligne.courses.numero_vol, ligne.courses.heure_vol].filter(Boolean).map(x => String(x).replace(/[^A-Za-z0-9:]/g, "")).join(" ");
+  if (ligne.courses?.course_liee_id) badge += " · 🔗 aller-retour";
   if (ligne.conducteur) badge += " · 🔁 conduit par " + libConducteur(ligne.conducteur);
 
   const nbArrets = normaliserArrets(ligne.arrets).filter(a => a.adresse).length;

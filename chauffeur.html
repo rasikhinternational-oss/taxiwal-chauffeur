@@ -3299,7 +3299,38 @@ function blocTarifChauffeur(c) {
   return `<div class="bloc-tarif-centrale" style="margin:8px 0; padding:10px 12px; border-radius:12px; font-size:1.15rem; font-weight:900; line-height:1.25; color:#111; background:${forfait ? "#fff4d6" : "#e7f5ec"}; border:3px solid ${forfait ? "#b36b00" : "#1f8a4c"};">${esc(t)}</div>`;
 }
 
+// v88 : ✈️ vol + 🔗 aller-retour lié (numéro de l'autre course via RPC sécurisée numeros_courses_liees)
+const v88NumLies = new Map(); let v88Attente = new Set(), v88Minut = null;
+function badgesV88Chauffeur(c) {
+  if (!c) return "";
+  let h = "";
+  if (c.numero_vol || c.heure_vol) h += `<span class="badge-ar" style="background:#0e1a2c; color:#fff;">✈️ ${esc([c.numero_vol, c.heure_vol].filter(Boolean).join(" · "))}</span>`;
+  if (c.course_liee_id) {
+    const n = v88NumLies.get(c.id);
+    if (!n) { v88Attente.add(c.id); clearTimeout(v88Minut); v88Minut = setTimeout(v88ChargerLies, 300); }
+    h += `<span class="badge-ar" data-v88-lie="${esc(c.id)}" style="background:#eef4fb; color:#1d4f86;">${v88TexteLie(c, n)}</span>`;
+  }
+  return h;
+}
+function v88TexteLie(c, n) {
+  const moi = c.numero_reservation || "?", autre = (n && n.numero) || "…";
+  const avant = n && n.date && new Date(n.date) < new Date(c.date_heure);
+  return "🔗 Aller-retour — course n° " + esc(avant ? autre : moi) + " ↔ n° " + esc(avant ? moi : autre) + ", même client";
+}
+async function v88ChargerLies() {
+  const ids = [...v88Attente]; v88Attente = new Set(); if (!ids.length) return;
+  try {
+    const { data } = await supabase.rpc("numeros_courses_liees", { p_ids: ids });
+    (data || []).forEach(r => v88NumLies.set(r.course_id, { numero: r.numero_liee, date: r.date_liee }));
+    document.querySelectorAll("[data-v88-lie]").forEach(el => {
+      const n = v88NumLies.get(el.dataset.v88Lie); if (!n) return;
+      const card = el.closest("[data-course-id]"); const c = card && (window.__v88Courses || {})[el.dataset.v88Lie];
+      el.textContent = (c ? v88TexteLie(c, n) : "🔗 Aller-retour — avec la course n° " + (n.numero || "?")).replace(/&amp;/g, "&");
+    });
+  } catch (e) { console.warn("[v88]", e); }
+}
 function construireCarteCourse(course) {
+  try { (window.__v88Courses = window.__v88Courses || {})[course.id] = course; } catch (e) {}
   const div = document.createElement("div");
   div.className = "course " + course.statut;
   div.dataset.courseId = course.id;
@@ -3362,7 +3393,7 @@ function construireCarteCourse(course) {
     ${course.notes && course.statut !== "terminee" && course.statut !== "annulee" ? `<div class="note-centrale">⚠️ Message de la centrale :
 ${esc(course.notes)}</div>` : ""}
     ${course.statut !== "terminee" && course.statut !== "annulee" ? blocTarifChauffeur(course) : ""}
-    ${course.numero_reservation ? `<div style="font-size:.72rem; font-weight:700; color:#1d4f86; margin-bottom:3px;">N° ${esc(course.numero_reservation)}</div>` : ""}<span class="statut-label">${labelStatut}${course.accepte_chauffeur ? " · ✅ acceptée" : ""}${window.TWHL && TWHL.enAttentePour("courses", course.id) ? " · ⏳ en attente d'envoi" : ""}</span>${badgeAllerRetour}${badgeTarification}${badgeRetourAuto}${badgeGroupe}
+    ${course.numero_reservation ? `<div style="font-size:.72rem; font-weight:700; color:#1d4f86; margin-bottom:3px;">N° ${esc(course.numero_reservation)}</div>` : ""}<span class="statut-label">${labelStatut}${course.accepte_chauffeur ? " · ✅ acceptée" : ""}${window.TWHL && TWHL.enAttentePour("courses", course.id) ? " · ⏳ en attente d'envoi" : ""}</span>${badgeAllerRetour}${badgeTarification}${badgeRetourAuto}${typeof badgesV88Chauffeur === "function" ? badgesV88Chauffeur(course) : ""}${badgeGroupe}
     <h3>${esc(course.client_nom) || "Client"}</h3>
     <div class="heure">${esc(heure)}</div>
     <div class="trajet">
@@ -5767,7 +5798,6 @@ function twChoixCapture() {
   } catch (e) { console.warn("[capture]", e); }
 }
 </script>
-<!-- Accueil sombre (accueil-chauffeur.js) retiré : le chauffeur arrive directement sur l'écran principal. -->
 <script>
 /* Grand bouton « En ligne / Hors ligne » : toute la barre est cliquable, même action que l'interrupteur existant */
 (function(){try{
@@ -5889,21 +5919,8 @@ function twChoixCapture() {
 .twg .twg-act{display:flex;gap:8px;margin-top:8px}
 .twg .twg-act a{flex:1;padding:10px;border-radius:10px;background:#22b35e;color:#fff;font-weight:700;text-align:center;text-decoration:none}
 .twg .twg-act a.s{background:#fff;color:#0e1a2c;border:1px solid #cfd4da}
-/* Accueil chauffeur : les 3 voitures en carrousel (présentation seulement) */
-#tw-accueil-ch .flotte.twc{display:block!important}
-#tw-accueil-ch .twc .twc-piste{display:flex;gap:10px;overflow-x:auto;scroll-snap-type:x mandatory;-webkit-overflow-scrolling:touch;scrollbar-width:none;padding:4px 2px 6px}
-#tw-accueil-ch .twc .twc-piste::-webkit-scrollbar{display:none}
-#tw-accueil-ch .twc .v{flex:0 0 74%;scroll-snap-align:start;max-height:none}
-#tw-accueil-ch .twc .v img{height:clamp(90px,20vh,190px)}
-#tw-accueil-ch .twc .v b{font-size:14px}
-#tw-accueil-ch .twc .twc-points{display:flex;justify-content:center;gap:7px;margin:4px 0}
-#tw-accueil-ch .twc .twc-points i{width:8px;height:8px;border-radius:50%;background:#5b6b82}
-#tw-accueil-ch .twc .twc-points i.on{background:#22b35e;width:22px;border-radius:4px}
-@media (hover:hover) and (pointer:fine){#tw-accueil-ch .twc .v{flex-basis:31%}}
 
 /* Écran principal « une page » (390×844) : tuiles compactes sur 3 colonnes, blocs explicatifs réduits */
-#ecran-principal .onglets{grid-template-columns:repeat(3,minmax(0,1fr))!important;gap:6px!important;margin-left:12px!important;margin-right:12px!important}
-#ecran-principal .onglets > button{min-height:56px!important;padding:6px 4px!important;font-size:.78rem!important;line-height:1.15!important;border-radius:12px!important}
 #bloc-photos-vehicule{display:flex!important;align-items:center;gap:8px;padding:6px 10px!important;margin-top:6px!important}
 #bloc-photos-vehicule .pv-aide{display:none!important}
 #bloc-photos-vehicule .pv-titre{flex:1;font-size:.85rem!important;margin:0!important}
@@ -5959,33 +5976,6 @@ function twChoixCapture() {
     mb.style.cssText = "width:100%; padding:12px 16px; background:transparent; border:none; border-bottom:1px solid #eee; color:var(--blanc); font-weight:600; text-align:left; cursor:pointer;";
     mb.addEventListener("click", function(){ menu.style.display = "none"; ouvrir(); }); menu.insertBefore(mb, menu.firstChild); }
 
-  // Accueil (accueil-chauffeur.js) : raccourci « 🍽️ Guide » + voitures en carrousel. Les cartes gardent leur action d'origine.
-  function habiller(acc) {
-    var g = acc.querySelector(".grille");
-    if (g && !g.querySelector(".twg-rc")) {
-      var modele = g.querySelector(".rc"), b = document.createElement("button"); b.type = "button"; b.className = "rc twg-rc";
-      b.innerHTML = "<i>🍽️</i>Guide"; b.addEventListener("click", ouvrir); g.appendChild(b);
-      if (modele && modele.classList.contains("sec")) b.classList.add("sec");
-    }
-    var f = acc.querySelector(".flotte");
-    if (!f || f.classList.contains("twc")) return;
-    var cartes = [].slice.call(f.querySelectorAll(".v")); if (cartes.length < 2) return;
-    var piste = document.createElement("div"); piste.className = "twc-piste";
-    var pts = document.createElement("div"); pts.className = "twc-points";
-    f.insertBefore(piste, cartes[0]); cartes.forEach(function(c){ piste.appendChild(c); pts.appendChild(document.createElement("i")); });
-    piste.after(pts); f.classList.add("twc");
-    var idx = 0, auto;
-    function majPts() { var m = piste.scrollLeft + piste.clientWidth / 2, best = 0;
-      cartes.forEach(function(c, i){ if (Math.abs((c.offsetLeft - cartes[0].offsetLeft) + c.offsetWidth / 2 - m) < Math.abs((cartes[best].offsetLeft - cartes[0].offsetLeft) + cartes[best].offsetWidth / 2 - m)) best = i; });
-      idx = best; [].forEach.call(pts.children, function(p, i){ p.classList.toggle("on", i === best); }); }
-    function aller(i) { idx = i % cartes.length; var c = cartes[idx]; piste.scrollTo({ left: (c.offsetLeft - cartes[0].offsetLeft), behavior: "smooth" }); }
-    piste.addEventListener("scroll", function(){ clearTimeout(piste._t); piste._t = setTimeout(majPts, 60); }, { passive: true });
-    ["pointerdown", "touchstart", "wheel"].forEach(function(ev){ piste.addEventListener(ev, function(){ clearInterval(auto); }, { passive: true }); });
-    var duJour = cartes.filter(function(c){ return c.classList.contains("du-jour"); })[0];
-    setTimeout(function(){ if (duJour) aller(cartes.indexOf(duJour)); else majPts(); }, 50);
-    if (!duJour) auto = setInterval(function(){ if (!acc.isConnected) return clearInterval(auto); aller(idx + 1); }, 4000);
-  }
-  // v73 : accueil-chauffeur.js n'est plus chargé → plus d'observateur sur tout le document (habiller() reste inutilisé)
 }catch(e){ console.warn("[guide]", e); }})();
 </script>
 <script>

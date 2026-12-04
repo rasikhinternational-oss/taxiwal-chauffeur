@@ -634,6 +634,14 @@ window.onerror = function(msg, url, line, col, err) {
   .cc-chiffres span{ display:block; font-size:.66rem; color:var(--gris); }
   .cc-chiffres b{ font-size:.95rem; }
   #carte-liste-chauffeurs{ display:none!important; }   /* v78 : doublon de « Chauffeurs par état » (contacts dans la fiche dépliée) */
+  .cpb{ margin-top:8px; padding:10px 12px; border-radius:12px; background:#fff; border:2px solid #cbd5e1; color:#0f172a; }
+  .cpb-b{ border-color:#7c3aed; background:#faf8ff; }
+  .cpb-a{ background:#f8fafc; }
+  .cpb-t{ font-size:1.1rem; font-weight:900; margin-bottom:6px; }
+  .cpb-l{ display:flex; flex-direction:column; padding:5px 0; border-top:1px solid #e5e7eb; }
+  .cpb-k{ font-size:15px; font-weight:800; color:#475569; }
+  .cpb-v{ font-size:17px; line-height:1.4; }
+  .cpb-v small, .cpb-s{ font-size:15px; color:#475569; }
   .cp-direct{ margin-top:6px; padding:8px 10px; border-radius:10px; background:#eef4fb; border:1px solid #bcd3ee; color:#0f172a; font-size:.95rem; line-height:1.5; }
   .cp-direct > div{ margin-bottom:4px; }
   .cp-direct .cpd-k{ display:block; font-size:.72rem; letter-spacing:.04em; text-transform:uppercase; font-weight:900; color:#1d4f86; }
@@ -3136,7 +3144,15 @@ function rafraichirQuandLibre(nom, fn) {
   afficherPastilleNouveautes();
   return false;
 }
+// v86 : sur l'onglet « 🗺️ Carte chauffeurs », pas de pastille : les mises à jour s'appliquent toutes seules
+function carteVisibleAdmin() { const c = document.getElementById("section-carte"); return !!(c && c.classList.contains("visible")); }
+setInterval(() => {
+  if (!carteVisibleAdmin() || !rafraichissementsEnAttente.size) return;
+  const r = adminOccupe(true);
+  if (r === "" || r === "activite") executerRafraichissementsEnAttente();
+}, 3000);
 function afficherPastilleNouveautes() {
+  if (carteVisibleAdmin()) { const q = document.getElementById("pastille-nouveautes"); if (q) q.style.display = "none"; return; }
   let p = document.getElementById("pastille-nouveautes");
   if (!p) {
     p = document.createElement("button");
@@ -4689,11 +4705,52 @@ function prixAccepteEnAttentePaiement(c) {
   return !!c && c.origine === "client" && !reservationClientValidee(c) && ["attente_acompte", "acompte_declare", "confirmee"].includes(c.statut);
 }
 
+// ================== v88 : ✈️ vol · 🔗 aller-retour lié · 🙋 autre solution de paiement ==================
+const MOTIFS_AUTRE_PAIEMENT_V88 = { carte_bord: "💳 payer à bord par carte", cash: "💶 payer en cash", pas_argent: "🏦 pas d'argent sur le compte maintenant", autre: "✍️ autre raison" };
+function badgesV88Admin(c) {
+  if (!c) return "";
+  let h = "";
+  if (c.numero_vol || c.heure_vol) h += `<span class="badge-ar" style="background:#0e1a2c; color:#fff; font-weight:800;">✈️ ${esc([c.numero_vol, c.heure_vol].filter(Boolean).join(" · "))}</span>`;
+  if (c.course_liee_id) {
+    const l = (typeof dernieresCoursesAdmin !== "undefined" ? dernieresCoursesAdmin : []).find(x => x.id === c.course_liee_id);
+    const lAvant = l && new Date(l.date_heure) < new Date(c.date_heure);
+    const nA = lAvant ? (l.numero_reservation || "?") : (c.numero_reservation || "?"), nR = lAvant ? (c.numero_reservation || "?") : ((l && l.numero_reservation) || "?");
+    h += `<span class="badge-ar" style="background:#eef4fb; color:#1d4f86; font-weight:800;">🔗 Aller-retour — course n° ${esc(nA)} ↔ n° ${esc(nR)}, même client${l && l.chauffeur_id && l.chauffeur_id !== c.chauffeur_id ? " · autre chauffeur" : ""}</span>`;
+  }
+  if (c.prepaiement_aller_retour) h += `<span class="badge-ar" style="background:#fff7e0; color:#6b4c00; font-weight:800;">💳 Aller-retour aéroport : paiement en ligne requis${Number(c.remise_retour_pct) > 0 ? " · retour −" + Number(c.remise_retour_pct) + " % si payé en ligne" : ""}${c.remise_retour_eur != null ? " · remise appliquée " + Number(c.remise_retour_eur).toFixed(2) + " €" : ""}</span>`;
+  if (c.autre_paiement_statut) {
+    const mot = MOTIFS_AUTRE_PAIEMENT_V88[c.autre_paiement_motif] || "";
+    if (c.autre_paiement_statut === "en_attente") {
+      h += `<div class="v88-ap" style="margin:6px 0; padding:10px 12px; border-radius:10px; background:#1d4f86; color:#fff;">
+        <div style="font-weight:900;">🙋 Le client ne peut pas payer en ligne : ${esc(mot)}</div>
+        ${c.autre_paiement_texte ? `<div style="margin-top:2px;">« ${esc(c.autre_paiement_texte)} »</div>` : ""}
+        <div style="display:flex; gap:8px; margin-top:8px;">
+          <button type="button" data-v88-ap="oui" data-id="${esc(c.id)}" style="flex:1; margin:0; padding:9px; border:0; border-radius:8px; background:#22b35e; color:#fff; font-weight:800;">✅ Accepter (sans remise)</button>
+          <button type="button" data-v88-ap="non" data-id="${esc(c.id)}" style="flex:1; margin:0; padding:9px; border:0; border-radius:8px; background:#fff; color:#b3141b; font-weight:800;">❌ Refuser</button>
+        </div></div>`;
+    } else h += `<span class="badge-ar">${c.autre_paiement_statut === "acceptee" ? "✅ Autre paiement accepté" : "❌ Autre paiement refusé"}${mot ? " (" + esc(mot) + ")" : ""}</span>`;
+  }
+  return h ? `<div class="v88-badges-admin" style="display:flex; flex-wrap:wrap; gap:6px; margin:4px 0;">${h}</div>` : "";
+}
+document.addEventListener("click", async (ev) => {
+  const b = ev.target.closest && ev.target.closest("[data-v88-ap]");
+  if (!b) return;
+  ev.stopPropagation(); ev.preventDefault();
+  const oui = b.dataset.v88Ap === "oui";
+  const msg = prompt(oui ? "Message au client (laisser vide = message automatique) :" : "Raison du refus pour le client (laisser vide = message automatique) :", "");
+  if (msg === null) return;
+  b.disabled = true;
+  const { error } = await supabase.rpc("admin_repondre_autre_paiement", { p_course: b.dataset.id, p_accepte: oui, p_message: msg || null });
+  if (error) { b.disabled = false; alert("Erreur : " + error.message); return; }
+  try { await chargerCoursesAdmin(false); } catch (e) {}
+}, true);
+
 // ================== DEMANDES DES CLIENTS (app client) ==================
 const FILTRES_DEMANDES = [
   ["nouvelles", "🆕 Nouvelles", c => c.statut === "en_attente"],
   ["annulation", "❌ Demandes d'annulation", c => annulationEnAttente(c)],
   ["cash", "💵 Demandes cash", c => demandeCashEnAttente(c)],
+  ["autre_paiement", "🙋 Autre solution de paiement", c => c.autre_paiement_statut === "en_attente" && !["annulee", "refusee", "terminee"].includes(c.statut)],
   ["prix", "💶 Prix envoyé", c => c.statut === "prix_envoye"],
   ["paiement", "⏳ Prix accepté — en attente du paiement", c => prixAccepteEnAttentePaiement(c)],
   ["confirmees", "✅ Réservations validées", c => ["confirmee", "assignee", "en_cours"].includes(c.statut) && reservationClientValidee(c)],
@@ -4743,7 +4800,7 @@ function afficherDemandesClients() {
   });
   }
   // pastille sur le bouton du menu : demandes à traiter (nouvelles + paiements déclarés + messages)
-  const aTraiter = clients.filter(c => annulationEnAttente(c) || c.statut === "en_attente" || c.statut === "acompte_declare" || (c.message_client_paiement && c.statut === "attente_acompte" && (!c.demande_cash_at || demandeCashEnAttente(c))) || demandeCashEnAttente(c)).length;
+  const aTraiter = clients.filter(c => (c.autre_paiement_statut === "en_attente" && !["annulee", "refusee", "terminee"].includes(c.statut)) || annulationEnAttente(c) || c.statut === "en_attente" || c.statut === "acompte_declare" || (c.message_client_paiement && c.statut === "attente_acompte" && (!c.demande_cash_at || demandeCashEnAttente(c))) || demandeCashEnAttente(c)).length;
   const btnNav = document.querySelector('nav button[data-onglet="demandes-clients"]');
   if (btnNav) {
     let p = btnNav.querySelector(".badge-demandes");
@@ -6915,7 +6972,7 @@ function construireCarteAdmin(course) {
   entete.innerHTML = `
     <div style="flex:1;">
       ${badgeNumeroResa(course.numero_reservation)}<span class="statut-label">${labelStatutAffiche}${course.motif_annulation ? " · " + esc(course.motif_annulation.split(" — ")[0].replace(/_/g, " ")) : ""}${course.verrouillee ? " · verrouillée" : ""}${course.origine === "chauffeur" ? " · feuille de route" : ""}${course.origine === "client" ? " · 📱 demande client" : ""}${course.chauffeur_id && (course.statut === "assignee" || course.statut === "en_cours") ? (course.accepte_chauffeur ? " · ✅ acceptée par le chauffeur" : " · ⏳ en attente d'acceptation") : ""}</span>${badgeVehicule}${badgeAllerRetour}${badgeTaximetre}${badgeChauffeurPrefere}${badgeNoteClient}${badgeSousTraitant}${badgeMarcheOuvert}${badgeRetourAuto}${badgeService}${badgeHabitue}${badgeModele}${badgeSociete}${course.fidelite_remise_pct != null ? `<span class="badge-ar" style="background:#0f5132; color:#fff;" title="Remise fidélité">🎁 Fidélité −${esc(String(course.fidelite_remise_pct).replace(".", ","))} %${course.fidelite_remise_eur != null ? " (max " + esc(String(course.fidelite_remise_eur).replace(".", ",")) + " €)" : ""}</span>` : ""}${aReattribuer ? `<span class="badge-ar" style="background:#b3141b; color:#fff;">❌ Refusée — à réattribuer</span>` : ""}${blocAvertChauffeur ? `<span class="badge-ar" style="background:#b86e00; color:#fff;">⚠️ Message chauffeur</span>` : ""}
-      ${blocRefusChauffeur}${blocAvertChauffeur}
+      ${blocRefusChauffeur}${blocAvertChauffeur}${typeof badgesV88Admin === "function" ? badgesV88Admin(course) : ""}
       ${demandeCashEnAttente(course) ? `<div class="badge-cash-admin" style="display:inline-block; margin:6px 0; padding:6px 12px; border-radius:999px; background:#1f8a4c; color:#fff; font-weight:900; font-size:.9rem;">💵 Client demande à payer CASH</div>` : ""}
       <h3>${esc(course.client_nom) || "Client"} — ${prixAffiche.startsWith("🚕") ? prixAffiche : esc(prixAffiche)}</h3>
       <div class="heure">${esc(heure)} · Chauffeur : ${esc(nomChauffeur)} · ${esc(course.adresse_depart)} → ${esc(course.adresse_arrivee)}</div>
@@ -11057,7 +11114,7 @@ async function cpPreparer(positions) {
   let lignes = [];
   if (feuilles.length) {
     const { data } = await supabase.from("lignes_feuille_route")
-      .select("id, feuille_route_id, embarquement_heure, debarquement_heure, embarquement_lieu, debarquement_lieu, embarquement_lat, embarquement_lon, debarquement_lat, debarquement_lon, index_depart, embarquement_index, etat_course, etat_course_at, cloturee")
+      .select("id, feuille_route_id, embarquement_heure, debarquement_heure, embarquement_lieu, debarquement_lieu, embarquement_lat, embarquement_lon, debarquement_lat, debarquement_lon, index_depart, embarquement_index, debarquement_index, prix_taximetre, sommes_percues, montant_recu, mode_paiement, type_course, etat_course, etat_course_at, cloturee")
       .in("feuille_route_id", feuilles.map(f => f.id));
     lignes = data || [];
   }
@@ -11086,7 +11143,7 @@ async function cpPreparer(positions) {
     // « 🚗 Aller chercher le client » touché sur une ligne de feuille : en approche
     let rueApproche = rue ? null : (mesLignes.filter(l => !l.cloturee && l.etat_course === "approche" && !l.tEmb && maintenant - tEtat(l) < 2 * 3600e3)
       .sort((a, b) => tEtat(b) - tEtat(a))[0] || null);
-    const faites = mesLignes.filter(l => l.tEmb && l.tDeb).map(l => ({ de: l.tEmb, a: l.tDeb < l.tEmb ? l.tDeb + 86400e3 : l.tDeb, depart: l.embarquement_lieu, arrivee: l.debarquement_lieu }))
+    const faites = mesLignes.filter(l => l.tEmb && l.tDeb).map(l => ({ de: l.tEmb, a: l.tDeb < l.tEmb ? l.tDeb + 86400e3 : l.tDeb, depart: l.embarquement_lieu, arrivee: l.debarquement_lieu, ligne: l }))
       .sort((a, b) => a.de - b.de);
     const siennes = courses.filter(c => c.chauffeur_id === id);
     const courant = siennes.find(c => c.statut === "en_cours")
@@ -11295,6 +11352,84 @@ function cpCouleur(id) {
 function cpBaseProche(lat, lon, rayonM) {
   return BASES_RETOUR_CARTE.map(b => Object.assign({ d: akDistM({ lat, lon }, b) }, b)).filter(b => b.d <= rayonM).sort((a, b) => a.d - b.d)[0] || null;
 }
+// v86 : route réelle jusqu'à la gare la plus proche — cache par chauffeur, max 1 appel « itineraire » / 60 s
+const cpBaseCache = {};
+async function cpRouteBase(id, p, b) {
+  const c = cpBaseCache[id];
+  if (c && c.nom === b.nom && Date.now() - c.t < 60000) return c.v;
+  cpBaseCache[id] = { t: Date.now(), nom: b.nom, v: c && c.nom === b.nom ? c.v : null };
+  try {
+    const r = await routeEtapes([{ lat: p.latitude, lon: p.longitude }, { lat: b.lat, lon: b.lon }]);
+    if (r && r.legs && r.legs[0]) cpBaseCache[id].v = { km: r.legs[0].km, min: r.legs[0].minutes, estimation: r.estimation };
+  } catch (_) {}
+  return cpBaseCache[id].v;
+}
+// v86 : km de la dernière course d'après le traceur (si les index manquent) — calculé une fois par ligne
+const cpKmTraceurCourse = {};
+function cpKmTraceurDerniere(i) {
+  const f = i.dernierDepot, l = f && f.ligne, unit = i.p && i.p.unit_id;
+  if (!l || !unit || cpKmTraceurCourse[l.id] !== undefined) return;
+  cpKmTraceurCourse[l.id] = null;
+  supabase.from("traceurs_positions").select("lat, lon, position_at").eq("unit_id", unit)
+    .gte("position_at", new Date(f.de).toISOString()).lte("position_at", new Date(f.a).toISOString()).order("position_at", { ascending: true }).limit(3000)
+    .then(({ data }) => {
+      const pts = (data || []).filter(r => r.lat != null).map(r => ({ lat: Number(r.lat), lon: Number(r.lon) }));
+      if (pts.length >= 2) { cpKmTraceurCourse[l.id] = pts.reduce((s, x, k) => k ? s + akDistM(pts[k - 1], x) / 1000 : 0, 0); cpListeStatuts(); }
+    }).catch(() => {});
+}
+const CP_PAIEMENTS = { uber: "Uber", uber_cash: "Uber cash", qr: "QR code", carte: "Carte", cash: "Cash", facture: "Facture", bolt: "Bolt", bolt_cash: "Bolt cash", annulee: "Annulée" };
+const CP_TYPES = { normale: "Course normale", forfait: "Forfait", uber: "Uber", bolt: "Bolt", navette_aeroport: "Navette aéroport", a_l_heure: "À l'heure", prive: "Privé", garage: "Garage" };
+function cpKmTxt(km) { return km.toFixed(1).replace(".", ",") + " km"; }
+function cpEur(v) { return Number(v).toFixed(2).replace(".", ",") + " €"; }
+// Fiche claire en 2 blocs : 🏁 Dernière course + état actuel
+function cpBlocsHtml(id, i) {
+  if (i.etat === "prive" || i.p.mode_prive) return `<div class="cpb"><div class="cpb-t">🔒 Trajet privé en cours</div><div class="cpb-s">Détails masqués.</div></div>`;
+  const hm = t => new Date(t).toLocaleTimeString("fr-BE", { hour: "2-digit", minute: "2-digit" });
+  const ln = (k, v) => `<div class="cpb-l"><span class="cpb-k">${k}</span><span class="cpb-v">${v}</span></div>`;
+  let A = "";
+  const f = i.dernierDepot;
+  if (f) {
+    const l = f.ligne || {};
+    const iDeb = l.embarquement_index ?? l.index_depart, iFin = l.debarquement_index;
+    const idx = v => v != null ? ` · index <b>${esc(String(v))}</b>` : "";
+    let km = null, kmSrc = "";
+    if (iDeb != null && iFin != null && Number(iFin) >= Number(iDeb)) { km = Number(iFin) - Number(iDeb); kmSrc = "index"; }
+    else { cpKmTraceurDerniere(i); if (cpKmTraceurCourse[l.id]) { km = cpKmTraceurCourse[l.id]; kmSrc = "traceur"; } }
+    const mp = l.mode_paiement ? (CP_PAIEMENTS[String(l.mode_paiement).toLowerCase()] || l.mode_paiement) : "";
+    const ty = l.type_course ? (CP_TYPES[String(l.type_course).toLowerCase()] || l.type_course) : "";
+    const mt = l.sommes_percues ?? l.prix_taximetre ?? l.montant_recu;
+    A = `<div class="cpb cpb-a"><div class="cpb-t">🏁 Dernière course</div>
+      ${ln("Prise en charge", `${esc(f.depart || "lieu non noté")} · <b>${hm(f.de)}</b>${idx(iDeb)}`)}
+      ${ln("Dépose", `${esc(f.arrivee || "lieu non noté")} · <b>${hm(f.a)}</b>${idx(iFin)}`)}
+      ${ln("Durée · km en charge", `<b>${cpFmtMin((f.a - f.de) / 60000)}</b> · ${km != null ? `<b>${cpKmTxt(km)}</b> <small>(${kmSrc})</small>` : "km —"}`)}
+      ${ln("Type · paiement", `${[ty, mp].filter((x, k, t) => x && t.indexOf(x) === k).map(esc).join(" · ") || "—"}${mt != null ? ` · <b>${cpEur(mt)}</b>` : ""}`)}</div>`;
+  } else A = `<div class="cpb cpb-a"><div class="cpb-t">🏁 Dernière course</div><div class="cpb-s">Aucune course terminée aujourd'hui.</div></div>`;
+  const d = i.direct;
+  let B;
+  const pos = d ? [d.rue ? "📍 " + esc(d.rue) : "", d.direction ? "🧭 " + d.direction : "", d.vitesse != null ? "<b>" + d.vitesse + " km/h</b>" : ""].filter(Boolean).join(" · ") : "";
+  if (i.etat === "retour" && d) {
+    const dep = i.dernierDepot ? `${esc(i.dernierDepot.arrivee || "dernière dépose")} · <b>${hm(i.dernierDepot.a)}</b>` : d.depart ? `${esc(d.depart.lieu || "début de la trace")} · <b>${esc(d.depart.heure)}</b>` : "—";
+    B = `<div class="cpb cpb-b"><div class="cpb-t">🔙 Retour depuis la dernière course</div>
+      ${ln("Départ", dep)}
+      ${d.depuisMin != null ? ln("En route depuis", `<b>${cpFmtMin(d.depuisMin)}</b>${d.km ? ` · <b>${cpKmTxt(d.km)}</b>` : ""}`) : ""}
+      ${pos ? ln("Position actuelle", pos) : ""}
+      ${d.base ? ln(`Jusqu'à ${esc(d.base.nom)}`, `≈ <b>${cpKmTxt(d.base.km)}</b> · ≈ <b>${cpFmtMin(d.base.min)}</b> · arrivée vers <b>${cpHeureDans(d.base.min)}</b>${d.base.estimation ? ` <small>(estimation)</small>` : ""}`) : ""}</div>`;
+  } else if ((i.etat === "course" || i.etat === "approche") && d) {
+    const enC = i.etat === "course";
+    const dep = enC ? (i.rue ? `${esc(i.rue.embarquement_lieu || "lieu non noté")} · <b>${i.rue.tEmb ? hm(i.rue.tEmb) : "—"}</b>${(i.rue.embarquement_index ?? i.rue.index_depart) != null ? ` · index <b>${esc(String(i.rue.embarquement_index ?? i.rue.index_depart))}</b>` : ""}`
+      : i.courant ? `${esc(i.courant.adresse_depart || "?")}${i.debutCourse ? ` · <b>${hm(i.debutCourse)}</b>` : ""}` : "—")
+      : (i.dernierDepot ? `${esc(i.dernierDepot.arrivee || "dernière dépose")} · <b>${hm(i.dernierDepot.a)}</b>` : d.depart ? `${esc(d.depart.lieu || "")} · <b>${esc(d.depart.heure)}</b>` : "—");
+    B = `<div class="cpb cpb-b" style="border-color:${enC ? "#1f8a4c" : "#d97706"};"><div class="cpb-t">${enC ? "🟢 En course" : "🟠 Va chercher le client"}</div>
+      ${ln(enC ? "Prise en charge" : "Départ", dep)}
+      ${d.depuisMin != null ? ln("En route depuis", `<b>${cpFmtMin(d.depuisMin)}</b>${d.km ? ` · <b>${cpKmTxt(d.km)}</b>` : ""}`) : ""}
+      ${pos ? ln("Position actuelle", pos) : ""}
+      ${ln(enC ? "Destination" : "Client à", d.dest ? `<b>${esc(d.dest)}</b>` : `non notée${d.vers ? " · direction " + esc(d.vers) + " (estimée)" : ""}`)}
+      ${d.eta ? ln("Arrivée", `≈ <b>${cpKmTxt(d.eta.km || 0)}</b> · ≈ <b>${cpFmtMin(d.eta.min)}</b> · vers <b>${cpHeureDans(d.eta.min)}</b>`) : ""}</div>`;
+  } else {
+    B = `<div class="cpb cpb-b"><div class="cpb-t">${CP_ETATS[i.etat].lib}</div><div class="cpb-s">${cpTexteEtat(i)}</div></div>`;
+  }
+  return B + A;
+}
 async function cpDessinerTraces() {
   if (!carteLeaflet) return;
   const nouvelle = L.layerGroup();
@@ -11336,9 +11471,16 @@ async function cpDessinerTraces() {
     if (i.plan && i.plan.dest && i.etat === "course") direct.eta = { min: i.plan.dest.min, km: i.plan.dest.km };
     if (i.plan && i.plan.legs && i.plan.legs[0] && i.etat === "approche") direct.eta = { min: i.plan.legs[0].min, km: i.plan.legs[0].km };
     if (i.etat === "retour") {
+      // v86 : départ = lieu + heure de la DERNIÈRE dépose (pas seulement le début de la trace)
+      if (i.dernierDepot) direct.depart = { heure: hm(i.dernierDepot.a), lieu: i.dernierDepot.arrivee || direct.depart?.lieu || "dernière dépose" };
       const b = BASES_RETOUR_CARTE.map(x => Object.assign({ d: akDistM({ lat: p.latitude, lon: p.longitude }, x) }, x)).sort((a, c) => a.d - c.d)[0];
-      if (b) direct.base = { nom: b.nom, min: (b.d / 1000) * 1.3 / 50 * 60, km: b.d / 1000 * 1.3 };
+      if (b) {
+        direct.base = { nom: b.nom, min: (b.d / 1000) * 1.3 / 50 * 60, km: b.d / 1000 * 1.3, estimation: true };
+        const r = await cpRouteBase(id, p, b);   // vraie route (fonction « itineraire »), 1 appel / 60 s par chauffeur
+        if (r) direct.base = { nom: b.nom, min: r.min, km: r.km, estimation: r.estimation };
+      }
     }
+    if (i.etat === "course" && i.plan && i.plan.dest) direct.eta.estimation = i.plan.estimation;
     i.direct = direct;
     const m = marqueurs[id];
     if (m && m.getPopup()) { const ex = m.getPopup().getContent(); m.setPopupContent(String(ex).replace(/<div class="cp-direct"[\s\S]*?<\/div><!--fin-->/, "") + cpDirectHtml(i)); }
@@ -11490,9 +11632,7 @@ function cpListeStatuts() {
       <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;"><b style="font-size:1.05rem;">${esc(i.p.profils?.nom || "Chauffeur")}</b>
         <span class="cp-etat" style="background:${CP_ETATS[i.etat].fond};">${CP_ETATS[i.etat].lib}</span>
         ${i.vehicule ? `<span style="color:#333; font-size:.85rem; font-weight:600;">🚗 ${esc(i.vehicule)}</span>` : ""}</div>
-      <div style="font-size:.9rem; margin-top:3px;">${cpTexteEtat(i)}</div>
-      ${cpDirectHtml(i)}
-      ${cpChipsPlan(i)}
+      ${cpBlocsHtml(id, i)}
       ${cpOuverts.has(id) ? `<div style="margin-top:6px; font-size:.9rem;">${tel ? `📞 <a href="tel:${esc(tel.replace(/\s/g, ""))}">${esc(tel)}</a>` : "📞 —"}${email ? ` · ✉️ <a href="mailto:${esc(email)}">${esc(email)}</a>` : ""} · 🕐 ${esc(ageMiseAJour(i.p.updated_at))}</div>` + cpCoursesFaites(i) : ""}
     </div>`;
   };
