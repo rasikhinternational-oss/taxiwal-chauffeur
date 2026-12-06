@@ -473,6 +473,100 @@ function ecartIndex(a, b) {
 }
 // Ligne vide (rien de rempli sauf éventuellement l'index de départ) : ignorée dans les contrôles d'index
 function ligneVide(l) { return ["embarquement_index", "debarquement_index", "embarquement_lieu", "debarquement_lieu", "embarquement_heure", "debarquement_heure", "prix_taximetre"].every(k => l[k] == null || String(l[k]).trim() === ""); }
+// ================== v93 : CONTRÔLES DOUX À LA SAISIE (jamais bloquants, rien n'est perdu) ==================
+// Index inhabituel par rapport au précédent : recul, saut > 150 km, ou trop peu de chiffres (« 87 » après 856).
+function indexInhabituel(ref, brut) {
+  const r = frNum(ref), v = frNum(brut);
+  if (r === null || v === null) return null;
+  const e = ecartIndex(r, v);
+  if (e === null) return null;
+  if (e < -1) return "recul";             // ≤ 1 km en arrière (ex. 276,5 puis 276) : toléré
+  if (e > 150) return "saut";
+  const chiffres = String(brut).trim().split(/[.,]/)[0].replace(/\D/g, "");
+  // « 87 » au lieu de « 857 » ; pas après 850-999 (« 50 » peut être un vrai passage à 050)
+  if (v < 1000 && Math.round(r) % 1000 >= 100 && Math.round(r) % 1000 < 850 && chiffres.length < 3 && e > 20) return "chiffres";
+  return null;
+}
+// Index court (3 derniers chiffres) → compteur complet, à partir d'un compteur de référence (début ou fin)
+function compteurCompletDoux(base, v, depuisFin) {
+  const b = frNum(base), i = frNum(v);
+  if (b === null || i === null || i < 0) return null;
+  if (i >= 1000) return i;
+  let c = Math.floor(b / 1000) * 1000 + i;
+  if (!depuisFin && c < b - 50) c += 1000;
+  if (depuisFin && c > b + 50) c -= 1000;
+  return c;
+}
+function texteIndexDoux(v) {
+  const n = frNum(v);
+  if (n === null) return "";
+  return n >= 1000 ? String(Math.round(n)).replace(/\B(?=(\d{3})+(?!\d))/g, " ") : formatIndex(n);
+}
+// Avertissement orange sous un champ, avec « C'est correct » (masque pour CETTE valeur) / « Corriger » (sélectionne le champ)
+function creerAvertIndexDoux(input, apres) {
+  const a = document.createElement("div");
+  a.className = "avert-index-doux";
+  a.style.cssText = "display:none; margin:5px 0 2px; padding:8px 10px; border-radius:10px; background:#fff4e0; border:1px solid #f0b350; color:#7a4a00; font-size:.86rem; font-weight:700; line-height:1.3;";
+  (apres || input).insertAdjacentElement("afterend", a);
+  const okVus = new Set();
+  const btn = (texte, fond, coul) => { const b = document.createElement("button"); b.type = "button"; b.textContent = texte;
+    b.style.cssText = "flex:1; min-height:40px; padding:6px 8px; border-radius:9px; border:1px solid #e0a040; background:" + fond + "; color:" + coul + "; font-weight:800; font-size:.86rem;"; return b; };
+  return {
+    el: a,
+    montrer(refTexte, cle, detail) {
+      if (okVus.has(cle)) { a.style.display = "none"; return; }
+      a.innerHTML = "";
+      const t = document.createElement("div");
+      t.textContent = "⚠️ Index inhabituel (" + refTexte + "). Vérifie avant d'enregistrer." + (detail ? " " + detail : "");
+      const r = document.createElement("div"); r.style.cssText = "display:flex; gap:6px; margin-top:6px;";
+      const ok = btn("✅ C'est correct", "#fff", "#1f6b3f"), corr = btn("✏️ Corriger", "#f0a030", "#fff");
+      ok.addEventListener("click", (e) => { e.stopPropagation(); okVus.add(cle); a.style.display = "none"; });
+      corr.addEventListener("click", (e) => { e.stopPropagation(); try { input.focus(); input.select(); } catch (_) {} });
+      r.appendChild(ok); r.appendChild(corr); a.appendChild(t); a.appendChild(r);
+      a.style.display = "";
+    },
+    cacher() { a.style.display = "none"; }
+  };
+}
+// Paiement incomplet d'une course (null si tout va bien) : mode manquant, cash sans sommes perçues, facture sans prix
+function paiementIncompletDoux(l) {
+  if (!l || estPriveOuGarage(l.type_course) || l.type_course === "relais" || l.type_course === "relais_fin") return null;
+  if (["uber", "bolt"].includes(l.type_course) || l.mode_paiement === "annulee") return null;
+  if (/annul|no[\s-]?show/i.test(String(l.sommes_texte || "") + " " + String(l.motif_sans_prix || ""))) return null;
+  const p = frNum(l.prix_taximetre), s = frNum(l.sommes_percues);
+  if (!l.mode_paiement) return "mode";
+  if (l.mode_paiement === "cash" && !(s !== null && s > 0) && !(l.sommes_texte && String(l.sommes_texte).trim()) && !l.motif_sans_prix) return "cash";
+  if (l.mode_paiement === "facture" && !(p !== null && p > 0) && !(s !== null && s > 0)) return "facture";
+  return null;
+}
+const TEXTES_PAIEMENT_DOUX = { mode: "Mode de paiement manquant", cash: "Cash : « Sommes perçues » vide", facture: "Facture : prix manquant" };
+// Grande fenêtre « Comment le client a-t-il payé ? » → Promise<mode|null> (null = plus tard)
+function choisirModePaiementDansPage() {
+  return new Promise(function (resolve) {
+    const fond = document.createElement("div");
+    fond.className = "modale-mode-paiement";
+    fond.style.cssText = "position:fixed;inset:0;z-index:100002;background:rgba(0,0,0,.5);display:flex;align-items:center;justify-content:center;padding:16px;";
+    const boite = document.createElement("div");
+    boite.style.cssText = "background:#fff;color:#111;max-width:440px;width:100%;border-radius:18px;padding:18px;box-shadow:0 10px 40px rgba(0,0,0,.3);font:16px/1.4 -apple-system,Arial,sans-serif;";
+    boite.innerHTML = '<div style="font-weight:900;font-size:1.25rem;margin-bottom:4px;">Comment le client a-t-il payé ?</div><div style="color:#555;font-size:.9rem;margin-bottom:12px;">Choisis pour que la caisse soit juste.</div>';
+    const grille = document.createElement("div");
+    grille.style.cssText = "display:grid;grid-template-columns:1fr 1fr;gap:10px;";
+    let fini = false;
+    const fermer = v => { if (fini) return; fini = true; fond.remove(); resolve(v); };
+    [["cash", "💶 Cash"], ["carte", "💳 Carte"], ["qr", "📱 QR / virement"], ["facture", "🧾 Facture"]].forEach(([v, t]) => {
+      const b = document.createElement("button"); b.type = "button"; b.textContent = t; b.dataset.mode = v;
+      b.style.cssText = "min-height:64px;border-radius:14px;border:2px solid #1f8a4c;background:#eaf7ef;color:#11502b;font-weight:900;font-size:1.1rem;";
+      b.addEventListener("click", e => { e.stopPropagation(); fermer(v); });
+      grille.appendChild(b);
+    });
+    const plusTard = document.createElement("button"); plusTard.type = "button"; plusTard.textContent = "Plus tard";
+    plusTard.style.cssText = "margin-top:12px;width:100%;padding:13px;border:none;border-radius:12px;background:#e5e5e5;color:#111;font-weight:700;font-size:1rem;";
+    plusTard.addEventListener("click", e => { e.stopPropagation(); fermer(null); });
+    boite.addEventListener("click", e => e.stopPropagation());
+    boite.appendChild(grille); boite.appendChild(plusTard); fond.appendChild(boite);
+    document.body.appendChild(fond);
+  });
+}
 // Course annulée / no-show / sans déplacement : débarquement = embarquement autorisé
 function ligneSansDeplacement(l) {
   return l.type_course === "relais" || l.type_course === "relais_fin" || l.mode_paiement === "annulee" || (l.courses && l.courses.statut === "annulee")
@@ -972,6 +1066,13 @@ async function cloturerLigneEnBase(ligne, manques) {
     payload, label: "Clôture de la course" });
   if (error) return error;
   Object.assign(ligne, payload);
+  // v94 : « Et maintenant ? » après la clôture (une seule fois : si le choix de dépose est déjà ouvert, rien de plus)
+  try {
+    const h = String(ligne.debarquement_heure || "").match(/^(\d{1,2}):(\d{2})/);
+    let recente = true;   // pas d'heure de dépose : on demande
+    if (h) { const d = new Date(); d.setHours(+h[1], +h[2], 0, 0); let ecart = (Date.now() - d.getTime()) / 60000; if (ecart < -720) ecart += 1440; recente = ecart > -10 && ecart < 45; }
+    if (recente && window.TWDispo && TWDispo.finCourse) setTimeout(() => TWDispo.finCourse(), 600);
+  } catch (e) {}
   lignesAClotureAuto.delete(String(ligne.id));
   lignesOuvertesTemp.delete(String(ligne.id));
   etatManuelLignes.delete(ligne.id);
@@ -2895,7 +2996,39 @@ function calculerTotaux() {
       (debut !== null && fin !== null) ? (entier ? String(Math.round(fin - debut)) : (fin - debut).toFixed(2)) : "";
   });
   try { if (window.verifierCompteursTicket) window.verifierCompteursTicket(); } catch (e) {}
+  try { majAvertCompteursKm(); } catch (e) {}
   mettreAJourResumeServiceReplie();
+}
+// ⚠️ v93 : compteur voiture début / fin comparé aux index des courses (avertissement doux, jamais bloquant)
+//  • début : la 1re course doit partir juste après (pas de recul, pas de saut > 150 km)
+//  • fin : ni plus petit que le dernier index noté, ni plus de 150 km au-delà
+const avertCompteursKm = {};
+function majAvertCompteursKm() {
+  const elD = document.getElementById("km-debut"), elF = document.getElementById("km-fin");
+  if (!elD || !elF || typeof feuilleActuelle === "undefined" || !feuilleActuelle) return;
+  if (!avertCompteursKm.d) avertCompteursKm.d = creerAvertIndexDoux(elD);
+  if (!avertCompteursKm.f) avertCompteursKm.f = creerAvertIndexDoux(elF);
+  const debut = nombreOuNull(elD.value), fin = nombreOuNull(elF.value);
+  const idx = [];
+  try {
+    trierLignesChrono((lignesActuelles || []).filter(l => !l.feuille_route_id || l.feuille_route_id === feuilleActuelle.id), feuilleActuelle)
+      .forEach(l => [l.index_depart, l.embarquement_index, l.debarquement_index].forEach(v => { const n = frNum(v); if (n !== null) idx.push(n); }));
+  } catch (_) {}
+  // Début → 1re course
+  const premier = idx.length ? idx[0] : null;
+  const rD = (debut !== null && premier !== null) ? indexInhabituel(debut, premier) : null;
+  if (rD) avertCompteursKm.d.montrer("1re course : " + texteIndexDoux(premier), "d=" + debut + "/" + premier);
+  else avertCompteursKm.d.cacher();
+  // Fin ↔ dernière course
+  const dernier = idx.length ? idx[idx.length - 1] : null;
+  let rF = false, derComplet = null;
+  if (fin !== null && dernier !== null) {
+    derComplet = debut !== null ? compteurCompletDoux(debut, dernier, false) : compteurCompletDoux(fin, dernier, true);
+    if (derComplet !== null) rF = fin < derComplet - 0.5 || fin > derComplet + 150;
+  }
+  if (rF) avertCompteursKm.f.montrer("dernière course : " + texteIndexDoux(derComplet), "f=" + fin + "/" + derComplet,
+    fin < derComplet ? "Le compteur de fin est plus petit que le dernier index noté." : "Plus de 150 km après la dernière course.");
+  else avertCompteursKm.f.cacher();
 }
 
 let serviceDejaInitialise = false;
@@ -4806,6 +4939,15 @@ async function basculerPause() {
     if (await enregistrerInterruptions(a.elements, "Fin de pause")) { ecrirePauseEnCours(null); majDispoPause(true); afficherPauses(); }
   } finally { pauseEnregistrementEnCours = false; }
 }
+// v94 : « ☕ Je pars en pause » choisi à la dépose → démarre la même pause que le bouton ⏸️ (statut écrit par dispo-chauffeur.js)
+window.twDemarrerPause = function () {
+  try {
+    if (!feuilleActuelle || feuilleActuelle.verrouillee || lirePauseEnCours()) return;
+    ecrirePauseEnCours({ debut: heureMaintenantTexte(), t: Date.now() });
+    afficherPauses();
+    afficherToast("☕ Pause commencée à " + heureMaintenantTexte());
+  } catch (e) { console.warn(e); }
+};
 // Pause oubliée : dès que le chauffeur commence une nouvelle course (ou clôture la feuille),
 // la pause en cours se termine toute seule et part dans « Interruptions ».
 async function terminerPauseSiEnCours(raison) {
@@ -5384,6 +5526,14 @@ function construireLigneHtml(ligne, numeroAffiche) {
           if (!ligne.motif_forfait) maj.motif_forfait = "Remise fidélité " + String(f.pct).replace(".", ",") + " %";
         }
       }
+      // 💶 v93 : cash sans « Sommes perçues » → sommes perçues = prix taximètre (modifiable) ; caisse et admin d'accord
+      {
+        const modeF = ("mode_paiement" in maj) ? maj.mode_paiement : ligne.mode_paiement;
+        const prixF = frNum(("prix_taximetre" in maj) ? maj.prix_taximetre : ligne.prix_taximetre);
+        const sommeF = frNum(("sommes_percues" in maj) ? maj.sommes_percues : ligne.sommes_percues);
+        if ((champ === "mode_paiement" || champ === "prix_taximetre") && modeF === "cash" && !estPriveOuGarage(ligne.type_course)
+            && prixF !== null && prixF > 0 && sommeF === null) { maj.sommes_percues = prixF; setTimeout(() => afficherToast("💶 Sommes perçues = prix taximètre (" + formatEuro(prixF) + ") — tu peux le changer"), 50); }
+      }
       // ❌ Annulée : le motif effacé par le prix devient le texte de « Sommes perçues »
       if (champ === "prix_taximetre" && valeur !== null && ligne.mode_paiement === "annulee" && ligne.motif_sans_prix && !ligne.sommes_texte) maj.sommes_texte = texteAnnuleeParDefaut(ligne);
       // ❌ Quitter « Annulée – rien reçu » par la grille des modes : le texte automatique est effacé
@@ -5561,16 +5711,13 @@ function construireLigneHtml(ligne, numeroAffiche) {
     }
   };
   try { div._majAvertIndex(); } catch (e) { console.warn(e); }
-  // Avertissement ORANGE non bloquant : index qui recule (compteur 3 chiffres, 999 → 000 accepté)
+  // ⚠️ v93 : avertissement ORANGE non bloquant « Index inhabituel » (recul, saut > 150 km, trop peu de chiffres)
+  // avec « C'est correct » / « Corriger ». On enregistre toujours (compteur 3 chiffres, 999 → 000 accepté).
   const reculParChamp = {};
   CHAMPS_INDEX.forEach(c => {
     const inp = inputsParChamp[c];
     if (!inp || ligneVerrouillee) return;
-    const a = document.createElement("div");
-    a.className = "avert-recul-index";
-    a.style.cssText = "color:#b86e00; font-size:.74rem; font-weight:700; line-height:1.25; margin:3px 0 0;";
-    (avertParChamp[c] || inp).insertAdjacentElement("afterend", a);
-    reculParChamp[c] = a;
+    reculParChamp[c] = creerAvertIndexDoux(inp, avertParChamp[c] || inp);
   });
   const valChamp = (c) => {
     const inp = inputsParChamp[c];
@@ -5578,20 +5725,27 @@ function construireLigneHtml(ligne, numeroAffiche) {
     const v = frNum(inp ? inp.value : null);
     return v !== null ? v : frNum(ligne[c]);
   };
+  const brutChamp = (c) => { const inp = inputsParChamp[c]; const t = inp ? String(inp.value || "").trim() : ""; return t !== "" ? t : (ligne[c] != null ? String(ligne[c]) : ""); };
   const majRecul = () => {
     CHAMPS_INDEX.forEach(c => {
       const a = reculParChamp[c];
       if (!a) return;
-      const v = valChamp(c);
-      let ref = null, txt = "";
-      if (c === "index_depart") { try { ref = indexDepartSuggere(lignesActuelles, ligne, feuilleActuelle); } catch (_) {} txt = "fin de la course précédente"; }
-      if (c === "embarquement_index") { ref = valChamp("index_depart"); txt = "index de départ"; }
-      if (c === "debarquement_index") { ref = valChamp("embarquement_index"); txt = "index d'embarquement"; if (ref === null) { ref = valChamp("index_depart"); txt = "index de départ"; } }
-      const e = (v !== null && ref !== null && ref !== undefined) ? ecartIndex(ref, v) : null;
-      a.textContent = (e !== null && e < 0) ? "⚠️ Plus petit que l'" + (txt.startsWith("fin") ? "index de " : "") + txt + " (" + formatIndex(ref) + ") — vérifie (tu peux quand même enregistrer)" : "";
+      const brut = brutChamp(c);
+      let ref = null;
+      if (c === "index_depart") {
+        try { ref = indexDepartSuggere(lignesActuelles, ligne, feuilleActuelle); } catch (_) {}
+        if (ref === null || ref === undefined) ref = feuilleActuelle ? frNum(feuilleActuelle.index_km_debut) : null;
+      }
+      if (c === "embarquement_index") ref = valChamp("index_depart");
+      if (c === "debarquement_index") { ref = valChamp("embarquement_index"); if (ref === null) ref = valChamp("index_depart"); }
+      const raison = (brut !== "" && ref !== null && ref !== undefined) ? indexInhabituel(ref, brut) : null;
+      if (raison) a.montrer("précédent : " + texteIndexDoux(ref), c + "=" + frNum(brut));
+      else a.cacher();
     });
   };
-  CHAMPS_INDEX.forEach(c => { const inp = inputsParChamp[c]; if (inp && reculParChamp[c]) { inp.addEventListener("input", majRecul); inp.addEventListener("change", () => setTimeout(majRecul, 0)); } });
+  CHAMPS_INDEX.forEach(c => { const inp = inputsParChamp[c]; if (inp && reculParChamp[c]) {
+    inp.addEventListener("input", () => reculParChamp[c].cacher());   // pendant la frappe : rien (pas d'alerte sur « 8 », « 85 »…)
+    inp.addEventListener("change", () => setTimeout(majRecul, 0)); } });
   { const ancien = div._majAvertIndex; div._majAvertIndex = () => { ancien(); try { majRecul(); } catch (_) {} }; }
   try { majRecul(); } catch (e) { console.warn(e); }
 
@@ -6048,7 +6202,41 @@ function construireLigneHtml(ligne, numeroAffiche) {
     const btnCloturer = document.createElement("button");
     btnCloturer.className = "btn-cloturer-course";
     btnCloturer.textContent = "🔒 Clôturer cette course";
+    // v93 : avant de clôturer, on aide à compléter le paiement (jamais bloquant : « Plus tard » / Annuler = on continue)
+    const attendreLigne = async (test) => { for (let i = 0; i < 25 && !test(); i++) await new Promise(r => setTimeout(r, 200)); };
+    const ecrireChampCarte = async (champ, valeur) => {
+      const inp = inputsParChamp[champ];
+      if (!inp) return;
+      inp.value = valeur;
+      inp.dispatchEvent(new Event("change", { bubbles: true }));
+      const voulu = frNum(valeur);
+      await attendreLigne(() => ligne[champ] != null && (voulu !== null ? frNum(ligne[champ]) === voulu : String(ligne[champ]) === String(valeur)));
+    };
+    const completerPaiementAvantCloture = async () => {
+      try {
+        if ((paiementEnLigneLigne(ligne) || {}).tout) return;
+        let pb = paiementIncompletDoux(ligne);
+        if (pb === "mode") {
+          const mode = await choisirModePaiementDansPage();
+          if (!mode) return;
+          await ecrireChampCarte("mode_paiement", mode);
+          pb = paiementIncompletDoux(ligne);
+        }
+        if (pb === "cash") {
+          const prix = frNum(ligne.prix_taximetre);
+          if (prix !== null && prix > 0) { await ecrireChampCarte("sommes_percues", String(prix)); return; }
+          const t = await demanderTexteDansPage("💶 Combien le client a-t-il payé en cash (€) ?", "", "OK");
+          const n = frNum(t == null ? null : String(t).replace(",", "."));
+          if (n !== null && n > 0) await ecrireChampCarte("sommes_percues", String(n));
+        } else if (pb === "facture") {
+          const t = await demanderTexteDansPage("🧾 Facture : quel est le prix de la course (€) ?\nLaisse vide si tu ne le connais pas encore.", "", "OK");
+          const n = frNum(t == null ? null : String(t).replace(",", "."));
+          if (n !== null && n > 0) await ecrireChampCarte("prix_taximetre", String(n));
+        }
+      } catch (e) { console.warn("Complétion paiement :", e); }
+    };
     btnCloturer.addEventListener("click", async () => {
+      await completerPaiementAvantCloture();
       // Même règle que la clôture automatique : prix OU motif « pas de prix », sommes OU motif/texte
       const st = etatCompletude(ligne, null, feuilleActuelle);
       // Jamais bloquant : ce qui manque est signalé, la course est clôturée quand même et la centrale corrigera

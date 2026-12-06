@@ -3960,6 +3960,8 @@ async function terminerAvecPaiement(mode) {
   if (error) { alert("Impossible de modifier : " + error.message); return; }
   if (!data || !data.length) { alert("❌ Course retirée par la centrale : elle n'est plus à toi."); chargerCourses(); return; }
   chargerCourses();
+  // v94 : « Et maintenant ? » (disponible / pause / autre course) — la course est déjà terminée, ce choix ne bloque rien
+  try { if (window.TWDispo && TWDispo.finCourse) setTimeout(() => TWDispo.finCourse(), 400); } catch (e) {}
 }
 
 const switchDispo = document.getElementById("switch-dispo");
@@ -5336,6 +5338,7 @@ async function chargerMesEntretiens() {
           const { error: er } = await supabase.rpc("chauffeur_partenaire_changer_statut", { p_course: c.course_id, p_statut: statut, p_mode_paiement: mode || null });
           if (er) { alert(er.message); return; }
           chargerCoursesChauffeurPartenaire();
+          if (statut === "terminee") { try { if (window.TWDispo && TWDispo.finCourse) setTimeout(() => TWDispo.finCourse(), 400); } catch (e) {} }
         };
         if (["assignee", "confirmee"].includes(c.statut)) bouton("▶️ Démarrer la course", "#1d4f86", () => changer("en_cours"));
         if (c.statut === "en_cours") {
@@ -6193,6 +6196,7 @@ function rsMaj() {
   bD.querySelector(".rs-gros").textContent = st === "disponible" ? "🟢 DISPONIBLE" : st === "occupe" ? "🔴 OCCUPÉ" : "⚪ HORS SERVICE";
   let sous = st === "disponible" ? "Touche si tu es occupé" : st === "occupe" ? "Touche quand tu es libre" : "Touche pour être disponible";
   if (p) sous = "⏸️ en pause depuis " + p.debut + " · touche pour reprendre";
+  else if (st === "occupe" && e.detail && dispoStatut === "occupe") sous = e.detail.replace(/^Course /, "🚕 Course ") + (e.depuis ? " · " + rsDepuis(e.depuis) : "") + " · touche quand tu es libre";
   else if (e.depuis && dispoStatut === st && st !== "hors_service") sous = rsDepuis(e.depuis) + " · " + sous.toLowerCase();
   if (!feuilleOuverteId && st !== "hors_service" && !p) sous += " · pas de feuille ouverte";
   inf.textContent = sous;
@@ -6226,6 +6230,12 @@ document.getElementById("rs-dispo").addEventListener("click", async () => {
   rsFixerStatut("disponible");
   if (suiviGpsId === null) { alertePermissionSuiviMontree = false; demarrerPartagePosition(); }
 });
+// v94 : « ☕ Je pars en pause » choisi à la dépose → même pause que le bouton ⏸️ (notée dans « Interruptions » à la reprise)
+window.twDemarrerPause = function () {
+  if (!rsPause() && feuilleOuverteId) { try { localStorage.setItem(rsCle(), JSON.stringify({ debut: rsHeure(), t: Date.now() })); } catch (e) {} }
+  dispoStatut = "occupe"; dispoActive = false; switchDispo.classList.remove("actif");
+  rsMaj();
+};
 // Statut lu sur le serveur (et changé par la base : course commencée, feuille clôturée…)
 document.addEventListener("tw-dispo", (ev) => {
   const d = ev.detail || {};
