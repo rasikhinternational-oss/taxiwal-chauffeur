@@ -9017,7 +9017,8 @@ function etatSuiviChauffeur(p, courseActive) {
   if (ci && CP_ETATS[ci.etat]) return { texte: CP_ETATS[ci.etat].lib + (ci.source === "traceur" ? " · 📡" : ""), fond: CP_ETATS[ci.etat].fond };
   if (minutes > 10) return { texte: "⚫ Hors ligne", fond: "#6b6b6b" };
   if (courseActive) return { texte: "🚕 En course", fond: "#c81e2c" };
-  return p.disponible ? { texte: "✅ Libre", fond: "#1f8a4c" } : { texte: "⏸️ Occupé / pas disponible", fond: "#6b6b6b" };
+  if (p.dispo_statut === "hors_service") return { texte: "⚪ Hors service", fond: "#9a9a9a" };
+  return p.disponible ? { texte: "🟢 Disponible", fond: "#1f8a4c" } : { texte: "🔴 Occupé", fond: "#c81e2c" };
 }
 function completerFicheSuivi(div, p, courseActive) {
   const etat = etatSuiviChauffeur(p, courseActive);
@@ -11070,7 +11071,7 @@ const CP_ETATS = {
   course: { lib: "🟢 En course", fond: "#1f8a4c", ordre: 0 },
   approche: { lib: "🟠 En approche", fond: "#d97706", ordre: 1 },
   libre: { lib: "🔵 Disponible", fond: "#2563eb", ordre: 2 },
-  pause: { lib: "⏸️ Pause", fond: "#7c6f57", ordre: 3 },
+  pause: { lib: "🔴 Occupé", fond: "#c81e2c", ordre: 3 },
   arrete: { lib: "⏸️ Arrêté", fond: "#55595f", ordre: 3 },
   horsligne: { lib: "⚪ Hors ligne", fond: "#9a9a9a", ordre: 4 },
   retour: { lib: "🔙 Retour à vide", fond: "#7c3aed", ordre: 1.5 },
@@ -11203,7 +11204,9 @@ async function cpPreparer(positions) {
     else if (courant || rueApproche) etat = "approche";
     else if (ageMin > 10) etat = "horsligne";
     else if (arret) etat = "arrete";
-    else etat = p.disponible === false ? "pause" : "libre";
+    // v90 : même source de vérité que le bandeau d'accueil (positions_chauffeurs.dispo_statut)
+    else if (p.dispo_statut === "hors_service") etat = "horsligne";
+    else etat = (p.dispo_statut ? p.dispo_statut !== "disponible" : p.disponible === false) ? "pause" : "libre";
     // v78 : la voiture roule (> 15 km/h) sans course ouverte → « retour à vide » (la pause de l'app n'est qu'une info)
     const dernierDepot = faites.length ? faites[faites.length - 1] : null;
     if ((etat === "libre" || etat === "pause" || etat === "arrete") && ageMin <= 10 && Number(p.vitesse_kmh) > 15) etat = "retour";
@@ -18851,6 +18854,152 @@ input[type=datetime-local]::-webkit-date-and-time-value, input[type=date]::-webk
   });
   window.__twScoreAdresse=score;
 }catch(e){ console.warn("[adresses v83]",e); }})();
+</script>
+<style id="tw-v90-dispo">
+/* v90 — bandeau « qui est disponible » en haut de l'accueil admin (compact, toujours visible sur l'accueil) */
+#tw90-dispo{margin:4px 0 8px;padding:6px 8px;border-radius:14px;background:#fff;border:1px solid #e3e5e8;box-shadow:0 2px 8px rgba(0,0,0,.06);display:flex;flex-direction:column;gap:4px;font-size:.78rem;color:#111}
+body.mode-section-admin #tw90-dispo{display:none!important}
+#tw90-dispo .t90-r{display:flex;align-items:center;gap:6px;min-width:0}
+#tw90-dispo .t90-l{flex:none;font-weight:900;font-size:.68rem;padding:3px 7px;border-radius:999px;color:#fff;white-space:nowrap}
+#tw90-dispo .t90-r.dispo .t90-l{background:#178a46}
+#tw90-dispo .t90-r.occ .t90-l{background:#c81e2c}
+#tw90-dispo .t90-r.hs .t90-l{background:#8a919c}
+#tw90-dispo .t90-s{flex:1;min-width:0;display:flex;gap:5px;overflow-x:auto;scrollbar-width:none;-webkit-overflow-scrolling:touch}
+#tw90-dispo .t90-s::-webkit-scrollbar{display:none}
+#tw90-dispo .t90-c{flex:none;width:auto!important;margin:0!important;min-height:34px;padding:3px 10px!important;border-radius:12px!important;font-size:.7rem!important;font-weight:700!important;line-height:1.15;white-space:nowrap;cursor:pointer;box-shadow:none!important;display:flex;flex-direction:column;align-items:flex-start;justify-content:center;text-align:left}
+#tw90-dispo .t90-c b{font-size:.8rem}
+#tw90-dispo .t90-c i{font-style:normal;font-weight:600;opacity:.9}
+#tw90-dispo .dispo .t90-c{background:#eaf7ef!important;border:1.5px solid #178a46!important;color:#0f5132!important}
+#tw90-dispo .occ .t90-c{background:#fdecee!important;border:1.5px solid #c81e2c!important;color:#8a1520!important}
+#tw90-dispo .hs .t90-c{background:#f2f3f5!important;border:1px solid #d5d8dc!important;color:#5a6472!important;min-height:26px;font-size:.72rem!important}
+#tw90-dispo .t90-c b{font-weight:900}
+#tw90-dispo .t90-v{color:#8a919c;font-weight:600;font-style:italic;padding:4px 2px;white-space:nowrap}
+</style>
+<script>
+/* v90 — 🟢 Disponibles / 🔴 Occupés / ⚪ Hors service : même source que la carte (positions_chauffeurs.dispo_statut),
+   mis à jour en direct ; toucher un nom ouvre la carte centrée sur ce chauffeur. 🔒 Trajet privé : aucun détail. */
+(function(){try{
+  var ancre=document.getElementById("bandeau-alertes-vehicules"); if(!ancre) return;
+  var box=document.createElement("div"); box.id="tw90-dispo"; box.setAttribute("aria-label","Disponibilité des chauffeurs");
+  box.innerHTML='<div class="t90-r dispo"><span class="t90-l">🟢 Disponibles <span class="t90-n"></span></span><div class="t90-s"></div></div>'
+    +'<div class="t90-r occ"><span class="t90-l">🔴 Occupés <span class="t90-n"></span></span><div class="t90-s"></div></div>'
+    +'<div class="t90-r hs"><span class="t90-l">⚪ Hors service <span class="t90-n"></span></span><div class="t90-s"></div></div>';
+  ancre.insertAdjacentElement("beforebegin", box);
+  var E=function(v){ return String(v==null?"":v).replace(/[&<>"']/g,function(c){return {"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c];}); };
+  var prenom=function(n){ return String(n||"").trim().split(/\s+/)[0]||"Chauffeur"; };
+  var depuis=function(iso){ if(!iso) return ""; var m=Math.max(0,Math.round((Date.now()-new Date(iso).getTime())/60000)); return m<60?m+" min":Math.floor(m/60)+" h "+String(m%60).padStart(2,"0"); };
+  var hhmm=function(ms){ var d=new Date(ms); return String(d.getHours()).padStart(2,"0")+":"+String(d.getMinutes()).padStart(2,"0"); };
+  var court=function(a){ a=String(a||"").trim(); if(!a) return ""; if(/zaventem|brussels airport|bru\b/i.test(a)) return "Zaventem"; if(/charleroi.*(a[ée]roport|airport)|\bcrl\b|brussels south/i.test(a)) return "Aéroport de Charleroi";
+    var p=a.split(",").map(function(x){return x.trim();}).filter(Boolean); var v=p.length>1?p[p.length-1]:p[0]; v=v.replace(/^\d{4}\s+/,"").replace(/,?\s*Belgi(que|um|ë)$/i,""); return (v||p[0]).slice(0,28); };
+  var distKm=function(a,b,c,d){ var R=6371,x=(c-a)*Math.PI/180,y=(d-b)*Math.PI/180,h=Math.sin(x/2)*Math.sin(x/2)+Math.cos(a*Math.PI/180)*Math.cos(c*Math.PI/180)*Math.sin(y/2)*Math.sin(y/2); return 2*R*Math.asin(Math.sqrt(h)); };
+  var dernier=null, enCours=false, minut=null;
+  async function charger(){
+    if(enCours) return; enCours=true;
+    try{
+      var jour=new Date(Date.now()-86400e3).toISOString().slice(0,10);
+      var r=await Promise.all([
+        supabase.from("positions_chauffeurs").select("chauffeur_id, latitude, longitude, updated_at, disponible, dispo_statut, dispo_depuis, dispo_lieu, mode_prive, profils:chauffeur_id(nom, role)"),
+        supabase.from("feuilles_route").select("id, chauffeur_id").gte("date_service", jour).is("heure_fin", null),
+        supabase.from("trajets_prives").select("user_id").is("fin_at", null),
+        supabase.from("courses").select("chauffeur_id, adresse_arrivee, statut").eq("statut","en_cours")
+      ]);
+      var pos=(r[0].data||[]).filter(function(p){ return p.profils && p.profils.role!=="admin" && p.updated_at && Date.now()-new Date(p.updated_at).getTime()<36*3600e3; });
+      var feuilles=r[1].data||[], prives={}; (r[2].data||[]).forEach(function(t){ prives[t.user_id]=1; });
+      var coursesApp={}; (r[3].data||[]).forEach(function(c){ if(c.chauffeur_id) coursesApp[c.chauffeur_id]=c; });
+      var lignes={};
+      if(feuilles.length){
+        var fid={}; feuilles.forEach(function(f){ fid[f.id]=f.chauffeur_id; });
+        var rl=await supabase.from("lignes_feuille_route").select("feuille_route_id, etat_course, etat_course_at, embarquement_heure, debarquement_heure, debarquement_lieu, debarquement_lat, debarquement_lon, cloturee")
+          .in("feuille_route_id", Object.keys(fid)).is("debarquement_heure", null).eq("cloturee", false);
+        (rl.data||[]).forEach(function(l){
+          var t=l.etat_course_at?new Date(l.etat_course_at).getTime():0;
+          if(!(l.etat_course==="en_charge"||l.etat_course==="approche"||l.embarquement_heure)) return;
+          if(t && Date.now()-t>4*3600e3) return;
+          var ch=fid[l.feuille_route_id], prec=lignes[ch]; if(!prec||t>=(prec._t||0)){ l._t=t; lignes[ch]=l; }
+        });
+      }
+      dernier={pos:pos, prives:prives, lignes:lignes, coursesApp:coursesApp}; dessiner();
+    }catch(e){ console.warn("[dispo v90]",e); }
+    finally{ enCours=false; }
+  }
+  function dessiner(){
+    if(!dernier) return;
+    var G={disponible:[],occupe:[],hors_service:[]};
+    dernier.pos.forEach(function(p){
+      var prive=p.mode_prive||dernier.prives[p.chauffeur_id];
+      var st=prive?"hors_service":(p.dispo_statut||(p.disponible?"disponible":"hors_service"));
+      var age=(Date.now()-new Date(p.updated_at).getTime())/60000;
+      if(st!=="hors_service" && age>12*60) st="hors_service";   // rien reçu depuis 12 h : sûrement oublié
+      var nom=prenom(p.profils&&p.profils.nom), det="";
+      if(prive){ det=""; }
+      else if(st==="disponible"){ det=[p.dispo_lieu, depuis(p.dispo_depuis)].filter(Boolean).join(" · "); }
+      else if(st==="occupe"){
+        var l=dernier.lignes[p.chauffeur_id], c=dernier.coursesApp[p.chauffeur_id];
+        if(l && l.etat_course==="approche" && !l.embarquement_heure) det="va chercher le client";
+        else if(l && (l.debarquement_lieu||l.etat_course==="en_charge")){
+          det="en course"+(l.debarquement_lieu?" → "+court(l.debarquement_lieu):"");
+          if(l.debarquement_lat!=null && p.latitude!=null){ var km=distKm(p.latitude,p.longitude,Number(l.debarquement_lat),Number(l.debarquement_lon))*1.3; det+=", arrivée ~"+hhmm(Date.now()+Math.max(1,km/50*60)*60000); }
+        }
+        else if(c) det="en course → "+court(c.adresse_arrivee);
+        else det=[p.dispo_lieu, depuis(p.dispo_depuis)].filter(Boolean).join(" · ");
+      }
+      if(st!=="hors_service" && age>20) det+=(det?" · ":"")+"📵 "+depuis(p.updated_at);
+      G[st].push({id:p.chauffeur_id, nom:nom, det:det, t:p.dispo_depuis?new Date(p.dispo_depuis).getTime():0, prive:!!prive});
+    });
+    var cles={disponible:".dispo",occupe:".occ",hors_service:".hs"};
+    Object.keys(G).forEach(function(k){
+      var l=G[k].sort(function(a,b){ return k==="disponible"? a.t-b.t : a.nom.localeCompare(b.nom); });
+      var z=box.querySelector(cles[k]+" .t90-s");
+      box.querySelector(cles[k]+" .t90-n").textContent=l.length?String(l.length):"";
+      z.innerHTML=l.length? l.map(function(x){ return '<button type="button" class="t90-c" data-ch="'+E(x.id)+'"'+(x.prive?' data-prive="1"':'')+'><b>'+E(x.nom)+'</b>'+(x.det?'<i>'+E(x.det)+'</i>':'')+'</button>'; }).join("")
+        : '<span class="t90-v">'+(k==="disponible"?"personne pour le moment":"—")+'</span>';
+    });
+  }
+  box.addEventListener("click",function(ev){
+    var b=ev.target.closest(".t90-c"); if(!b) return;
+    zoomer(b.getAttribute("data-ch"), b.getAttribute("data-prive")==="1");
+  });
+  // Ouvre l'onglet Carte et centre sur le chauffeur (même marqueur que la carte ; rien pour un trajet privé)
+  function zoomer(id, prive){
+    var nav=document.querySelector('nav button[data-onglet="carte"]'); if(nav) nav.click();
+    if(prive) return;
+    window.__carteCentree=true;
+    var n=0, t=setInterval(function(){
+      n++;
+      try{
+        var p=(typeof dernieresPositionsCarte!=="undefined"?dernieresPositionsCarte:[]).find(function(x){ return x.chauffeur_id===id; });
+        if(typeof carteLeaflet!=="undefined" && carteLeaflet && p){
+          clearInterval(t); carteLeaflet.invalidateSize(); carteLeaflet.setView([p.latitude,p.longitude],15);
+          var m=(typeof marqueurs!=="undefined")&&marqueurs[id]; if(m&&m.openPopup) m.openPopup();
+          return;
+        }
+      }catch(e){}
+      if(n>40) clearInterval(t);
+    },200);
+  }
+  window.tw90ZoomChauffeur=zoomer; window.tw90ChargerDispo=charger;
+  var plus_tard=function(){ clearTimeout(minut); minut=setTimeout(charger,1200); };
+  function brancher(){
+    try{
+      supabase.channel("dispo-accueil-admin")
+        .on("postgres_changes",{event:"*",schema:"public",table:"positions_chauffeurs"},function(pl){
+          var b=pl&&pl.new;
+          // simple position : on ne relit pas tout (la carte s'en charge) ; statut changé : tout de suite
+          if(b&&dernier){ var p=dernier.pos.find(function(x){return x.chauffeur_id===b.chauffeur_id;});
+            if(p&&p.dispo_statut===b.dispo_statut&&!!p.mode_prive===!!b.mode_prive){ p.latitude=b.latitude; p.longitude=b.longitude; p.updated_at=b.updated_at; return; } }
+          plus_tard();
+        })
+        .on("postgres_changes",{event:"*",schema:"public",table:"lignes_feuille_route"},plus_tard)
+        .on("postgres_changes",{event:"*",schema:"public",table:"feuilles_route"},plus_tard)
+        .subscribe();
+    }catch(e){}
+  }
+  var demarre=false;
+  function demarrer(){ if(demarre) return; demarre=true; brancher(); charger(); }
+  try{ supabase.auth.getSession().then(function(r){ if(r&&r.data&&r.data.session) demarrer(); }); supabase.auth.onAuthStateChange(function(ev,s){ if(s&&s.user) demarrer(); }); }catch(e){}
+  setInterval(function(){ if(document.visibilityState==="visible"&&demarre){ if(Date.now()%120000<60000) charger(); else dessiner(); } },60000);
+  document.addEventListener("visibilitychange",function(){ if(document.visibilityState==="visible"&&demarre) charger(); });
+}catch(e){ console.warn("[dispo v90]",e); }})();
 </script>
 </body>
 </html>

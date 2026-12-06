@@ -7,13 +7,13 @@
 // n'est utilisée que s'il n'y a pas de réseau. Une mise à jour sur GitHub arrive donc tout de suite.
 // Les données (Supabase) ne passent JAMAIS par ce cache : c'est la page qui les gère.
 // Changer VERSION à chaque modification de ce fichier (les anciennes copies sont effacées).
-const VERSION = "taxiwal-v89";
+const VERSION = "taxiwal-v90";
 const ATTENTE_RESEAU_PAGE_MS = 900; // v73 : page / script : au-delà de 0,9 s, la copie du téléphone est affichée (mise à jour en arrière-plan)
 const CACHE_PAGES = VERSION + "-pages";
 const CACHE_FICHIERS = VERSION + "-fichiers";
 const SUPABASE_JS = "https://unpkg.com/@supabase/supabase-js@2.45.4/dist/umd/supabase.js";
 
-const PAGES_A_GARDER = ["./chauffeur.html", "./feuille-de-route.html", "./driver.html", "./index.html", "./", "./gps-natif.js", "./push-natif.js", "./rappel-uber.js", "./course-alerte.js"];
+const PAGES_A_GARDER = ["./chauffeur.html", "./feuille-de-route.html", "./driver.html", "./index.html", "./", "./gps-natif.js", "./push-natif.js", "./rappel-uber.js", "./course-alerte.js", "./dispo-chauffeur.js"];
 const FICHIERS_A_GARDER = ["./manifest.json", "./manifest-admin.json", "./icon-192.png", "./icon-512.png", "./logo-taxiwal-96.webp"];
 
 self.addEventListener("install", (event) => {
@@ -163,9 +163,11 @@ self.addEventListener("push", (event) => {
         icon: "icon-192.png",
         badge: "icon-192.png",
         // 💚 Pourboire reçu : notification douce (pas d'écran bloquant, vibration courte)
-        requireInteraction: donnees.type !== "pourboire_recu",
-        ...(donnees.type === "pourboire_recu" ? { vibrate: [120, 80, 120] } : {}),
-        tag: "rappel-taxiwal-" + Date.now(),
+        // 💚 pourboire / 🚦 disponibilité d'un chauffeur : notification douce (pas d'écran bloquant)
+        requireInteraction: !["pourboire_recu", "dispo_chauffeur"].includes(donnees.type),
+        ...(["pourboire_recu", "dispo_chauffeur"].includes(donnees.type) ? { vibrate: [120, 80, 120] } : {}),
+        // une seule notification de disponibilité visible à la fois (la plus récente remplace l'ancienne)
+        tag: donnees.type === "dispo_chauffeur" ? "dispo-chauffeur" : donnees.type === "question_dispo" ? "question-dispo" : "rappel-taxiwal-" + Date.now(),
         data: { type: donnees.type || null }
       });
       // Prévient toutes les pages Taxi Wal déjà ouvertes (même en arrière-plan) qu'il faut
@@ -193,8 +195,20 @@ self.addEventListener("notificationclick", (event) => {
     );
     return;
   }
+  // v90 : « Tu es disponible ? » → app chauffeur (la question s'affiche à l'ouverture)
+  if (d.type === "question_dispo") {
+    event.waitUntil(
+      self.clients.matchAll({ type: "window", includeUncontrolled: true }).then((clientList) => {
+        const ch = clientList.find((c) => /chauffeur\.html|driver\.html|feuille-de-route\.html/.test(c.url));
+        if (ch && "focus" in ch) { ch.postMessage({ type: "question_dispo" }); return ch.focus(); }
+        if (self.clients.openWindow) return self.clients.openWindow("./chauffeur.html");
+      })
+    );
+    return;
+  }
   // Notifications admin : 📸 capture Uber reçue → onglet Contrôle Uber ; 📋 feuille clôturée → feuilles de route
-  const ONGLETS_ADMIN = { capture_uber_recue: "controle-uber", feuille_cloturee: "feuilles" };
+  // v90 : 🟢/🔴 disponibilité d'un chauffeur, ⏳ chauffeur à la gare → carte des chauffeurs
+  const ONGLETS_ADMIN = { capture_uber_recue: "controle-uber", feuille_cloturee: "feuilles", dispo_chauffeur: "carte", dispo_gare_admin: "carte" };
   if (ONGLETS_ADMIN[d.type]) {
     const onglet = ONGLETS_ADMIN[d.type];
     event.waitUntil(
