@@ -638,13 +638,18 @@ window.onerror = function(msg, url, line, col, err) {
   .cpb-b{ border-color:#7c3aed; background:#faf8ff; }
   .cpb-a{ background:#f8fafc; }
   .cpb-t{ font-size:1.1rem; font-weight:900; margin-bottom:6px; }
-  .cpb-l{ display:flex; flex-direction:column; padding:5px 0; border-top:1px solid #e5e7eb; }
-  .cpb-k{ font-size:15px; font-weight:800; color:#475569; }
+  /* v91 : « Libellé : valeur » sur une seule ligne, gros et simple */
+  .cpb-l{ display:block; padding:6px 0; border-top:1px solid #e5e7eb; font-size:17px; line-height:1.35; }
+  .cpb-k{ font-size:16px; font-weight:800; color:#475569; }
+  .cpb-k::after{ content:" : "; }
   .cpb-v{ font-size:17px; line-height:1.4; }
   .cpb-v small, .cpb-s{ font-size:15px; color:#475569; }
   .cp-direct{ margin-top:6px; padding:8px 10px; border-radius:10px; background:#eef4fb; border:1px solid #bcd3ee; color:#0f172a; font-size:.95rem; line-height:1.5; }
   .cp-direct > div{ margin-bottom:4px; }
-  .cp-direct .cpd-k{ display:block; font-size:.72rem; letter-spacing:.04em; text-transform:uppercase; font-weight:900; color:#1d4f86; }
+  .cp-direct{ font-size:1.02rem!important; }
+  .cp-direct > div{ padding:3px 0; border-bottom:1px solid #d8e4f3; }
+  .cp-direct > div:last-child{ border-bottom:none; }
+  .cp-direct .cpd-k{ display:inline; font-size:.95rem; font-weight:800; color:#1d4f86; }
   .cp-direct .cpd-p{ font-size:.75rem; color:#8a5a00; font-weight:700; }
   .cp-groupe{ margin:12px 0 6px; font-size:.8rem; font-weight:900; letter-spacing:.05em; text-transform:uppercase; color:#475569; }
   .cp-ligne .cp-etat{ display:inline-block; padding:1px 8px; border-radius:999px; color:#fff; font-size:.78rem; font-weight:800; }
@@ -9456,7 +9461,7 @@ async function chargerCarteInterne() {
       iconSize: [0, 0], iconAnchor: [0, 0],
       html: `<div style="position:absolute; transform:translate(-50%,-100%); display:flex; flex-direction:column; align-items:center; pointer-events:auto;">
         <div style="background:${fondPastille}; color:#fff; font-weight:800; font-size:12px; padding:4px 9px; border-radius:999px; white-space:nowrap; box-shadow:0 2px 8px rgba(0,0,0,.35); border:2px solid #fff;">
-          ${p.localisation_refusee ? "⚠️ " : ""}${esc(cpPrenom(nom))} · ${etatCourt}${ageSec > 600 ? " · " + esc(ageMiseAJour(p.updated_at)) : ""}
+          ${p.localisation_refusee ? "⚠️ " : ""}${esc(cpPrenom(nom))} · ${etatCourt.replace(/^\S+\s/, "")}
         </div>
         <div style="width:14px; height:14px; margin-top:-2px; border-radius:50%; background:${fondPastille}; border:3px solid #fff; box-shadow:0 1px 5px rgba(0,0,0,.4);"></div>
       </div>`
@@ -9483,7 +9488,7 @@ async function chargerCarteInterne() {
     }
     adresseDepuisCoords(p.latitude, p.longitude).then(adresse => {
       const span = document.getElementById(`popup-adr-${p.chauffeur_id}`);
-      if (span) span.textContent = adresse;
+      if (span) span.textContent = cpCourt(adresse);
       const cleV = p.latitude.toFixed(3) + "," + p.longitude.toFixed(3);
       if (cacheVilleChauffeur[cleV] && !villeConnue && marqueurs[p.chauffeur_id]) {
         // on remet l'étiquette avec la ville dès qu'elle est connue
@@ -9492,7 +9497,7 @@ async function chargerCarteInterne() {
         // v78 : une seule étiquette courte par chauffeur (la ville est dans la liste et la fiche)
       }
       const popupObj = marqueurs[p.chauffeur_id]?.getPopup();
-      if (popupObj) popupObj.setContent(popupObj.getContent().replace("chargement…", esc(adresse)));
+      if (popupObj) popupObj.setContent(popupObj.getContent().replace("chargement…", esc(cpCourt(adresse))));
     });
   }
   cpListeStatuts();
@@ -10813,7 +10818,7 @@ function verifierFeuilleRegles(feuille, lignes, opts) {
       }
     }
     // 3. Heures
-    if (mE !== null && mD !== null && mD < mE)
+    if (mE !== null && mD !== null && mD < mE && (mE - mD) < 720)   // 23:50 → 00:16 = passage minuit, pas une erreur
       add(`heure-inv-${l.id}`, "corriger", n, `Heure de débarquement (${frHHMM(l.debarquement_heure)}) avant l'heure d'embarquement (${frHHMM(l.embarquement_heure)}).`);
     if (prec && mE !== null) {
       if (prec.mD !== null && mE < prec.mD && (prec.mE === null || mE >= prec.mE)) {
@@ -11321,11 +11326,29 @@ function cpVilleDevant(lat, lon, cap) {
 
 // --- Adresse (géocodage inverse existant), limité à 1 demande / 30 s par véhicule ---
 const cpRueCache = {};
+// v91 : adresse COURTE partout sur la carte : « rue + numéro, commune » (sans quartier, arrondissement, province,
+// région, code postal ni pays). Ex. « Rue Louis de Brouckère 22, Quaregnon ».
+const CP_ARRONDISSEMENTS = /^(mons|tournai|charleroi|ath|soignies|thuin|mouscron|la louvi[eè]re|bruxelles-capitale|halle-vilvoorde|nivelles)$/i;
+function cpCourt(a) {
+  a = String(a || "").trim(); if (!a) return "";
+  let p = a.split(",").map(x => x.trim()).filter(Boolean)
+    .filter(x => !/belgi|^(nederland|france|deutschland)$/i.test(x))
+    .filter(x => !/^(belgique|belgi[eë]|belgium|wallonie|wallonia|r[ée]gion wallonne|vlaanderen|flandre|hainaut|henegouwen|province (de |du )?.*|arrondissement .*|communaut[ée] .*|\d{4})$/i.test(x))
+    .map(x => x.replace(/^\d{4}\s+/, "").replace(/\s+\d{4}$/, ""));
+  // « 22, Rue X » (Nominatim) → « Rue X 22 »
+  if (p.length > 1 && /^\d+[a-z]?(\/\d+)?$/i.test(p[0])) p = [p[1] + " " + p[0]].concat(p.slice(2));
+  if (p.length > 2 && /^domaine\b/i.test(p[1])) p.splice(1, 1);
+  if (p.length <= 2) return p.join(", ");
+  let loc = p.slice(1);
+  if (loc.length > 1 && CP_ARRONDISSEMENTS.test(loc[loc.length - 1])) loc.pop();   // « …, Quaregnon, Mons » → Quaregnon
+  return p[0] + ", " + loc[loc.length - 1];
+}
+window.cpCourt = cpCourt;
 async function cpRueActuelle(cle, lat, lon) {
   const c = cpRueCache[cle];
   if (c && (Date.now() - c.t < 30000)) return c.adr;
   cpRueCache[cle] = { t: Date.now(), adr: c ? c.adr : "" };
-  try { const adr = await adresseDepuisCoords(lat, lon); cpRueCache[cle].adr = adr || ""; } catch (e) {}
+  try { const adr = await adresseDepuisCoords(lat, lon); cpRueCache[cle].adr = cpCourt(adr) || ""; } catch (e) {}
   return cpRueCache[cle].adr;
 }
 
@@ -11382,6 +11405,14 @@ function cpKmTraceurDerniere(i) {
 }
 const CP_PAIEMENTS = { uber: "Uber", uber_cash: "Uber cash", qr: "QR code", carte: "Carte", cash: "Cash", facture: "Facture", bolt: "Bolt", bolt_cash: "Bolt cash", annulee: "Annulée" };
 const CP_TYPES = { normale: "Course normale", forfait: "Forfait", uber: "Uber", bolt: "Bolt", navette_aeroport: "Navette aéroport", a_l_heure: "À l'heure", prive: "Privé", garage: "Garage" };
+// Lieu non noté : adresse (courte) de la position GPS enregistrée, sinon « lieu non noté »
+const cpGpsCache = {};
+function cpGpsLieu(lat, lon) {
+  if (lat == null || lon == null) return "lieu non noté";
+  const k = Number(lat).toFixed(4) + "," + Number(lon).toFixed(4);
+  if (cpGpsCache[k] === undefined) { cpGpsCache[k] = ""; adresseDepuisCoords(Number(lat), Number(lon)).then(a => { cpGpsCache[k] = cpCourt(a); try { cpListeStatuts(); } catch (_) {} }).catch(() => {}); }
+  return cpGpsCache[k] ? `≈ ${esc(cpGpsCache[k])} <small>(position GPS)</small>` : "lieu non noté";
+}
 function cpKmTxt(km) { return km.toFixed(1).replace(".", ",") + " km"; }
 function cpEur(v) { return Number(v).toFixed(2).replace(".", ",") + " €"; }
 // Fiche claire en 2 blocs : 🏁 Dernière course + état actuel
@@ -11402,31 +11433,38 @@ function cpBlocsHtml(id, i) {
     const ty = l.type_course ? (CP_TYPES[String(l.type_course).toLowerCase()] || l.type_course) : "";
     const mt = l.sommes_percues ?? l.prix_taximetre ?? l.montant_recu;
     A = `<div class="cpb cpb-a"><div class="cpb-t">🏁 Dernière course</div>
-      ${ln("Prise en charge", `${esc(f.depart || "lieu non noté")} · <b>${hm(f.de)}</b>${idx(iDeb)}`)}
-      ${ln("Dépose", `${esc(f.arrivee || "lieu non noté")} · <b>${hm(f.a)}</b>${idx(iFin)}`)}
-      ${ln("Durée · km en charge", `<b>${cpFmtMin((f.a - f.de) / 60000)}</b> · ${km != null ? `<b>${cpKmTxt(km)}</b> <small>(${kmSrc})</small>` : "km —"}`)}
-      ${ln("Type · paiement", `${[ty, mp].filter((x, k, t) => x && t.indexOf(x) === k).map(esc).join(" · ") || "—"}${mt != null ? ` · <b>${cpEur(mt)}</b>` : ""}`)}</div>`;
+      ${ln("🟢 Prise en charge", `${f.depart ? esc(cpCourt(f.depart)) : cpGpsLieu(l.embarquement_lat, l.embarquement_lon)} · <b>${hm(f.de)}</b>${idx(iDeb)}`)}
+      ${ln("🏁 Dépose", `${f.arrivee ? esc(cpCourt(f.arrivee)) : cpGpsLieu(l.debarquement_lat, l.debarquement_lon)} · <b>${hm(f.a)}</b>${idx(iFin)}`)}
+      ${ln("⏱️ Durée", `<b>${cpFmtMin((f.a - f.de) / 60000)}</b>`)}
+      ${ln("🛣️ Km en charge", km != null ? `<b>${cpKmTxt(km)}</b> <small>(${kmSrc})</small>` : "—")}
+      ${ln("💶 Type · paiement", `${[ty, mp].filter((x, k, t) => x && t.indexOf(x) === k).map(esc).join(" · ") || "—"}${mt != null ? ` · <b>${cpEur(mt)}</b>` : ""}`)}</div>`;
   } else A = `<div class="cpb cpb-a"><div class="cpb-t">🏁 Dernière course</div><div class="cpb-s">Aucune course terminée aujourd'hui.</div></div>`;
   const d = i.direct;
   let B;
-  const pos = d ? [d.rue ? "📍 " + esc(d.rue) : "", d.direction ? "🧭 " + d.direction : "", d.vitesse != null ? "<b>" + d.vitesse + " km/h</b>" : ""].filter(Boolean).join(" · ") : "";
+  // v91 : chaque valeur sur SA ligne, avec son nom (plus de « 33 km/h » confondu avec des km)
+  const pos = d ? [d.rue ? ln("📍 Position", `<b>${esc(cpCourt(d.rue))}</b>`) : "",
+    d.vitesse != null ? ln("🚗 Vitesse", `<b>${d.vitesse} km/h</b>`) : "",
+    d.direction ? ln("🧭 Direction", `<b>${esc(d.direction)}</b>`) : ""].join("") : "";
+  const route = d && d.depuisMin != null ? ln("⏱️ En route depuis", `<b>${cpFmtMin(d.depuisMin)}</b>`) + (d.km ? ln("🛣️ Distance parcourue", `<b>${cpKmTxt(d.km)}</b>`) : "") : "";
+  const gps = x => x && x !== "…" ? `≈ ${esc(cpCourt(x))} <small>(position GPS)</small>` : "lieu non noté";
   if (i.etat === "retour" && d) {
-    const dep = i.dernierDepot ? `${esc(i.dernierDepot.arrivee || "dernière dépose")} · <b>${hm(i.dernierDepot.a)}</b>` : d.depart ? `${esc(d.depart.lieu || "début de la trace")} · <b>${esc(d.depart.heure)}</b>` : "—";
+    const dep = i.dernierDepot ? `${esc(cpCourt(i.dernierDepot.arrivee) || "dernière dépose")} · <b>${hm(i.dernierDepot.a)}</b>` : d.depart ? `${esc(cpCourt(d.depart.lieu) || "début de la trace")} · <b>${esc(d.depart.heure)}</b>` : "—";
     B = `<div class="cpb cpb-b"><div class="cpb-t">🔙 Retour depuis la dernière course</div>
-      ${ln("Départ", dep)}
-      ${d.depuisMin != null ? ln("En route depuis", `<b>${cpFmtMin(d.depuisMin)}</b>${d.km ? ` · <b>${cpKmTxt(d.km)}</b>` : ""}`) : ""}
-      ${pos ? ln("Position actuelle", pos) : ""}
+      ${ln("🚩 Départ", dep)}
+      ${route}
+      ${pos}
       ${d.base ? ln(`Jusqu'à ${esc(d.base.nom)}`, `≈ <b>${cpKmTxt(d.base.km)}</b> · ≈ <b>${cpFmtMin(d.base.min)}</b> · arrivée vers <b>${cpHeureDans(d.base.min)}</b>${d.base.estimation ? ` <small>(estimation)</small>` : ""}`) : ""}</div>`;
   } else if ((i.etat === "course" || i.etat === "approche") && d) {
     const enC = i.etat === "course";
-    const dep = enC ? (i.rue ? `${esc(i.rue.embarquement_lieu || "lieu non noté")} · <b>${i.rue.tEmb ? hm(i.rue.tEmb) : "—"}</b>${(i.rue.embarquement_index ?? i.rue.index_depart) != null ? ` · index <b>${esc(String(i.rue.embarquement_index ?? i.rue.index_depart))}</b>` : ""}`
-      : i.courant ? `${esc(i.courant.adresse_depart || "?")}${i.debutCourse ? ` · <b>${hm(i.debutCourse)}</b>` : ""}` : "—")
-      : (i.dernierDepot ? `${esc(i.dernierDepot.arrivee || "dernière dépose")} · <b>${hm(i.dernierDepot.a)}</b>` : d.depart ? `${esc(d.depart.lieu || "")} · <b>${esc(d.depart.heure)}</b>` : "—");
+    const dep = enC ? (i.rue ? `${i.rue.embarquement_lieu ? esc(cpCourt(i.rue.embarquement_lieu)) : gps(d.depart && d.depart.lieu)} · <b>${i.rue.tEmb ? hm(i.rue.tEmb) : "—"}</b>${(i.rue.embarquement_index ?? i.rue.index_depart) != null ? ` · index <b>${esc(String(i.rue.embarquement_index ?? i.rue.index_depart))}</b>` : ""}`
+      : i.courant ? `${esc(cpCourt(i.courant.adresse_depart) || "?")}${i.debutCourse ? ` · <b>${hm(i.debutCourse)}</b>` : ""}` : "—")
+      : (i.dernierDepot ? `${esc(cpCourt(i.dernierDepot.arrivee) || "dernière dépose")} · <b>${hm(i.dernierDepot.a)}</b>` : d.depart ? `${esc(cpCourt(d.depart.lieu))} · <b>${esc(d.depart.heure)}</b>` : "—");
     B = `<div class="cpb cpb-b" style="border-color:${enC ? "#1f8a4c" : "#d97706"};"><div class="cpb-t">${enC ? "🟢 En course" : "🟠 Va chercher le client"}</div>
-      ${ln(enC ? "Prise en charge" : "Départ", dep)}
-      ${d.depuisMin != null ? ln("En route depuis", `<b>${cpFmtMin(d.depuisMin)}</b>${d.km ? ` · <b>${cpKmTxt(d.km)}</b>` : ""}`) : ""}
-      ${pos ? ln("Position actuelle", pos) : ""}
-      ${ln(enC ? "Destination" : "Client à", d.dest ? `<b>${esc(d.dest)}</b>` : `non notée${d.vers ? " · direction " + esc(d.vers) + " (estimée)" : ""}`)}
+      ${ln(enC ? "🟢 Prise en charge" : "🚩 Départ", dep)}
+      ${route}
+      ${pos}
+      ${d.dest ? ln(enC ? "🏁 Destination" : "🟢 Client à", `<b>${esc(cpCourt(d.dest))}</b>`)
+        : ln(enC ? "🏁 Destination" : "🟢 Client à", `<b>❓ ${enC ? "Destination" : "Lieu"} non noté${enC ? "e" : ""}</b>`) + (d.vers ? ln("🧭 Direction estimée", `<b>${esc(d.vers)}</b>`) : "")}
       ${d.eta ? ln("Arrivée", `≈ <b>${cpKmTxt(d.eta.km || 0)}</b> · ≈ <b>${cpFmtMin(d.eta.min)}</b> · vers <b>${cpHeureDans(d.eta.min)}</b>`) : ""}</div>`;
   } else {
     B = `<div class="cpb cpb-b"><div class="cpb-t">${CP_ETATS[i.etat].lib}</div><div class="cpb-s">${cpTexteEtat(i)}</div></div>`;
@@ -11467,7 +11505,7 @@ async function cpDessinerTraces() {
       if (!cpDepartAdr[cle]) { cpDepartAdr[cle] = "…"; if (!base) adresseDepuisCoords(d0.lat, d0.lon).then(a => { cpDepartAdr[cle] = a || ""; }).catch(() => {}); }
       const lieu = base ? base.nom : (cpDepartAdr[cle] !== "…" ? cpDepartAdr[cle] : "");
       direct.depart = { heure: hm(d0.t), lieu };
-      L.marker([d0.lat, d0.lon], { icon: L.divIcon({ className: "", iconSize: [0, 0], html: `<div style="transform:translate(-50%,-50%); background:${coul}; color:#fff; font-weight:800; font-size:11px; padding:3px 7px; border-radius:999px; border:2px solid #fff; box-shadow:0 1px 5px rgba(0,0,0,.4); white-space:nowrap;">🟢 ${esc(hm(d0.t))}${lieu ? " · " + esc(String(lieu).slice(0, 26)) : ""}</div>` }) }).addTo(nouvelle);
+      L.marker([d0.lat, d0.lon], { icon: L.divIcon({ className: "", iconSize: [0, 0], html: `<div style="transform:translate(-50%,-50%); background:${coul}; color:#fff; font-weight:800; font-size:11px; padding:3px 7px; border-radius:999px; border:2px solid #fff; box-shadow:0 1px 5px rgba(0,0,0,.4); white-space:nowrap;">🟢 ${esc(hm(d0.t))}</div>` }) }).addTo(nouvelle);
     } else if (i.etat === "retour" && i.dernierDepot) {
       direct.depart = { heure: hm(i.dernierDepot.a), lieu: i.dernierDepot.arrivee || "dernière dépose" };
     }
@@ -11499,15 +11537,18 @@ async function cpDessinerTraces() {
 function cpDirectHtml(i) {
   const d = i && i.direct; if (!d) return "";
   const l = [], hm = m => cpHeureDans(m);
-  if (d.depart) l.push(`<div><span class="cpd-k">Départ</span> ${d.depart.lieu ? esc(d.depart.lieu) + " " : ""}à <b>${esc(d.depart.heure)}</b></div>`);
-  if (d.etat === "retour") l.push(`<div><span class="cpd-k">Où il va</span> retour${d.vers ? " direction <b>" + esc(d.vers) + "</b> (estimée)" : ""}</div>`);
-  else if (d.dest) l.push(`<div><span class="cpd-k">${d.etat === "approche" ? "Va chercher" : "Où il va"}</span> <b>${esc(d.dest)}</b></div>`);
-  else l.push(`<div><span class="cpd-k">Où il va</span> ${d.vers ? "direction <b>" + esc(d.vers) + "</b> (estimée)" : "—"} <small class="cpd-p">destination non notée</small></div>`);
-  if (d.depuisMin != null) l.push(`<div><span class="cpd-k">En route depuis</span> <b>${cpFmtMin(d.depuisMin)}</b>${d.km ? ` · ${d.km.toFixed(1).replace(".", ",")} km` : ""}</div>`);
-  if (d.eta) l.push(`<div><span class="cpd-k">Reste</span> <b>${cpFmtMin(d.eta.min)}</b> · arrivée vers <b>${hm(d.eta.min)}</b></div>`);
-  if (d.base) l.push(`<div><span class="cpd-k">Retour base</span> ≈ <b>${cpFmtMin(d.base.min)}</b> jusqu'à ${esc(d.base.nom)}</div>`);
-  const dir = [d.rue ? "📍 " + esc(d.rue) : "", d.direction ? "🧭 " + d.direction : "", d.vitesse != null ? "<b>" + d.vitesse + " km/h</b>" : ""].filter(Boolean).join(" · ");
-  if (dir) l.push(`<div>${dir}</div>`);
+  const ln = (k, v) => `<div><span class="cpd-k">${k} :</span> ${v}</div>`;
+  if (d.rue) l.push(ln("📍 Position", `<b>${esc(cpCourt(d.rue))}</b>`));
+  if (d.vitesse != null) l.push(ln("🚗 Vitesse", `<b>${d.vitesse} km/h</b>`));
+  if (d.direction) l.push(ln("🧭 Direction", `<b>${esc(d.direction)}</b>`));
+  if (d.depart) l.push(ln(d.etat === "course" ? "🟢 Prise en charge" : "🚩 Départ", `${d.depart.lieu ? esc(cpCourt(d.depart.lieu)) + " " : ""}à <b>${esc(d.depart.heure)}</b>`));
+  if (d.etat === "retour") l.push(ln("🔙 Où il va", `retour${d.vers ? " · direction estimée <b>" + esc(d.vers) + "</b>" : ""}`));
+  else if (d.dest) l.push(ln(d.etat === "approche" ? "🟢 Va chercher" : "🏁 Destination", `<b>${esc(cpCourt(d.dest))}</b>`));
+  else { l.push(ln("🏁 Destination", "<b>❓ Destination non notée</b>")); if (d.vers) l.push(ln("🧭 Direction estimée", `<b>${esc(d.vers)}</b>`)); }
+  if (d.depuisMin != null) l.push(ln("⏱️ En route depuis", `<b>${cpFmtMin(d.depuisMin)}</b>`));
+  if (d.km) l.push(ln("🛣️ Distance parcourue", `<b>${d.km.toFixed(1).replace(".", ",")} km</b>`));
+  if (d.eta) l.push(ln("⌛ Reste", `<b>${cpFmtMin(d.eta.min)}</b> · arrivée vers <b>${hm(d.eta.min)}</b>`));
+  if (d.base) l.push(ln("🏠 Retour base", `≈ <b>${cpFmtMin(d.base.min)}</b> jusqu'à ${esc(d.base.nom)}`));
   return `<div class="cp-direct">${l.join("")}</div><!--fin-->`;
 }
 
@@ -11520,17 +11561,17 @@ function cpTexteEtat(i) {
     const eta = pl && pl.dest ? `, arrivée ≈ ${cpFmtMin(pl.dest.min)}` : "";
     const hDeb = i.rue && i.rue.tEmb ? ` · départ ${new Date(i.rue.tEmb).toLocaleTimeString("fr-BE", { hour: "2-digit", minute: "2-digit" })}` : "";
     const idx = i.rue && (i.rue.embarquement_index ?? i.rue.index_depart) != null ? ` · index ${esc(String(i.rue.embarquement_index ?? i.rue.index_depart))}` : "";
-    return `🟢 ${i.rue && i.rue.detecte ? "client à bord (détecté)" : "en course"}${depuis}${dest ? " → " + esc(dest) : " (destination non notée)"}${eta}${i.rue ? " · course de rue" + hDeb + idx : ""}${i.source === "traceur" ? " · 📡 traceur" : ""}`;
+    return `🟢 ${i.rue && i.rue.detecte ? "client à bord (détecté)" : "en course"}${depuis}${dest ? " → " + esc(cpCourt(dest)) : " · ❓ destination non notée"}${eta}${i.rue ? " · course de rue" + hDeb + idx : ""}${i.source === "traceur" ? " · 📡 traceur" : ""}`;
   }
-  if (i.etat === "approche") return `🟠 en approche du client${i.rueApproche && i.rueApproche.embarquement_lieu ? " → " + esc(i.rueApproche.embarquement_lieu) : ""}${i.rueApproche && i.rueApproche.debarquement_lieu ? ", puis → " + esc(i.rueApproche.debarquement_lieu) : ""}${pl && pl.legs[0] ? ` (arrivée ≈ ${cpFmtMin(pl.legs[0].min)})` : ""}${i.rueApproche && i.rueApproche.index_depart != null ? " · index départ " + esc(String(i.rueApproche.index_depart)) : ""}${i.source === "traceur" ? " · 📡 traceur" : ""}`;
+  if (i.etat === "approche") return `🟠 en approche du client${i.rueApproche && i.rueApproche.embarquement_lieu ? " → " + esc(cpCourt(i.rueApproche.embarquement_lieu)) : ""}${i.rueApproche && i.rueApproche.debarquement_lieu ? ", puis → " + esc(cpCourt(i.rueApproche.debarquement_lieu)) : ""}${pl && pl.legs[0] ? ` (arrivée ≈ ${cpFmtMin(pl.legs[0].min)})` : ""}${i.rueApproche && i.rueApproche.index_depart != null ? " · index départ " + esc(String(i.rueApproche.index_depart)) : ""}${i.source === "traceur" ? " · 📡 traceur" : ""}`;
   if (i.etat === "prive") return `🔒 trajet privé en cours`;
   if (i.etat === "retour") {
     const v = cpVilleDevant(i.p.latitude, i.p.longitude, i.p.cap), hm = t => new Date(t).toLocaleTimeString("fr-BE", { hour: "2-digit", minute: "2-digit" });
-    return `🔙 retour à vide${v ? " vers " + esc(v.nom) : ""}${i.dernierDepot ? ` (depuis ${esc(i.dernierDepot.arrivee || "la dernière dépose")} à ${hm(i.dernierDepot.a)})` : ""}${i.p.disponible === false ? ` <small style="opacity:.8">· app en pause</small>` : ""}${i.source === "traceur" ? " · 📡 traceur" : ""}`;
+    return `🔙 retour à vide${v ? " vers " + esc(v.nom) : ""}${i.dernierDepot ? ` (depuis ${esc(cpCourt(i.dernierDepot.arrivee) || "la dernière dépose")} à ${hm(i.dernierDepot.a)})` : ""}${i.p.disponible === false ? ` <small style="opacity:.8">· app en pause</small>` : ""}${i.source === "traceur" ? " · 📡 traceur" : ""}`;
   }
-  if (i.etat === "arrete") return `⏸️ arrêté depuis ${cpFmtMin((Date.now() - i.arret.depuis) / 60000)}${i.arret.lieu ? " — " + esc(i.arret.lieu) : ""}${i.p.disponible ? " · disponible" : ""}`;
+  if (i.etat === "arrete") return `⏸️ arrêté depuis ${cpFmtMin((Date.now() - i.arret.depuis) / 60000)}${i.arret.lieu ? " — " + esc(cpCourt(i.arret.lieu)) : ""}${i.p.disponible ? " · disponible" : ""}`;
   if (i.etat === "horsligne") return `⚪ hors ligne depuis ${cpFmtMin(i.ageMin)}`;
-  const roule = i.p && i.p.vitesse_kmh != null && i.p.vitesse_kmh >= 8 ? ` · 🚗 en route ${Math.round(i.p.vitesse_kmh)} km/h${cpDirection(i.p.cap) ? " vers le " + cpDirection(i.p.cap) : ""}` : "";
+  const roule = i.p && i.p.vitesse_kmh != null && i.p.vitesse_kmh >= 8 ? `<br>🚗 Vitesse : <b>${Math.round(i.p.vitesse_kmh)} km/h</b>${cpDirection(i.p.cap) ? "<br>🧭 Direction : <b>" + cpDirection(i.p.cap) + "</b>" : ""}` : "";
   if (i.etat === "pause") return `⏸️ pause (pas disponible)${roule}${i.source === "traceur" ? " · 📡 traceur" : ""}`;
   return `🔵 disponible${roule}${i.source === "traceur" ? " · 📡 traceur" : ""}`;
 }
@@ -11554,11 +11595,11 @@ function cpPopupExtra(p) {
   return cpDirectHtml(i) + `<div style="margin-top:6px; border-top:1px solid #eee; padding-top:6px; font-size:.82rem;">
     <span style="display:inline-block; background:${CP_ETATS[i.etat].fond}; color:#fff; border-radius:999px; padding:1px 8px; font-weight:700;">${CP_ETATS[i.etat].lib}</span><br>
     ${i.vehicule ? "🚗 " + esc(i.vehicule) + "<br>" : ""}
-    💨 ${p.vitesse_kmh != null ? Math.round(p.vitesse_kmh) + " km/h" : "vitesse —"} · 🕐 ${esc(ageMiseAJour(p.updated_at))}${i.source === "traceur" ? " · 📡 traceur" : ""}<br>
-    ${i.courant ? `<b>Course ${h(i.courant.date_heure)}</b> · ${esc(cpPrenom(i.courant.client_nom))}<br>🟢 ${esc(i.courant.adresse_depart || "?")}<br>🏁 ${esc(i.courant.adresse_arrivee || "?")}<br>` : ""}
-    ${i.rue ? `<b>Course de rue</b> depuis ${h(i.rue.tEmb)}${i.rue.embarquement_lieu ? " · de " + esc(i.rue.embarquement_lieu) : ""}<br>🏁 ${esc(i.rue.debarquement_lieu || "destination pas encore notée")}<br>` : ""}
+    🚗 Vitesse : <b>${p.vitesse_kmh != null ? Math.round(p.vitesse_kmh) + " km/h" : "—"}</b><br>🕐 Position reçue : ${esc(ageMiseAJour(p.updated_at))}${i.source === "traceur" ? " · 📡 traceur" : ""}<br>
+    ${i.courant ? `<b>Course ${h(i.courant.date_heure)}</b> · ${esc(cpPrenom(i.courant.client_nom))}<br>🟢 ${esc(cpCourt(i.courant.adresse_depart) || "?")}<br>🏁 ${esc(cpCourt(i.courant.adresse_arrivee) || "?")}<br>` : ""}
+    ${i.rue ? `<b>Course de rue</b> depuis ${h(i.rue.tEmb)}${i.rue.embarquement_lieu ? " · de " + esc(cpCourt(i.rue.embarquement_lieu)) : ""}<br>🏁 ${i.rue.debarquement_lieu ? esc(cpCourt(i.rue.debarquement_lieu)) : "❓ Destination non notée"}<br>` : ""}
     <button type="button" onclick="cpActualiser(this)" style="width:auto; margin:4px 0; padding:4px 10px; font-size:.78rem; border-radius:8px;">🔄 Actualiser</button><br>
-    ${i.suivante ? `🔜 Suivante ${h(i.suivante.date_heure)} · ${esc(cpPrenom(i.suivante.client_nom))} · ${esc(i.suivante.adresse_depart || "?")}` : "🔜 Aucune course suivante"}</div>`;
+    ${i.suivante ? `🔜 Suivante ${h(i.suivante.date_heure)} · ${esc(cpPrenom(i.suivante.client_nom))} · ${esc(cpCourt(i.suivante.adresse_depart) || "?")}` : "🔜 Aucune course suivante"}</div>`;
 }
 async function cpDessinerPlan() {
   if (!carteLeaflet) return;
@@ -11595,7 +11636,7 @@ async function cpDessinerPlan() {
       L.polyline(l.coords, { color: vers.startsWith("🔜") ? "#7a4fb3" : (vers.startsWith("🟢") ? "#d97706" : "#1f8a4c"), weight: depuisClient ? 4 : 3, opacity: .85, dashArray: depuisClient ? null : "7 7" }).addTo(nouvelle); });
     const prenom = c ? cpPrenom(c.client_nom) : (ra && ra.embarquement_lieu ? String(ra.embarquement_lieu).split(",").slice(-1)[0].replace(/\d{4}\s*/, "").trim() || "client" : "client");
     if (pick) L.marker([pick.lat, pick.lon], { icon: epingle("🟢 " + esc(prenom), "#d97706") }).addTo(nouvelle);
-    if (dest) L.marker([dest.lat, dest.lon], { icon: epingle("🏁 " + esc(String(adrDest).slice(0, 28)), "#111") }).addTo(nouvelle);
+    if (dest) L.marker([dest.lat, dest.lon], { icon: epingle("🏁 " + esc((cpCourt(adrDest).split(",").slice(-1)[0] || "Dépose").trim().slice(0, 18)), "#111") }).addTo(nouvelle);
     if (proch) L.marker([proch.lat, proch.lon], { icon: epingle("🔜 " + new Date(i.suivante.date_heure).toLocaleTimeString("fr-BE", { hour: "2-digit", minute: "2-digit" }), "#7a4fb3") }).addTo(nouvelle);
     const somme = n => r.legs.slice(0, n).reduce((t, l) => ({ km: t.km + l.km, min: t.min + l.minutes }), { km: 0, min: 0 });
     i.plan = { estimation: r.estimation, legs: r.legs.map((l, k) => ({ lib: etapes[k + 1].lib, km: l.km, min: l.minutes })),
@@ -17440,12 +17481,25 @@ function montantRentaLigneFA(l) {
 }
 function rentaFeuilleFA(feuille, lignes) {
   const deb = frNum(feuille && feuille.index_km_debut), fin = frNum(feuille && feuille.index_km_fin);
-  const km = (deb !== null && fin !== null && fin > deb) ? Math.round((fin - deb) * 10) / 10 : null;
+  let km = (deb !== null && fin !== null && fin > deb) ? Math.round((fin - deb) * 10) / 10 : null;
+  const kmAbsurde = km !== null && km > KM_JOUR_MAX_FA;
+  if (kmAbsurde) km = null;
+  // Contrôle : compteur de fin ≈ dernier index des courses (±150 km) ; sinon « index à vérifier »
+  let kmDoute = null;
+  try {
+    if (km !== null) {
+      const tri = (lignes || []).filter(Boolean).slice().sort((a, b) => (Number(a.n_ordre) || 0) - (Number(b.n_ordre) || 0));
+      const idx = []; tri.forEach(l => { [l.index_depart, l.embarquement_index, l.debarquement_index].forEach(v => { const n = frNum(v); if (n !== null) idx.push(n); }); });
+      const der = reconstruireCompteurFA(deb, idx);
+      if (typeof der === "number" && fin - der > 150) kmDoute = Math.round(der - deb);
+    }
+  } catch (_) {}
   let kmPrives = 0, total = 0;
   (lignes || []).forEach(l => {
     if (l && estPriveOuGarage(l.type_course)) {
       const a = frNum(l.embarquement_index), b = frNum(l.debarquement_index);
-      if (a !== null && b !== null && b > a) kmPrives += b - a;
+      const e = (a !== null && b !== null) ? ecartIndex(a, b) : null;
+      if (e !== null && e > 0) kmPrives += e;
     }
     total += montantRentaLigneFA(l);
   });
@@ -17457,7 +17511,7 @@ function rentaFeuilleFA(feuille, lignes) {
   const eurKmHorsPrives = kmHorsPrives ? Math.round(total / kmHorsPrives * 100) / 100 : null;
   const ok = eurKm !== null ? eurKm >= seuil : null;
   const manque = (km && !ok) ? Math.round((seuil * km - total) * 100) / 100 : 0;
-  return { km, kmPrives, kmHorsPrives, total, eurKm, eurKmHorsPrives, seuil, ok, manque };
+  return { km, kmAbsurde, kmDoute, kmPrives, kmHorsPrives, total, eurKm, eurKmHorsPrives, seuil, ok, manque };
 }
 const fmtEurKm = v => v === null ? "—" : v.toFixed(2).replace(".", ",") + " €/km";
 const fmtKm = v => v === null ? "—" : String(v).replace(".", ",") + " km";
@@ -17465,28 +17519,37 @@ function pastilleRentaFA(feuille, lignes) {
   const r = rentaFeuilleFA(feuille, lignes);
   const s = document.createElement("span");
   s.className = "puce-fa";
-  if (r.km === null) { s.textContent = "📈 km incomplets"; s.style.cssText = "background:#eee; color:#555;"; }
-  else { s.textContent = (r.ok ? "🟢 " : "🔴 ") + fmtEurKm(r.eurKm); s.style.cssText = r.ok ? "background:#d8f0e0; color:#1f6b3f;" : "background:#fde2e2; color:#b3141b;"; }
+  if (r.km === null && r.kmAbsurde) { s.textContent = "📈 index à vérifier"; s.style.cssText = "background:#fff1d6; color:#7a4a00;"; }
+  else if (r.km === null) { s.textContent = "📈 km incomplets"; s.style.cssText = "background:#eee; color:#555;"; }
+  else { s.textContent = (r.ok ? "🟢 " : "🔴 ") + fmtEurKm(r.eurKm) + (r.kmDoute !== null && r.kmDoute !== undefined ? " ⚠️" : ""); s.style.cssText = r.ok ? "background:#d8f0e0; color:#1f6b3f;" : "background:#fde2e2; color:#b3141b;"; }
   s.title = "Rentabilité : total " + eurosFr(r.total) + " · " + fmtKm(r.km) + " · seuil " + fmtEurKm(r.seuil);
   return s;
 }
 // ⏳ Estimation « en cours » : reconstruit le compteur complet à partir des 3 derniers chiffres des lignes
 // (ordre n_ordre, passage 999→000). Retourne le dernier compteur connu ou null si incohérent.
+const KM_JOUR_MAX_FA = 1500; // au-delà : valeur absurde → « — » + « index à vérifier »
+// Index court → compteur complet : milliers du compteur de début + index court (3 derniers chiffres) ;
+// si le résultat est < début − 50 → passage 999→000 (+1000). Index déjà complet (≥ 1000) : pris tel quel.
+function compteurCompletFA(deb, v) {
+  deb = Number(deb); const i = Number(v);
+  if (!isFinite(deb) || deb <= 0 || v === null || v === undefined || v === "" || !isFinite(i) || i < 0) return null;
+  if (i >= 1000) return i;
+  let c = Math.floor(deb / 1000) * 1000 + i;
+  if (c < deb - 50) c += 1000;
+  return c;
+}
+// Dernier compteur connu = DERNIER index noté (ordre des courses), reconstruit ci-dessus.
+// (On ne prend pas le maximum : un index mal tapé au milieu, ex. « 87 » pour « 857 », fausserait tout.)
+// Retourne null si rien, { absurde: true } si l'écart est impossible (< 0 ou > KM_JOUR_MAX_FA km).
 function reconstruireCompteurFA(deb, indexes) {
   try {
     deb = Number(deb);
     if (!isFinite(deb) || deb <= 0) return null;
-    let prev = deb, vu = false;
-    for (const v of (indexes || [])) {
-      if (v === null || v === undefined || v === "") continue;
-      const i = Number(v);
-      if (!isFinite(i) || i < 0 || i > 999) return null;
-      let c = Math.floor(prev / 1000) * 1000 + Math.round(i);
-      while (c < prev) c += 1000;
-      prev = c; vu = true;
-    }
-    if (!vu || prev - deb < 0 || prev - deb > 1500) return null;
-    return prev;
+    let der = null;
+    for (const v of (indexes || [])) { const c = compteurCompletFA(deb, v); if (c !== null) der = c; }
+    if (der === null) return null;
+    if (der - deb < 0 || der - deb > KM_JOUR_MAX_FA) return { absurde: true };
+    return der;
   } catch (_) { return null; }
 }
 function rentaEnCoursFA(feuille, lignes, r) {
@@ -17498,6 +17561,7 @@ function rentaEnCoursFA(feuille, lignes, r) {
     const idx = [];
     tri.forEach(l => { [l.index_depart, l.embarquement_index, l.debarquement_index].forEach(v => { const n = frNum(v); if (n !== null) idx.push(n); }); });
     const der = reconstruireCompteurFA(deb, idx);
+    if (der && der.absurde) return { absurde: true };
     if (der === null || der <= deb) return null;
     const km = Math.round((der - deb) * 10) / 10;
     const eurKm = Math.round(r.total / km * 100) / 100;
@@ -17514,8 +17578,10 @@ function blocRentabiliteFA(feuille, lignes) {
   d.style.cssText = "background:#fff; border:1px solid #cfcfcd; border-left:5px solid " + (r.km === null ? "#999" : (r.ok ? "#1f6b3f" : "#b3141b")) + "; border-radius:10px; padding:10px 12px; margin:10px 0; color:#111; font-size:.9rem;";
   const l = (a, b) => `<div style="display:flex; justify-content:space-between; gap:10px; padding:2px 0;"><span>${a}</span><b>${b}</b></div>`;
   let verdict;
-  if (r.km === null && ec) verdict = `<div style="color:#1d4f91; font-weight:800; margin-top:6px;">⏳ En cours (jusqu'à la dernière course) : ~${fmtKm(ec.km)} · ${fmtEurKm(ec.eurKm)}${ec.eurKmHors !== null && r.kmPrives ? ` <small>(hors km privés : ${fmtEurKm(ec.eurKmHors)})</small>` : ""}</div><div style="color:#666; font-size:.82rem; margin-top:3px;">Estimation provisoire — le total définitif s'affichera à la clôture (compteur de fin)</div>`;
+  if (r.km === null && (r.kmAbsurde || (ec && ec.absurde))) verdict = `<div style="color:#7a4a00; font-weight:800; margin-top:6px;">⚠️ km : — <small>(index à vérifier — plus de ${KM_JOUR_MAX_FA} km sur la journée, valeur impossible)</small></div>`;
+  else if (r.km === null && ec) verdict = `<div style="color:#1d4f91; font-weight:800; margin-top:6px;">⏳ En cours (jusqu'à la dernière course) : ~${fmtKm(ec.km)} · ${fmtEurKm(ec.eurKm)}${ec.eurKmHors !== null && r.kmPrives ? ` <small>(hors km privés : ${fmtEurKm(ec.eurKmHors)})</small>` : ""}</div><div style="color:#666; font-size:.82rem; margin-top:3px;">Estimation provisoire — le total définitif s'affichera à la clôture (compteur de fin)</div>`;
   else if (r.km === null) verdict = `<div style="color:#7a4a00; font-weight:800; margin-top:6px;">⚠️ km incomplets (compteur tableau de bord début / fin manquant)</div>`;
+  else if (r.kmDoute !== null && r.kmDoute !== undefined) verdict = `<div style="color:#7a4a00; font-weight:800; margin-top:6px;">⚠️ € par km non fiable tant que le compteur n'est pas vérifié</div>`;
   else if (r.ok) verdict = `<div style="color:#1f6b3f; font-weight:800; margin-top:6px;">🟢 Journée rentable (${fmtEurKm(r.eurKm)} ≥ ${fmtEurKm(r.seuil)})</div>`;
   else verdict = `<div style="color:#b3141b; font-weight:800; margin-top:6px;">🔴 Journée à perte : il manque ${esc(eurosFr(r.manque))} pour atteindre le seuil (${fmtEurKm(r.seuil)})</div>`;
   d.innerHTML = `<div style="font-weight:800; margin-bottom:4px;">📈 Rentabilité</div>`
@@ -17524,7 +17590,8 @@ function blocRentabiliteFA(feuille, lignes) {
     + l("€ par km", fmtEurKm(r.eurKm))
     + l("Km privés / garage", fmtKm(r.kmPrives))
     + l("€ par km hors km privés", fmtEurKm(r.eurKmHorsPrives))
-    + verdict;
+    + verdict
+    + (r.kmDoute !== null && r.kmDoute !== undefined ? `<div style="color:#7a4a00; font-size:.82rem; margin-top:4px;">⚠️ Index à vérifier : le compteur de fin ne correspond pas aux index des courses (dernière course ≈ ${r.kmDoute} km depuis le début de la feuille)</div>` : "");
   return d;
 }
 // ---- Récapitulatif 7 / 30 jours + réglage des seuils ----
