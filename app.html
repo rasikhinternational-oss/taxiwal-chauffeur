@@ -627,7 +627,7 @@ fr: {
   "st.terminee": "Terminée",
   "st.annulee": "Annulée",
   "stc.en_attente": "en attente", "stc.prix_envoye": "prix envoye", "stc.attente_acompte": "attente acompte", "stc.acompte_declare": "acompte declare",
-  "stc.confirmee": "confirmée", "stc.assignee": "assignee", "stc.en_route": "en route", "stc.sur_place": "sur place", "stc.en_cours": "en cours",
+  "stc.confirmee": "confirmée", "stc.assignee": "chauffeur assigné", "stc.en_route": "en route", "stc.sur_place": "sur place", "stc.en_cours": "en cours",
   "card.depart": "Départ :",
   "card.arrivee": "Arrivée :",
   "m.attente": "📢 Demande envoyée aux chauffeurs disponibles — en attente de propositions…",
@@ -2962,7 +2962,7 @@ label:has(> #resa-cgv),label:has(> #qr-cgv),label:has(> .cb-fs-conditions),label
     <div class="tw-texte"><b>Taxi Wal</b><span data-i18n="hero.region">Région Mons-Borinage · gares &amp; aéroports</span></div>
   </div>
   <label for="email" data-i18n="login.email">Adresse email</label>
-  <input type="email" id="email" placeholder="ton.email@exemple.com" data-i18n-placeholder="login.email.ph" autocomplete="email">
+  <input type="email" id="email" autocapitalize="none" autocorrect="off" spellcheck="false" inputmode="email" placeholder="ton.email@exemple.com" data-i18n-placeholder="login.email.ph" autocomplete="email">
   <div id="bloc-otp" style="display:none;">
     <label for="otp" data-i18n="login.code">Code reçu par email</label>
     <input type="text" id="otp" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]*" maxlength="10" placeholder="123456">
@@ -3911,6 +3911,11 @@ let monProfil = null;
 
 // ---------- COMPTE DÉMO (vérification Apple / Google) : connexion par mot de passe ----------
 const EMAIL_DEMO = "demo@taxiwal.com";
+// Nettoie l'adresse tapée/collée : espaces (même au milieu), espaces insécables, caractères invisibles, « mailto: », @ pleine chasse, point final, majuscules
+function twNormEmail(v) {
+  return String(v || "").normalize("NFKC").replace(/[\s\u00a0\u200b-\u200d\u2060\ufeff]+/g, "").replace(/^mailto:/i, "").replace(/^[<"'(]+|[>"'),;.]+$/g, "").toLowerCase();
+}
+const TW_RE_EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@.]{2,}$/;
 function estCompteDemo(email) { return (email || "").trim().toLowerCase() === EMAIL_DEMO; }
 document.getElementById("email").addEventListener("input", () => {
   const demo = estCompteDemo(document.getElementById("email").value);
@@ -3924,11 +3929,13 @@ document.getElementById("email").addEventListener("input", () => {
 const TW_OTP_CLE = "taxiwal_otp_" + (location.pathname.split("/").pop() || "index");
 async function envoyerCode(estRenvoi) {
   const btn = document.getElementById("btn-envoyer-code");
-  const email = document.getElementById("email").value.trim();
+  const champEmail = document.getElementById("email");
+  const email = twNormEmail(champEmail.value);
+  if (email && champEmail.value !== email) champEmail.value = email;
   const erreur = document.getElementById("erreur-login");
   erreur.textContent = "";
   if (!email) { erreur.textContent = t("login.errEmail"); return; }
-  if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email)) { erreur.textContent = t("login.errEmailFormat"); return; }
+  if (!TW_RE_EMAIL.test(email)) { erreur.textContent = t("login.errEmailFormat"); return; }
 
   if (estCompteDemo(email)) {
     const mdp = document.getElementById("mdp-demo").value;
@@ -3950,7 +3957,11 @@ async function envoyerCode(estRenvoi) {
     let envoye = false;
     try {
       const { data, error: errFn } = await supabase.functions.invoke("connexion-client", { body: { email } });
+      let corpsErr = data;
+      // En cas de statut HTTP ≠ 2xx, le message est dans errFn.context (Response)
+      if (errFn && errFn.context && typeof errFn.context.json === "function") { try { corpsErr = await errFn.context.clone().json(); } catch (e) {} }
       if (!errFn && data && data.ok) envoye = true;
+      else if (corpsErr && corpsErr.erreur && /trop de codes/i.test(corpsErr.erreur)) { erreur.textContent = corpsErr.erreur; btn.disabled = false; btn.textContent = texteOriginal; return; }
       else if (data && data.erreur && !data.repli) { erreur.textContent = data.erreur; btn.disabled = false; btn.textContent = texteOriginal; return; }
     } catch (e) { /* on passe au système de secours */ }
     // 2) Secours : envoi standard
@@ -3960,7 +3971,7 @@ async function envoyerCode(estRenvoi) {
         btn.disabled = false; btn.textContent = texteOriginal;
         // « Trop de demandes » : un code est déjà parti → on montre la case du code au lieu de bloquer
         if (window.twOtpTropDeDemandes && window.twOtpTropDeDemandes(error, email)) return;
-        erreur.textContent = t("erreur", { msg: error.message }); return;
+        erreur.textContent = "Impossible d'envoyer le code pour le moment. Vérifiez votre adresse e-mail et réessayez dans 1 minute. Si le problème continue, appelez Taxi Wal."; return;
       }
     }
     try { localStorage.setItem(TW_OTP_CLE, JSON.stringify({ email, sentAt: Date.now() })); } catch (e) {}
@@ -4021,14 +4032,20 @@ document.getElementById("btn-changer-email").addEventListener("click", () => {
 });
 
 document.getElementById("btn-valider-code").addEventListener("click", async () => {
-  const email = document.getElementById("email").value.trim();
-  const otp = document.getElementById("otp").value.replace(/\s/g, "");
+  const bv = document.getElementById("btn-valider-code");
+  if (bv.disabled) return;
+  const email = twNormEmail(document.getElementById("email").value);
+  const otp = document.getElementById("otp").value.replace(/\D/g, "");
   const erreur = document.getElementById("erreur-login");
   erreur.textContent = "";
   if (!/^\d{6,8}$/.test(otp)) { erreur.textContent = t("login.errCode"); return; }
 
-  const { error } = await supabase.auth.verifyOtp({ email, token: otp, type: "email" });
-  if (error) { erreur.textContent = t("login.codeInvalide"); return; }
+  bv.disabled = true;
+  let error;
+  try { ({ error } = await supabase.auth.verifyOtp({ email, token: otp, type: "email" })); }
+  catch (e) { bv.disabled = false; erreur.textContent = t("login.errConn"); return; }
+  bv.disabled = false;
+  if (error) { erreur.textContent = /expir/i.test(error.message || "") ? "Code expiré : appuyez sur « Renvoyer le code »." : t("login.codeInvalide") + " Vérifiez le dernier code reçu ou appuyez sur « Renvoyer le code »."; return; }
   try { localStorage.removeItem(TW_OTP_CLE); } catch (e) {}
 
   await apresConnexion();
@@ -4246,6 +4263,8 @@ async function envoyerDemandeCourse(opts) {
     try { const bl = document.getElementById("resa-cgv-bloc"); if (!rapide && bl) { bl.classList.add("cgv-ko"); bl.scrollIntoView({ block: "center", behavior: "smooth" }); } } catch (e) {}
     return { ok: false, erreur: erreur.textContent };
   }
+  { const dt = new Date(date).getTime();
+    if (!isFinite(dt) || dt < Date.now() - 5 * 60000) { erreur.textContent = t("rz.errPasse"); return { ok: false, erreur: erreur.textContent }; } }
   if (!cp && window.validerDemandeClient && !(await window.validerDemandeClient())) return { ok: false, erreur: erreur.textContent };
 
   const { data: { user } } = await supabase.auth.getUser();
@@ -4902,7 +4921,7 @@ function tauxRemboursementHeures(h, demarree) {
 }
 function bilanRemboursementClient(c, infos) {
   const paye = infos && infos.montant_paye != null ? Number(infos.montant_paye) : montantDejaPayeClient(c);
-  const demarree = infos && infos.demarree != null ? !!infos.demarree : c.statut === "en_cours";
+  const demarree = infos && infos.demarree != null ? !!infos.demarree : ["en_cours", "en_route", "sur_place"].includes(c.statut);
   const h = infos && infos.heures_avant != null ? Number(infos.heures_avant) : (c.date_heure ? (new Date(c.date_heure).getTime() - Date.now()) / 3600000 : null);
   const taux = infos && infos.taux != null ? Number(infos.taux) : tauxRemboursementHeures(h, demarree);
   const r = infos && infos.remboursement_du != null && infos.mode === "demande" ? Number(infos.remboursement_du) : Math.round(paye * taux * 100) / 100;
@@ -4965,7 +4984,7 @@ function annulationParDemandeClient(c) {
 // ---- Frais d'annulation (client qui n'a RIEN payé) : prix × (1 − taux), même règle que course_frais_annulation() en base ----
 const FRAIS_BANCONTACT_ACTIF = false;   // passer à true une fois PATCH-paiement-en-ligne.txt déployé
 function bilanFraisClient(c, infos) {
-  const demarree = infos && infos.demarree != null ? !!infos.demarree : c.statut === "en_cours";
+  const demarree = infos && infos.demarree != null ? !!infos.demarree : ["en_cours", "en_route", "sur_place"].includes(c.statut);
   const h = infos && infos.heures_avant != null ? Number(infos.heures_avant) : (c.date_heure ? (new Date(c.date_heure).getTime() - Date.now()) / 3600000 : null);
   const prix = infos && infos.prix_total != null ? Number(infos.prix_total) : totalCourseClient(c);
   const taux = tauxRemboursementHeures(h, demarree);
@@ -5057,7 +5076,7 @@ function blocFraisAnnulationClient(course) {
 function modeAnnulationLocal(c) {
   if (["annulee", "terminee", "refusee", "expiree", "no_show"].includes(c.statut)) return "aucune";
   try { if (annulationAvecFraisLocal(c)) return "frais"; } catch (e) { console.warn("frais annulation:", e); }
-  if (c.statut === "en_cours") return "demande";
+  if (["en_cours", "en_route", "sur_place"].includes(c.statut)) return "demande";
   if (!annulationParDemandeClient(c)) return ["en_attente", "prix_envoye", "attente_acompte"].includes(c.statut) && !c.chauffeur_id ? "gratuite" : "aucune";
   if (!c.date_heure || new Date(c.date_heure).getTime() - Date.now() >= DELAI_REMBOURSEMENT_MS) return "directe";
   return "demande";
@@ -5727,7 +5746,9 @@ async function construireCarteCourseClient(course) {
         : paye > 0 ? t("an.confirmDirecte", { m: fmtEur(paye) }) : t("an.confirmDirecteRien");
       if (!(await twConfirm(question))) return;
       btn.disabled = true;
-      let { data: rep, error } = await supabase.rpc("client_annuler_course", { p_course: course.id });
+      let rep = null, error = null;
+      try { ({ data: rep, error } = await supabase.rpc("client_annuler_course", { p_course: course.id })); }
+      catch (e) { btn.disabled = false; twAlert(t("login.errConn")); return; }
       if (error && /client_annuler_course|function/i.test(error.message || "") && mode === "gratuite") {
         ({ error } = await supabase.from("courses").update({ statut: "annulee" }).eq("id", course.id));
       }
@@ -8896,7 +8917,7 @@ var CP_MERCEDES_CONFIG = {
   window.twOtpTropDeDemandes=function(err,email){
     var m=String((err&&(err.message||err.code))||"")+" "+((err&&err.status)||"");
     if(!/rate|too many|429|security purposes|seconds/i.test(m)) return false;
-    var o=lire(); if(!o||o.email!==email) o={email:email,sentAt:Date.now()-30000};
+    var o=lire(); if(!o||String(o.email).toLowerCase()!==String(email).toLowerCase()) o={email:email,sentAt:Date.now()-30000};
     try{localStorage.setItem(K,JSON.stringify(o));}catch(e){}
     montrer(o); var er=$("erreur-login"); if(er) er.textContent="Un code vient déjà d'être envoyé : utilisez le dernier code reçu (vérifiez aussi les spams).";
     return true;

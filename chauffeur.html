@@ -2855,14 +2855,27 @@ async function chargerCoursesReel() {
 
   // Vitesse : seulement les courses actives + celles des 60 derniers jours (plus tout l'historique à chaque fois)
   const depuisCourses = new Date(Date.now() - 60 * 864e5).toISOString();
-  const { data: courses, error } = await supabase
+  let { data: courses, error } = await supabase
     .from("courses")
     .select("*, vehicules:vehicule_id(nom, plaque)")
     .eq("chauffeur_id", user.id)
     .or(`date_heure.gte.${depuisCourses},statut.in.(en_attente,assignee,confirmee,en_cours)`)
     .order("date_heure", { ascending: true });
 
-  if (error) { console.error(error); return; }
+  // v98 : hors ligne — app rouverte sans réseau : on montre la dernière liste gardée sur le téléphone
+  const cleCopieCourses = "taxiwal_courses_copie_" + user.id;
+  if (error) {
+    console.error(error);
+    if (idsCoursesConnues !== null) return;          // liste déjà affichée : on la garde telle quelle
+    try { courses = JSON.parse(localStorage.getItem(cleCopieCourses) || "null"); } catch (e) { courses = null; }
+    if (!Array.isArray(courses)) return;
+  } else {
+    try {
+      const recent = Date.now() - 7 * 864e5;
+      localStorage.setItem(cleCopieCourses, JSON.stringify((courses || []).filter(c =>
+        ["en_attente", "assignee", "confirmee", "en_cours"].includes(c.statut) || Date.parse(c.date_heure) >= recent)));
+    } catch (e) {}
+  }
   gererCoursesRetirees(courses);
   try { if (window.twVoixSuivreAcceptation) window.twVoixSuivreAcceptation(courses); } catch (e) {}
   try { svcApresChargement(); } catch (e) {}

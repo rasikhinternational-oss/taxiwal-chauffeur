@@ -55,6 +55,9 @@
   }
   // ---- Mémoire adresse -> coordonnées (choisies dans les suggestions) ----
   const vus = {};
+  // v97 : adresses avec position GPS gardées sur le téléphone (« Ma position » marche aussi sans réseau)
+  const CLE_POINTS = "taxiwal_points_adresses";
+  let points = []; try { points = JSON.parse(localStorage.getItem(CLE_POINTS) || "[]"); } catch (e) { points = []; }
   function libelle(p) {
     try { if (typeof window.libelleAdresse === "function") return window.libelleAdresse(p); } catch (e) {}
     try { if (typeof libelleAdresse === "function") return libelleAdresse(p); } catch (e) {} // eslint-disable-line
@@ -78,7 +81,9 @@
     const sb = client();
     if (sb) sb.rpc("geo_memoriser", { p_adresse: String(adresse).trim(), p_lat: v.lat, p_lon: v.lon, p_pays: v.pays || null }).then(() => {}, () => {});
   }
-  function memoriserPoint(adresse, lat, lon) { if (adresse && lat != null) { vus[norm(adresse)] = { lat, lon, pays: "" }; memoriser(adresse); } }
+  function memoriserPoint(adresse, lat, lon) { if (adresse && lat != null) { vus[norm(adresse)] = { lat, lon, pays: "" }; memoriser(adresse);
+    try { points = points.filter(x => x.t !== adresse); points.unshift({ t: adresse, lat: +lat, lon: +lon }); points = points.slice(0, 400); localStorage.setItem(CLE_POINTS, JSON.stringify(points)); } catch (e) {} } }
+  function adresseConnueProche(lat, lon, max) { let best = null, d0 = max || 150; for (const x of points) { const d = distanceM(lat, lon, x.lat, x.lon); if (d < d0) { d0 = d; best = x.t; } } return best; }
   document.addEventListener("change", e => { const t = e.target; if (t && t.tagName === "INPUT" && t.value) memoriser(t.value); }, true);
   document.addEventListener("focusout", e => { const t = e.target; if (t && t.tagName === "INPUT" && t.value) setTimeout(() => memoriser(t.value), 400); }, true);
 
@@ -232,7 +237,7 @@
     if (fix.accuracy > 100) avertir(`⚠️ Position approximative (± ${Math.round(fix.accuracy)} m). Vérifie l'adresse avant de valider.`);
     return { texte: r.texte, cp: r.cp, lat: fix.lat, lon: fix.lon, accuracy: fix.accuracy };
   }
-  window.TWGeo = { MONS, BBOX, trier, estEtrangerExplicite, coords, coordsCourse, lienNav, avecPays, positionPrecise, adresseDepuisPosition, choisirInverse, maPosition, memoriser, memoriserPoint, distanceM, avertir, _vus: vus };
+  window.TWGeo = { MONS, BBOX, trier, estEtrangerExplicite, coords, coordsCourse, lienNav, avecPays, positionPrecise, adresseDepuisPosition, choisirInverse, maPosition, memoriser, memoriserPoint, adresseConnueProche, distanceM, avertir, _vus: vus };
 })();
 </script>
 <script>
@@ -1678,6 +1683,19 @@ input:not([type=checkbox]):not([type=radio]):not([type=file]), select{ min-heigh
 #liste-lignes{ display:flex; flex-direction:column-reverse; }
 .ligne-course.ligne-fermee{ padding:6px 10px !important; margin-bottom:5px !important; font-size:.9rem; }
 </style>
+<style>/* v97 : type de course compact (3 par ligne) + barre du haut qui tient sur l'écran */
+.grille-type{ grid-template-columns:repeat(3, minmax(0,1fr)) !important; gap:5px !important; }
+.grille-type .puce{ min-height:40px !important; padding:4px 2px !important; font-size:.85rem !important; border-radius:10px !important; }
+.grille-type .puce.bouton-autre{ grid-column:auto !important; }
+#fdr-barre{ gap:6px !important; padding-left:8px !important; padding-right:8px !important; }
+#fdr-accueil{ padding:0 10px !important; font-size:.9rem !important; }
+#fdr-barre #fdr-dispo{ padding:8px 10px !important; font-size:.85rem !important; }
+#fdr-barre img{ display:none !important; }
+</style>
+<style>.sous-plateforme{ display:grid; grid-template-columns:1fr 1fr; gap:6px; margin:2px 0 8px; padding:8px; border-radius:12px; background:#fff4e0; border:2px solid #e8a200; }
+.sous-plateforme .puce{ min-height:46px; font-weight:800; }
+.grille-type .puce-raccourci-plateforme{ font-weight:800; }
+</style>
 </head>
 <body>
 
@@ -2792,17 +2810,29 @@ function creerBoutonPosition(input) {
     if (!navigator.geolocation) { alert("La localisation n'est pas disponible sur ce téléphone."); return; }
     b.disabled = true; b.textContent = "📍 Recherche de ta position…";
     const finir = () => { b.disabled = false; b.textContent = "📍 Ma position actuelle"; };
-    TWGeo.maPosition().then((r) => {
+    // v97 : plus rapide (8 s max, précision 80 m suffit) et ne bloque JAMAIS le chauffeur :
+    // sans réseau ou sans adresse trouvée → adresse déjà connue la plus proche, sinon la position GPS (à compléter).
+    let fix = null;
+    TWGeo.positionPrecise({ maxMs: 8000, cible: 80 }).then(async (f) => {
+      fix = f;
+      let r = null;
+      try { if (navigator.onLine !== false) r = await Promise.race([TWGeo.adresseDepuisPosition(f.lat, f.lon), new Promise(ok => setTimeout(() => ok(null), 6000))]); } catch (e) { r = null; }
+      if (r && r.texte) { TWGeo.memoriserPoint(r.texte, f.lat, f.lon); return { texte: r.texte }; }
+      // adresse déjà utilisée sur ce téléphone à moins de 150 m ?
+      let proche = null; try { proche = TWGeo.adresseConnueProche(f.lat, f.lon, 150); } catch (e) {}
+      if (proche) return { texte: proche, approx: true };
+      return { texte: "📍 GPS " + f.lat.toFixed(5) + ", " + f.lon.toFixed(5) + " (adresse à compléter)", gps: true };
+    }).then((r) => {
       input.value = r.texte;
-      TWGeo.memoriserPoint(r.texte, r.lat, r.lon);
       input.dispatchEvent(new Event("change"));
       finir();
+      if (r.gps) TWGeo.avertir("📴 Pas d'adresse trouvée (réseau ?). La position GPS est notée : tu peux compléter l'adresse plus tard.");
+      else if (r.approx) TWGeo.avertir("📍 Adresse proche déjà connue mise : vérifie-la.");
     }, (err) => {
       finir();
       alert(err && err.code === 1
         ? "Accès à la position refusé. Autorise la localisation pour Taxi Wal dans les réglages du téléphone."
-        : err && err.code === 4 ? "Adresse introuvable pour cette position. Tape-la à la main."
-        : "Position introuvable ou trop imprécise (GPS faible). Réessaie dehors ou tape l'adresse.");
+        : "GPS trop faible pour l'instant. Tape l'adresse (les suggestions marchent aussi avec les adresses déjà utilisées).");
     });
   });
   return b;
@@ -6501,11 +6531,11 @@ function construireLigneHtml(ligne, numeroAffiche) {
     const zone = document.createElement("div");
     zone.className = "grille-paiement";
     const BOUTONS = [
-      { cle: "cash", texte: "💵 Cash" }, { cle: "carte", texte: "💳 Carte" }, { cle: "qr", texte: "📱 Bancontact / QR" },
-      // Uber / Bolt groupés (2×2) : Uber cash, Uber en ligne, Bolt cash, Bolt en ligne
-      { cle: "uber_cash", texte: "🚕💵 Uber cash" }, { cle: "uber", texte: "🚕 Uber (app)" },
-      { cle: "bolt_cash", texte: "🟢💵 Bolt cash" }, { cle: "bolt", texte: "🟢 Bolt en ligne" },
-      { cle: "facture", texte: "🧾 Facture" },
+      // v97 : ordre = les plus utilisés d'abord (carte, cash, Uber, facture, QR…)
+      { cle: "carte", texte: "💳 Carte" }, { cle: "cash", texte: "💵 Cash" }, { cle: "facture", texte: "🧾 Facture" },
+      { cle: "uber", texte: "🚕 Uber (app)" }, { cle: "uber_cash", texte: "🚕💵 Uber cash" },
+      { cle: "bolt", texte: "🟢 Bolt en ligne" }, { cle: "bolt_cash", texte: "🟢💵 Bolt cash" },
+      { cle: "qr", texte: "📱 Bancontact / QR" },
       { cle: "facture_assurance", texte: "🛡️ Facture assurance" }, { cle: "cheque_social", texte: "🎫 Chèque social" }, { cle: "annulee", texte: "❌ Annulée / absent" },
       { cle: "autre", texte: "✏️ Autre…" }
     ];
@@ -6635,11 +6665,61 @@ function construireLigneHtml(ligne, numeroAffiche) {
   // Uber se choisit seulement par la grille de paiement : une course Uber (ou relais) garde son type, sans bouton coloré.
   const TYPES_SYSTEME = ["uber", "bolt", "relais", "relais_fin"];
   creerGrilleSelect("type_course", "grille-type", [
-    { cle: "normale", texte: "🚖 Normale (taximètre)" }, { cle: "forfait", texte: "💶 Forfait" },
-    { cle: "navette_aeroport", texte: "✈️ Navette aéroport" }, { cle: "a_l_heure", texte: "⏱️ À l'heure (mise à disposition)" },
-    { cle: "medical", texte: "🏥 Transport médical / hôpital" }, { cle: "scolaire", texte: "🏫 Transport scolaire" },
-    { cle: "prive", texte: "🚗 Trajet privé" }, { cle: "garage", texte: "🔧 Garage" }
+    { cle: "normale", texte: "🚖 Normale" }, { cle: "forfait", texte: "💶 Forfait" },
+    { cle: "navette_aeroport", texte: "✈️ Aéroport" }, { cle: "a_l_heure", texte: "⏱️ À l'heure" },
+    { cle: "medical", texte: "🏥 Médical" }, { cle: "scolaire", texte: "🏫 Scolaire" },
+    { cle: "prive", texte: "🚗 Privé" }, { cle: "garage", texte: "🔧 Garage" },
+    { cle: "Assurances", texte: "🛡️ Assurance" }, { cle: "Taxi vert", texte: "🟩 Taxi vert" }
   ], "__ecrire__", "✏️ Autre…", null, TYPES_SYSTEME);
+  // v97 : « Type de course » = les 4 plus utilisés (Normale, Forfait, Uber, Bolt) ; le reste derrière « ➕ Autres ».
+  //       Uber/Bolt : juste en dessous, « 📱 Payé dans l'app » ou « 💵 Payé en cash » (même enregistrement qu'avant).
+  (function () {
+    const wt = wrapsParChamp["type_course"], wp = wrapsParChamp["mode_paiement"];
+    if (!wt || !wp) return;
+    let autresOuverts = false;
+    const sous = document.createElement("div");
+    sous.className = "sous-plateforme";
+    const payer = function (cle) { const c = wp.querySelector('.grille-paiement [data-mode="' + cle + '"]'); if (c) c.click(); };
+    const poser = function () {
+      const z = wt.querySelector(".grille-type"); if (!z) return;
+      z.querySelectorAll(".puce-raccourci-plateforme,.puce-autres-types").forEach(function (e) { e.remove(); });
+      const m = String(ligne.mode_paiement || ""), off = !!(wt.querySelector("select") || {}).disabled;
+      const plat = /^uber/.test(m) ? "uber" : /^bolt/.test(m) ? "bolt" : "";
+      const ref = z.children[2] || null;   // après Normale et Forfait
+      [["uber", "🚕 Uber"], ["bolt", "🟢 Bolt"]].forEach(function (x) {
+        const b = creerPuce(x[1], plat === x[0], off, function () { if (plat !== x[0]) payer(x[0]); });
+        b.classList.add("puce-raccourci-plateforme");
+        z.insertBefore(b, ref);
+      });
+      // les types rares : cachés tant qu'on n'ouvre pas « Autres » (sauf celui qui est choisi)
+      const tous = [...z.children];
+      let caches = 0;
+      tous.forEach(function (b, k) {
+        const rare = k >= 4 && !b.classList.contains("puce-autres-types");
+        const choisi = b.classList.contains("active") || b.classList.contains("choisie") || b.getAttribute("aria-pressed") === "true";
+        const cacher = rare && !autresOuverts && !choisi;
+        b.style.display = cacher ? "none" : "";
+        if (cacher) caches++;
+      });
+      if (caches || autresOuverts) {
+        const t = creerPuce(autresOuverts ? "▲ Moins" : "➕ Autres types", false, off, function () { autresOuverts = !autresOuverts; poser(); });
+        t.classList.add("puce-autres-types");
+        z.appendChild(t);
+      }
+      // sous-choix Uber / Bolt
+      if (plat && !off) {
+        const nom = plat === "uber" ? "Uber" : "Bolt";
+        sous.innerHTML = "";
+        [[plat, "📱 " + nom + " payé dans l'app"], [plat + "_cash", "💵 " + nom + " payé en cash"]].forEach(function (x) {
+          const b = creerPuce(x[1], m === x[0], off, function () { payer(x[0]); });
+          sous.appendChild(b);
+        });
+        if (!sous.isConnected) z.insertAdjacentElement("afterend", sous);
+        sous.style.display = "";
+      } else sous.style.display = "none";
+    };
+    poser(); pucesARafraichir.push(poser);
+  })();
   (function () {
     const z = wrapsParChamp["type_course"].querySelector(".grille-type");
     const mention = document.createElement("div");
@@ -8550,6 +8630,9 @@ function twBanniere(texte, bouton, action, duree) {
    Chaque bouton touche le bouton EXISTANT de la ligne (même enregistrement, mêmes règles de compta) :
    Normale / Forfait → grille « Type de course » ; Assurance → « 🛡️ Facture assurance » ; Uber → « 🚕 Uber (app) » ; Bolt → « 🟢 Bolt en ligne ». */
 (function(){try{
+  // v98 : désactivé — « Type de course » (v97 : Normale · Forfait · Uber · Bolt · Autres) le montre déjà : pas deux fois la même chose,
+  // et plus de minuterie toutes les 0,7 s sur toutes les cartes.
+  if(document.getElementById("btn-ajouter-ligne")) return;
   function typeDe(l){
     if(!l) return "normale";
     if(l.mode_paiement==="uber"||l.mode_paiement==="uber_cash"||l.type_course==="uber") return "uber";
@@ -8694,7 +8777,7 @@ function twBanniere(texte, bouton, action, duree) {
 
   async function verifierArgent(carte, id) {
     var mode = val(carte, "mode_paiement") || "", type = val(carte, "type_course") || "";
-    if (/uber|bolt|facture|prive/.test(mode + " " + type) || type === "forfait" || val(carte, "motif_forfait")) return;
+    if (/uber|bolt|facture|prive|annulee|garage/.test(mode + " " + type) || type === "forfait" || val(carte, "motif_forfait")) return;
     var prix = num(val(carte, "prix_taximetre")), recu = num(val(carte, "sommes_percues"));
     if (prix !== null && prix > 250 && type !== "forfait") {
       var kp = id + "|prix|" + prix;
@@ -8802,7 +8885,7 @@ function twBanniere(texte, bouton, action, duree) {
     b.addEventListener("click",function(){ var on=(TWDispo.etat()||{}).statut==="disponible"; TWDispo.definir(on?"occupe":"disponible","manuel"); maj(); });
     var img=barre.querySelector("img"); barre.insertBefore(b,img||null);
     if(img) img.style.width="34px";
-    maj(); setInterval(maj,3000);
+    maj(); document.addEventListener("tw-dispo",maj);   // v98 : mis à jour à chaque changement (plus de minuterie)
     try{ TWDispo.lire().then(maj); }catch(e){}
   }
   if(document.readyState==="loading") document.addEventListener("DOMContentLoaded",poser); else poser();

@@ -3173,18 +3173,20 @@ function demarrerAdmin() {
   chargerChauffeurs();
   chargerCarnet();
   chargerCoursesAdmin();
-  setInterval(() => chargerCoursesAdmin(true), 20000);
+  setInterval(() => { if (!document.hidden) chargerCoursesAdmin(true); }, 20000);
+  // Retour sur l'onglet après une pause : une seule actualisation immédiate
+  document.addEventListener("visibilitychange", () => { if (!document.hidden) { try { chargerCoursesAdmin(true); } catch (e) {} } });
   try { demarrerFacturesAdmin(); } catch (e) { console.warn("factures :", e); }
   try { demarrerChatAdmin(); } catch (e) { console.warn("chat :", e); }
   setInterval(() => {
-    if (document.getElementById("section-caisse").classList.contains("visible")) rafraichirQuandLibre("caisse", chargerCaisse);
+    if (!document.hidden && document.getElementById("section-caisse").classList.contains("visible")) rafraichirQuandLibre("caisse", chargerCaisse);
   }, 20000);
   surveillerImpressionsFeuilles();
-  setInterval(surveillerImpressionsFeuilles, 20000);
-  setInterval(() => rafraichirFeuillesSiPossible(), 15000);
+  setInterval(() => { if (!document.hidden) surveillerImpressionsFeuilles(); }, 20000);
+  setInterval(() => { if (!document.hidden) rafraichirFeuillesSiPossible(); }, 15000);
   activerTempsReelAdmin();
   chargerDemandesChauffeurs();
-  setInterval(() => rafraichirQuandLibre("demandes-chauffeurs", chargerDemandesChauffeurs), 30000);
+  setInterval(() => { if (!document.hidden) rafraichirQuandLibre("demandes-chauffeurs", chargerDemandesChauffeurs); }, 30000);
 }
 
 // ================== GARDE ANTI-RAFRAÎCHISSEMENT ==================
@@ -3440,11 +3442,14 @@ document.getElementById("btn-email-admin").addEventListener("click", async () =>
   const { data: actif } = await supabase.rpc("email_envoi_actif");
   const cle = prompt("E-mails Taxi Wal en français (code de connexion des clients + e-mails aux chauffeurs) via Brevo.\n\nÉtat actuel : " +
     (actif ? "✅ ACTIF" : "❌ PAS ACTIVÉ (les clients reçoivent l'e-mail anglais de secours)") +
-    "\n\nColle ta clé API Brevo (commence par xkeysib-).\nLaisse vide et valide pour désactiver.");
+    "\n\nColle ta NOUVELLE clé API Brevo (commence par xkeysib-) pour la remplacer.\nLaisse vide ou touche Annuler : la clé actuelle est GARDÉE, rien ne change.");
   if (cle === null) return;
-  const { error } = await supabase.rpc("admin_definir_cle_email", { p_cle: cle });
-  if (error) { alert("Erreur : " + error.message); return; }
-  alert(cle.trim() ? "✅ Clé enregistrée. Les clients reçoivent maintenant « Ton code Taxi Wal » en français." : "Envoi d'e-mails désactivé.");
+  const k = cle.trim();
+  if (!k) { alert("Aucune clé collée : rien n'a été changé, la clé actuelle est gardée."); return; }
+  if (!/^xkeysib-/.test(k)) { alert("Clé Brevo invalide : elle doit commencer par xkeysib- (Brevo → SMTP & API → Clés API). Rien n'a été changé."); return; }
+  const { error } = await supabase.rpc("admin_definir_cle_email", { p_cle: k });
+  if (error) { alert("Erreur : " + error.message + "\nLa clé actuelle est gardée."); return; }
+  alert("✅ Clé enregistrée. Les clients reçoivent maintenant « Ton code Taxi Wal » en français.");
 });
 async function lireErreurFonction(err) {
   try { const j = await err.context.json(); if (j && j.erreur) return j.erreur; } catch (e) {}
@@ -9165,7 +9170,7 @@ async function verifierLocalisationsCoupees() {
   } catch (e) { /* pas bloquant */ }
 }
 setTimeout(verifierLocalisationsCoupees, 8000);
-setInterval(verifierLocalisationsCoupees, 60000);
+setInterval(() => { if (!document.hidden) verifierLocalisationsCoupees(); }, 60000);
 
 // ================== TRAJET COMPLET D'UNE JOURNÉE (table trajets_gps) ==================
 let coucheTrajetJour = null;
@@ -9492,14 +9497,15 @@ function centrerSurChauffeurs(meme) {
 async function chargerCarteInterne() {
   const { data: positionsBrutes, error } = await supabase
     .from("positions_chauffeurs")
-    .select("*, profils:chauffeur_id(nom, role, telephone)");
+    .select("*, profils:chauffeur_id(nom, role, telephone, actif)");
   if (error) { console.error(error); return; }
   await chargerEmailsChauffeurs();
   // 📡 v73 : traceur de la voiture du chauffeur = source prioritaire (avant la liste ET la carte : même source partout)
   try { await cpAppliquerTraceurs(positionsBrutes); } catch (e) { console.warn("traceurs", e); }
   // seulement les chauffeurs / sous-traitants, et pas les positions de plus de 24 h
   const positions = (positionsBrutes || []).filter(p =>
-    p.profils?.role !== "admin" && p.updated_at && Date.now() - new Date(p.updated_at).getTime() < 24 * 3600e3);
+    p.profils && p.profils.role !== "admin" && p.profils.actif !== false   // ni admin, ni ex-chauffeur désactivé
+    && p.updated_at && Date.now() - new Date(p.updated_at).getTime() < 24 * 3600e3);
   // 🔒 Chauffeurs en mode privé : jamais de marqueur, d'adresse ni de route sur la carte
   const positionsVisibles = positions.filter(p => !p.mode_prive);
   Object.keys(marqueurs).forEach(id => {
@@ -9529,7 +9535,7 @@ async function chargerCarteInterne() {
     const nom = p.profils?.nom || "Chauffeur";
     const courseActive = coursesParChauffeur[p.chauffeur_id];
     const maj = document.getElementById(`cc-maj-${p.chauffeur_id}`);
-    if (maj && p.updated_at) maj.textContent = "· position " + ageMiseAJour(p.updated_at);
+    if (maj && p.updated_at) maj.textContent = "· position " + ageMiseAJour(p.updated_at) + (p.source_position === "traceur" ? " · 📡 traceur" : " · 📱 téléphone");
 
     let couleur = "gray";
     let popup = `<b>${esc(nom)}</b><br>Hors service`;
@@ -9599,9 +9605,7 @@ async function chargerCarteInterne() {
   cpDessinerPlan().then(() => cpDessinerTraces()).catch(e => console.warn("plan", e));
 }
 
-setInterval(() => {
-  if (document.getElementById("section-carte").classList.contains("visible") && document.visibilityState === "visible") chargerCarte();
-}, 15000);
+// (minuterie de la carte : une seule, créée à l'ouverture de la carte — l'ancien doublon toutes les 15 s est retiré)
 
 async function chargerCaisse() {
   const conteneur = document.getElementById("liste-caisse");
@@ -9635,8 +9639,9 @@ async function chargerCaisse() {
     feuillesParChauffeur[f.chauffeur_id].push(f);
   });
 
-  const debutJour = dateChoisie + "T00:00:00";
-  const finJour = dateChoisie + "T23:59:59";
+  // Bornes en heure belge converties en UTC (sinon les courses entre minuit et 1-2 h étaient comptées le mauvais jour)
+  const debutJour = new Date(dateChoisie + "T00:00:00").toISOString();
+  const finJour = new Date(new Date(dateChoisie + "T00:00:00").getTime() + 24 * 3600e3 - 1000).toISOString();
   const { data: courses } = await supabase
     .from("courses")
     .select("chauffeur_id, prix, pourboire, mode_paiement, statut, date_heure")
@@ -11807,7 +11812,8 @@ function cpPopupExtra(p) {
   return tw95BlocHtml(i.p, i) + cpDirectHtml(i) + `<div style="margin-top:6px; border-top:1px solid #eee; padding-top:6px; font-size:.82rem;">
     <span style="display:inline-block; background:${CP_ETATS[i.etat].fond}; color:#fff; border-radius:999px; padding:1px 8px; font-weight:700;">${CP_ETATS[i.etat].lib}</span><br>
     ${i.vehicule ? "🚗 " + esc(i.vehicule) + "<br>" : ""}
-    🚗 Vitesse : <b>${p.vitesse_kmh != null ? Math.round(p.vitesse_kmh) + " km/h" : "—"}</b><br>🕐 Position reçue : ${esc(ageMiseAJour(p.updated_at))}${i.source === "traceur" ? " · 📡 traceur" : ""}<br>
+    🚗 Vitesse : <b>${p.vitesse_kmh != null ? Math.round(p.vitesse_kmh) + " km/h" : "—"}</b><br>🕐 Position reçue : <b>${esc(ageMiseAJour(p.updated_at))}</b> · ${i.source === "traceur" ? "📡 traceur de la voiture" : "📱 téléphone"}<br>
+    ${(() => { const dir = cpDirection(p.cap); if (!dir || !(p.vitesse_kmh >= 8)) return ""; const v = cpVilleDevant(p.latitude, p.longitude, p.cap); return "🧭 Direction : <b>" + dir + "</b>" + (v ? " · vers <b>" + esc(v.nom) + "</b>" : "") + "<br>"; })()}
     ${i.courant ? `<b>Course ${h(i.courant.date_heure)}</b> · ${esc(cpPrenom(i.courant.client_nom))}<br>🟢 ${esc(cpCourt(i.courant.adresse_depart) || "?")}<br>🏁 ${esc(cpCourt(i.courant.adresse_arrivee) || "?")}<br>` : ""}
     ${i.rue ? `<b>Course de rue</b> depuis ${h(i.rue.tEmb)}${i.rue.embarquement_lieu ? " · de " + esc(cpCourt(i.rue.embarquement_lieu)) : ""}<br>🏁 ${i.rue.debarquement_lieu ? esc(cpCourt(i.rue.debarquement_lieu)) : "❓ Destination non notée"}<br>` : ""}
     <button type="button" onclick="cpActualiser(this)" style="width:auto; margin:4px 0; padding:4px 10px; font-size:.78rem; border-radius:8px;">🔄 Actualiser</button><br>
@@ -15951,7 +15957,8 @@ async function chargerTraceursCarte() {
   coucheTraceurs.clearLayers();
   const proprios = (window.cpTraceurs && window.cpTraceurs.proprietaire) || {};
   // v78 : traceur déjà affiché comme position d'un chauffeur → pas de 2e étiquette « voiture » par-dessus
-  data.filter(t => t.lat != null && t.lon != null && !(t.vehicule_id && proprios[t.vehicule_id] && window.cpInfos && window.cpInfos[proprios[t.vehicule_id]])).forEach(t => {
+  // positions de plus de 24 h : boîtier débranché ou voiture au garage → pas sur la carte
+  data.filter(t => t.lat != null && t.lon != null && t.position_at && Date.now() - new Date(t.position_at).getTime() < 24 * 3600e3 && !(t.vehicule_id && proprios[t.vehicule_id] && window.cpInfos && window.cpInfos[proprios[t.vehicule_id]])).forEach(t => {
     const prive = /^RASIKH01$/i.test(String(t.nom || "").trim());   // voiture privée : seulement le nom du boîtier
     const enPrive = !!(t.vehicule_id && window.cpPrives && window.cpPrives.vehicules.has(t.vehicule_id));
     const nom = prive ? t.nom : enPrive ? "🔒 privé" : ((t.vehicule && t.vehicule.nom) || t.nom || ("Traceur " + t.unit_id));
@@ -15959,7 +15966,7 @@ async function chargerTraceursCarte() {
     const icone = L.divIcon({ className: "", iconSize: null,
       html: `<div style="display:inline-flex;align-items:center;gap:4px;white-space:nowrap;background:${roule ? "#1f8a4c" : "#333"};color:#fff;padding:3px 8px;border-radius:12px;font-size:.75rem;font-weight:700;box-shadow:0 2px 6px rgba(0,0,0,.35);transform:translate(-50%,-50%);">🚗 ${esc(nom)}</div>` });
     L.marker([t.lat, t.lon], { icon: icone, zIndexOffset: 500 })
-      .bindPopup(`<b>🚗 ${esc(nom)}</b><br>Traceur : ${esc(t.nom || "")}<br>Vitesse : ${t.vitesse ?? 0} km/h<br>Position : ${ilYaTraceur(t.position_at)}`)
+      .bindPopup(`<b>🚗 ${esc(nom)}</b><br>Traceur : ${esc(t.nom || "")}<br>Vitesse : ${t.vitesse ?? 0} km/h${roule && cpDirection(t.cap) ? "<br>🧭 Direction : " + cpDirection(t.cap) + (() => { const v = cpVilleDevant(Number(t.lat), Number(t.lon), Number(t.cap)); return v ? " · vers " + esc(v.nom) : ""; })() : ""}<br>Position : ${ilYaTraceur(t.position_at)} · 📡 traceur`)
       .addTo(coucheTraceurs);
   });
 }
@@ -17992,7 +17999,7 @@ function ouvrirOngletAdmin(onglet) {
     majBoutonCapturesUber();
   });
   supabase.auth.getSession().then(() => majBoutonCapturesUber()).catch(() => {});
-  setInterval(majBoutonCapturesUber, 120000);
+  setInterval(() => { if (!document.hidden) majBoutonCapturesUber(); }, 120000);
   document.addEventListener("visibilitychange", () => { if (!document.hidden) majBoutonCapturesUber(); });
   // Lien direct : admin.html?onglet=controle-uber (clic sur une notification)
   try {

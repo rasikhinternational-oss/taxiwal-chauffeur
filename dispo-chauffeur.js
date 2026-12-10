@@ -127,8 +127,8 @@
   function cacher() { if (boite) { try { boite.remove(); } catch (e) {} boite = null; } }
   // v97 : pendant que le chauffeur remplit encore la course (pas clôturée) ou répond à une autre question,
   // on ne pose PAS « Et maintenant ? » : il arrivera une seule fois, juste après la clôture.
-  function plusTard() {
-    try { if (typeof window.TWFinCoursePlusTard === "function" && window.TWFinCoursePlusTard()) return true; } catch (e) {}
+  function plusTard(dialoguesSeulement) {
+    try { if (!dialoguesSeulement && typeof window.TWFinCoursePlusTard === "function" && window.TWFinCoursePlusTard()) return true; } catch (e) {}
     return !!document.querySelector(".modale-confirmer-dans-page, .tw-aide-dlg");
   }
   function verifierQuestion() {
@@ -264,7 +264,11 @@
     opts = opts || {};
     if (etat.prive) return false;          // 🔒 trajet privé : on ne demande rien
     if (fin) return true;
-    if (plusTard()) { if (!opts._essai || opts._essai < 40) setTimeout(function () { finCourse(Object.assign({}, opts, { _essai: (opts._essai || 0) + 1 })); }, 1500); return false; }
+    if (!opts._t0) opts = Object.assign({}, opts, { _t0: Date.now() });
+    else if (finFermeA >= opts._t0) return false;   // v98 : déjà posée et répondue entre-temps → pas une 2e fois
+    // v98 : après ~1 min d'attente, une autre course restée ouverte ne bloque plus la question (sinon elle était perdue) ;
+    //       une fenêtre encore ouverte (question d'aide à la saisie…) la fait toujours attendre.
+    if (plusTard((opts._essai || 0) >= 40)) { if ((opts._essai || 0) < 400) setTimeout(function () { finCourse(Object.assign({}, opts, { _essai: (opts._essai || 0) + 1 })); }, 1500); return false; }
     if (!document.body) return false;
     cacher(); css(); cssFin();
     var el = document.createElement("div"); el.id = "tw-fin"; el.setAttribute("role", "dialog"); el.setAttribute("aria-modal", "true"); el.setAttribute("aria-label", "Et maintenant ?");
