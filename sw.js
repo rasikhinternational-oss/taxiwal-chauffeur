@@ -7,7 +7,7 @@
 // n'est utilisée que s'il n'y a pas de réseau. Une mise à jour sur GitHub arrive donc tout de suite.
 // Les données (Supabase) ne passent JAMAIS par ce cache : c'est la page qui les gère.
 // Changer VERSION à chaque modification de ce fichier (les anciennes copies sont effacées).
-const VERSION = "taxiwal-v100";
+const VERSION = "taxiwal-v101";
 const ATTENTE_RESEAU_PAGE_MS = 900; // v73 : page / script : au-delà de 0,9 s, la copie du téléphone est affichée (mise à jour en arrière-plan)
 const CACHE_PAGES = VERSION + "-pages";
 const CACHE_FICHIERS = VERSION + "-fichiers";

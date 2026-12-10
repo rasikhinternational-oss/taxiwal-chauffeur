@@ -13,7 +13,7 @@
 
   var SUR_FEUILLE = /feuille-de-route/i.test(location.pathname || "");
   var POLL_MS = 20000;
-  var CHAMPS = "id, date_heure, adresse_depart, adresse_arrivee, client_nom, passagers, prix, mode_tarification, notes, statut, accepte_chauffeur, chauffeur_id";
+  var CHAMPS = "id, date_heure, adresse_depart, adresse_arrivee, client_nom, passagers, prix, mode_tarification, notes, statut, accepte_chauffeur, chauffeur_id, depart_lat, depart_lon, arrivee_lat, arrivee_lon, distance_km";
   var uid = null, canal = null, enCours = false;
   var enAttente = [];          // courses à accepter
   var acceptees = [];          // courses acceptées pas encore démarrées
@@ -191,9 +191,20 @@
         (prix ? "<div>💶 <b>Prix :</b> " + prix + "</div>" : "") +
         (c.notes ? "<div style='margin-top:6px; color:#f5c518;'>⚠️ <b>Remarque :</b> " + esc(c.notes) + "</div>" : "") +
       "</div>";
+    // v100 : km du chauffeur au client + km du trajet (comme Bolt), lus à voix haute
+    var trajetKm = kmCourse(c);
+    lignes += "<div id='ca-km' style='margin-top:12px; font-size:1.35rem; font-weight:900; color:#7fd1ff;'>"
+      + (trajetKm ? "🛣️ Trajet ≈ " + trajetKm + " km" : "") + "</div>";
     var zone = document.createElement("div");
     zone.style.cssText = "max-width:520px; margin:0 auto;";
     zone.innerHTML = lignes;
+    if (mode === "accepter") {
+      distanceVersClient(c).then(function (dk) {
+        var el = zone.querySelector("#ca-km");
+        if (el) el.innerHTML = (dk != null ? "🚗 Client à " + dk + " km de toi" : "") + (dk != null && trajetKm ? "<br>" : "") + (trajetKm ? "🛣️ Trajet ≈ " + trajetKm + " km" : "");
+        annoncerVoix(c, q, dk, trajetKm);
+      });
+    }
     var msg = document.createElement("div");
     msg.style.cssText = "margin-top:10px; min-height:1.2em; font-weight:700; color:#ff8a8a;";
 
@@ -211,6 +222,19 @@
         }).catch(function (err) { log("accepter", err); bA.disabled = false; bA.textContent = "✅ ACCEPTER LA COURSE"; });
       });
       zone.appendChild(bA);
+      var bR = bouton("❌ REFUSER", "#8a1c1c", "1.3rem");
+      bR.addEventListener("click", function (e) {
+        try { e.stopPropagation(); } catch (_) {}
+        choisirMotifRefus(zone, function (motif) {
+          bR.disabled = true; bR.textContent = "⏳ …";
+          refuser(c, motif).then(function (ok) {
+            if (!ok) { bR.disabled = false; bR.textContent = "❌ REFUSER"; msg.textContent = "Refus impossible : réessaie (vérifie ta connexion)."; return; }
+            enAttente = enAttente.filter(function (x) { return x.id !== c.id; });
+            fermerOverlay(); suiteOverlay();
+          });
+        });
+      });
+      zone.appendChild(bR);
       var lm = lien("Masquer 2 minutes");
       lm.addEventListener("click", function () { masqueJusqua = Date.now() + 120000; fermerOverlay(); });
       zone.appendChild(msg); zone.appendChild(lm);
@@ -242,6 +266,72 @@
   }
 
   // ---------- Actions (même logique que chauffeur.html) ----------
+  // ---------- v100 : distances, voix, refus ----------
+  function kmEntre(a1, o1, a2, o2) {
+    var r = Math.PI / 180, dA = (a2 - a1) * r, dO = (o2 - o1) * r;
+    var x = Math.sin(dA / 2) * Math.sin(dA / 2) + Math.cos(a1 * r) * Math.cos(a2 * r) * Math.sin(dO / 2) * Math.sin(dO / 2);
+    return 6371 * 2 * Math.atan2(Math.sqrt(x), Math.sqrt(1 - x));
+  }
+  function arrondiKm(k) { return k < 10 ? Math.round(k * 10) / 10 : Math.round(k); }
+  function kmCourse(c) {
+    var d = Number(c.distance_km);
+    if (d > 0) return arrondiKm(d);
+    if (c.depart_lat != null && c.arrivee_lat != null) return arrondiKm(kmEntre(+c.depart_lat, +c.depart_lon, +c.arrivee_lat, +c.arrivee_lon) * 1.3);
+    return null;
+  }
+  function distanceVersClient(c) {
+    return new Promise(function (ok) {
+      if (c.depart_lat == null || !navigator.geolocation) return ok(null);
+      var fini = false, t = setTimeout(function () { if (!fini) { fini = true; ok(null); } }, 5000);
+      try {
+        navigator.geolocation.getCurrentPosition(function (p) {
+          if (fini) return; fini = true; clearTimeout(t);
+          ok(arrondiKm(kmEntre(p.coords.latitude, p.coords.longitude, +c.depart_lat, +c.depart_lon) * 1.3));
+        }, function () { if (!fini) { fini = true; clearTimeout(t); ok(null); } }, { enableHighAccuracy: false, maximumAge: 120000, timeout: 4500 });
+      } catch (e) { fini = true; clearTimeout(t); ok(null); }
+    });
+  }
+  function nombreParle(n) { return String(n).replace(".", ","); }
+  function annoncerVoix(c, q, dk, tk) {
+    try {
+      if (!window.speechSynthesis || localStorage.getItem("taxiwal_voix_off") === "1") return;
+      var t = "Nouvelle course. " + (q && q.mention ? q.mention.replace(/·/g, ",").toLowerCase() + ". " : "")
+        + "Départ : " + (c.adresse_depart || "inconnu") + ". Destination : " + (c.adresse_arrivee || "inconnue") + ". "
+        + (dk != null ? "Le client est à " + nombreParle(dk) + " kilomètres. " : "")
+        + (tk ? "Trajet d'environ " + nombreParle(tk) + " kilomètres." : "");
+      var u = new SpeechSynthesisUtterance(t);
+      u.lang = "fr-FR"; u.rate = 1;
+      var voix = (speechSynthesis.getVoices() || []).filter(function (v) { return /^fr/i.test(v.lang); });
+      if (voix.length) u.voice = voix.find(function (v) { return /fr-BE/i.test(v.lang); }) || voix[0];
+      speechSynthesis.cancel();
+      setTimeout(function () { try { speechSynthesis.speak(u); } catch (e) {} }, 1800);   // après la sonnerie
+    } catch (e) { log("voix", e); }
+  }
+  function choisirMotifRefus(zone, suite) {
+    var anc = zone.querySelector(".ca-motifs"); if (anc) { anc.remove(); return; }
+    var box = document.createElement("div"); box.className = "ca-motifs";
+    box.style.cssText = "margin-top:12px; background:#1d1d1d; border-radius:14px; padding:12px;";
+    box.innerHTML = "<div style='font-weight:800; margin-bottom:6px;'>Pourquoi tu refuses ?</div>";
+    ["Trop loin", "Je suis déjà sur une course", "Fin de service / pause", "Voiture pas disponible", "Autre raison…"].forEach(function (m) {
+      var b = bouton(m, "#333", "1.05rem"); b.style.padding = "14px"; b.style.marginTop = "8px";
+      b.addEventListener("click", function (e) {
+        try { e.stopPropagation(); } catch (_) {}
+        if (m === "Autre raison…") { var t = prompt("Raison du refus :"); if (!t || t.trim().length < 2) return; suite(t.trim()); }
+        else suite(m);
+      });
+      box.appendChild(b);
+    });
+    zone.appendChild(box);
+    try { box.scrollIntoView({ behavior: "smooth", block: "center" }); } catch (e) {}
+  }
+  async function refuser(c, motif) {
+    try {
+      var sb = client(); if (!sb) return false;
+      var r = await sb.rpc("chauffeur_refuser_course", { p_course: c.id, p_motif: motif });
+      if (r && r.error) { log("refus", r.error); try { alert("❌ " + String(r.error.message || "").replace(/^[A-Z_]+: ?/, "")); } catch (e) {} return false; }
+      return true;
+    } catch (e) { log("refuser", e); return false; }
+  }
   async function accepter(c) {
     try {
       if (!SUR_FEUILLE && typeof window.accepterCourse === "function") {
