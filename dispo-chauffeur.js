@@ -75,7 +75,7 @@
     annoncer(); cacher();
     var maj = { dispo_statut: statut, disponible: statut === "disponible", dispo_source: source || "manuel",
       dispo_detail: etat.detail, dispo_plateforme: etat.plateforme, dispo_destination: etat.destination };
-    if (statut === "disponible") { maj.dispo_question_at = null; maj.dispo_question_motif = null; }
+    if (statut === "disponible" || source === "fin_course") { maj.dispo_question_at = null; maj.dispo_question_motif = null; etat.question = null; etat.motif = null; }
     var v = voulu;
     return ecrire(maj).then(function (ok) { if (ok && voulu === v) voulu = null; return ok; });
   }
@@ -123,10 +123,10 @@
     document.body.appendChild(boite);
     try { if (navigator.vibrate) navigator.vibrate([150, 80, 150]); } catch (e) {}
   }
-  function marquer(q) { if (!q) return; repondu[q] = 1; try { sessionStorage.setItem("tw_dispo_repondu", JSON.stringify(repondu)); } catch (e) {} }
+  function marquer(q) { finFermeA = Date.now(); if (!q && etat.question) q = etat.question; if (!q) return; repondu[q] = 1; try { sessionStorage.setItem("tw_dispo_repondu", JSON.stringify(repondu)); } catch (e) {} }
   function cacher() { if (boite) { try { boite.remove(); } catch (e) {} boite = null; } }
   function verifierQuestion() {
-    if (etat.motif === "depose" && etat.question && !etat.prive && !repondu[etat.question]) { if (document.visibilityState !== "hidden") finCourse({ question: etat.question }); return; }
+    if (etat.motif === "depose" && etat.question && !etat.prive && !repondu[etat.question]) { if (finFermeA && (Date.parse(etat.question) || 0) < finFermeA + 120000) { marquer(etat.question); return; } if (document.visibilityState !== "hidden") finCourse({ question: etat.question }); return; }
     if (fin) return;
     var poser = etat.question && etat.statut !== "disponible" && !etat.prive && !repondu[etat.question];
     if (poser && document.visibilityState !== "hidden") montrer();
@@ -140,7 +140,7 @@
     "Thulin", "Hainin", "Bernissart", "Saint-Ghislain gare", "Mons gare", "Aéroport de Charleroi", "Aéroport de Zaventem"]
     .sort(function (a, b) { return a.localeCompare(b, "fr", { sensitivity: "base" }); });
   var PLATS = { uber: "Uber", bolt: "Bolt", autre: "Autre" };
-  var fin = null, finMinuteur = null;
+  var fin = null, finMinuteur = null, finFermeA = 0;
   function sansAccent(t) { return String(t || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase(); }
   function esc(t) { return String(t == null ? "" : t).replace(/[&<>"']/g, function (c) { return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]; }); }
   function plateformeMemo() { try { var v = localStorage.getItem("tw_dispo_plateforme"); return PLATS[v] ? v : "autre"; } catch (e) { return "autre"; } }

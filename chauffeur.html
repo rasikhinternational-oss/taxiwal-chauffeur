@@ -2837,14 +2837,29 @@ function afficherAlerteCourseRetiree(retirees) {
   try { if (navigator.vibrate) navigator.vibrate([300, 150, 300]); } catch (e) {}
 }
 
-async function chargerCourses() {
-  const { data: { user } } = await supabase.auth.getUser();
+// Vitesse : plusieurs demandes de rechargement en même temps (temps réel, minuterie, actions)
+// = un seul chargement, puis un seul de rattrapage si quelque chose a changé pendant ce temps.
+let chargementCoursesEnCours = null, chargementCoursesARefaire = false;
+function chargerCourses() {
+  if (chargementCoursesEnCours) { chargementCoursesARefaire = true; return chargementCoursesEnCours; }
+  chargementCoursesEnCours = (async () => {
+    try {
+      do { chargementCoursesARefaire = false; await chargerCoursesReel(); } while (chargementCoursesARefaire);
+    } finally { chargementCoursesEnCours = null; }
+  })();
+  return chargementCoursesEnCours;
+}
+async function chargerCoursesReel() {
+  const user = await utilisateurRapide();   // session du téléphone : pas d'appel réseau
   if (!user) return;
 
+  // Vitesse : seulement les courses actives + celles des 60 derniers jours (plus tout l'historique à chaque fois)
+  const depuisCourses = new Date(Date.now() - 60 * 864e5).toISOString();
   const { data: courses, error } = await supabase
     .from("courses")
     .select("*, vehicules:vehicule_id(nom, plaque)")
     .eq("chauffeur_id", user.id)
+    .or(`date_heure.gte.${depuisCourses},statut.in.(en_attente,assignee,confirmee,en_cours)`)
     .order("date_heure", { ascending: true });
 
   if (error) { console.error(error); return; }
@@ -6437,7 +6452,7 @@ body.tw-externe #menu-chauffeur-deroulant .tw-m-interne{display:none!important}
     });
 
     charger(); appliquer(); badges();
-    setInterval(badges, 4000);
+    setInterval(function () { if (document.visibilityState === "visible") badges(); }, 10000);
     if (cfg.uid) Promise.resolve().then(cfg.uid).then(function (u) { if (u && u !== uid) { uid = u; charger(); appliquer(); } }).catch(function () {});
     return { ouvrir: ouvrir, fermer: fermer, appliquer: appliquer, badges: badges, items: parId, menuOuvert: function () { return !panneau.hidden; },
       utilisateur: function (u) { if (u && u !== uid) { uid = u; charger(); appliquer(); } } };
