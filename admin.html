@@ -19342,5 +19342,100 @@ body.mode-section-admin #tw90-dispo{display:none!important}
   document.addEventListener("visibilitychange",function(){ if(document.visibilityState==="visible"&&demarre) charger(); });
 }catch(e){ console.warn("[dispo v90]",e); }})();
 </script>
+<script>
+// v99 : sélecteur de date/heure Taxi Wal — grand, en français, quel que soit la langue du téléphone.
+// Remplace le petit calendrier du téléphone sur tous les champs « date et heure ».
+(function () {
+  var JOURS = ["dim.", "lun.", "mar.", "mer.", "jeu.", "ven.", "sam."];
+  var MOIS = ["janv.", "févr.", "mars", "avr.", "mai", "juin", "juil.", "août", "sept.", "oct.", "nov.", "déc."];
+  function p2(n) { return (n < 10 ? "0" : "") + n; }
+  function iso(d) { return d.getFullYear() + "-" + p2(d.getMonth() + 1) + "-" + p2(d.getDate()); }
+  function css() {
+    if (document.getElementById("twdh-css")) return;
+    var s = document.createElement("style"); s.id = "twdh-css";
+    s.textContent = ".twdh-f{position:fixed;inset:0;z-index:100050;background:rgba(0,0,0,.5);display:flex;align-items:flex-end;justify-content:center}"
+      + ".twdh-b{background:#fff;color:#111;width:100%;max-width:520px;max-height:92vh;overflow:auto;border-radius:20px 20px 0 0;padding:16px 14px calc(16px + env(safe-area-inset-bottom,0px));font:17px/1.3 -apple-system,Arial,sans-serif}"
+      + ".twdh-t{font-weight:800;font-size:1.15rem;margin:4px 2px 10px;display:flex;justify-content:space-between;align-items:center}"
+      + ".twdh-x{border:none;background:#eee;border-radius:50%;width:40px;height:40px;font-size:1.1rem}"
+      + ".twdh-l{font-weight:800;color:#55605a;font-size:.85rem;margin:12px 2px 6px;text-transform:uppercase;letter-spacing:.04em}"
+      + ".twdh-g{display:grid;gap:7px}.twdh-g button{min-height:52px;border:2px solid #d5d9d6;background:#f6f7f6;border-radius:12px;font-size:1.05rem;font-weight:700;color:#111}"
+      + ".twdh-g button.on{background:#1f8a4c;border-color:#1f8a4c;color:#fff}.twdh-g button:disabled{opacity:.3}"
+      + ".twdh-j{grid-template-columns:repeat(3,1fr)}.twdh-h{grid-template-columns:repeat(6,1fr)}.twdh-m{grid-template-columns:repeat(6,1fr)}"
+      + ".twdh-ok{width:100%;margin-top:14px;min-height:58px;border:none;border-radius:14px;background:#1f8a4c;color:#fff;font-size:1.15rem;font-weight:800}"
+      + ".twdh-res{text-align:center;font-weight:800;font-size:1.1rem;margin-top:12px}";
+    document.head.appendChild(s);
+  }
+  function ouvrir(inp) {
+    css();
+    var now = new Date();
+    var minD = inp.min ? new Date(inp.min) : null;
+    var v = inp.value ? new Date(inp.value) : null;
+    if (!v || isNaN(v)) { v = new Date(now.getTime() + 30 * 60000); v.setMinutes(Math.ceil(v.getMinutes() / 5) * 5, 0, 0); }
+    var choixJour = iso(v), h = v.getHours(), m = Math.round(v.getMinutes() / 5) * 5 % 60;
+    var f = document.createElement("div"); f.className = "twdh-f";
+    var b = document.createElement("div"); b.className = "twdh-b"; f.appendChild(b);
+    function passe(jour, hh, mm) {
+      var d = new Date(jour + "T" + p2(hh) + ":" + p2(mm));
+      if (minD && d < minD) return true;
+      return false;  // admin : on peut toujours mettre une heure passée
+    }
+    function rendre() {
+      var html = '<div class="twdh-t"><span>📅 Date et heure</span><button type="button" class="twdh-x" data-a="x">✕</button></div>';
+      html += '<div class="twdh-l">Jour</div><div class="twdh-g twdh-j">';
+      for (var i = 0; i < 15; i++) {
+        var d = new Date(now.getFullYear(), now.getMonth(), now.getDate() + i), j = iso(d);
+        var lib = i === 0 ? "Aujourd'hui" : i === 1 ? "Demain" : JOURS[d.getDay()] + " " + d.getDate() + " " + MOIS[d.getMonth()];
+        html += '<button type="button" data-j="' + j + '" class="' + (j === choixJour ? "on" : "") + '">' + lib + "</button>";
+      }
+      html += '<button type="button" data-a="autre" style="grid-column:1/-1">📆 Autre date…</button></div>';
+      html += '<div class="twdh-l">Heure</div><div class="twdh-g twdh-h">';
+      for (var hh = 0; hh < 24; hh++) html += '<button type="button" data-h="' + hh + '" class="' + (hh === h ? "on" : "") + '"' + (passe(choixJour, hh, 55) ? " disabled" : "") + ">" + p2(hh) + "h</button>";
+      html += '</div><div class="twdh-l">Minutes</div><div class="twdh-g twdh-m">';
+      for (var mm = 0; mm < 60; mm += 5) html += '<button type="button" data-m="' + mm + '" class="' + (mm === m ? "on" : "") + '"' + (passe(choixJour, h, mm) ? " disabled" : "") + ">" + p2(mm) + "</button>";
+      var d0 = new Date(choixJour + "T00:00");
+      html += '</div><div class="twdh-res">' + JOURS[d0.getDay()] + " " + d0.getDate() + " " + MOIS[d0.getMonth()] + " à " + p2(h) + ":" + p2(m) + "</div>";
+      html += '<button type="button" class="twdh-ok" data-a="ok"' + (passe(choixJour, h, m) ? " disabled style=\"opacity:.4\"" : "") + ">✅ Valider</button>";
+      b.innerHTML = html;
+    }
+    b.addEventListener("click", function (e) {
+      var t = e.target.closest("button"); if (!t || t.disabled) return;
+      if (t.dataset.j) choixJour = t.dataset.j;
+      else if (t.dataset.h) h = +t.dataset.h;
+      else if (t.dataset.m) m = +t.dataset.m;
+      else if (t.dataset.a === "x") { f.remove(); return; }
+      else if (t.dataset.a === "autre") {
+        var di = document.createElement("input"); di.type = "date"; di.value = choixJour;
+        di.style.cssText = "position:fixed;left:50%;top:40%;opacity:0.01;";
+        document.body.appendChild(di);
+        di.addEventListener("change", function () { if (di.value) { choixJour = di.value; rendre(); } di.remove(); });
+        di.addEventListener("blur", function () { setTimeout(function () { di.remove(); }, 500); });
+        try { di.showPicker ? di.showPicker() : di.focus(); } catch (x) { di.focus(); di.click(); }
+        return;
+      }
+      else if (t.dataset.a === "ok") {
+        inp.value = choixJour + "T" + p2(h) + ":" + p2(m);
+        inp.dispatchEvent(new Event("input", { bubbles: true }));
+        inp.dispatchEvent(new Event("change", { bubbles: true }));
+        f.remove(); return;
+      }
+      rendre();
+    });
+    f.addEventListener("click", function (e) { if (e.target === f) f.remove(); });
+    rendre(); document.body.appendChild(f);
+  }
+  function brancher(inp) {
+    if (inp.dataset.twdh) return; inp.dataset.twdh = "1";
+    inp.setAttribute("readonly", "readonly"); inp.setAttribute("inputmode", "none");
+    inp.style.cursor = "pointer"; inp.style.minHeight = inp.style.minHeight || "48px"; inp.style.fontSize = inp.style.fontSize || "1.05rem";
+    var go = function (e) { if (inp.disabled) return; e.preventDefault(); try { inp.blur(); } catch (x) {} ouvrir(inp); };
+    inp.addEventListener("mousedown", go); inp.addEventListener("touchend", go); inp.addEventListener("keydown", function (e) { if (e.key === "Enter" || e.key === " ") go(e); });
+  }
+  function scan() { document.querySelectorAll('input[type="datetime-local"]').forEach(brancher); }
+  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", scan); else scan();
+  var tScan = null; function scanPlusTard() { if (tScan) return; tScan = setTimeout(function () { tScan = null; scan(); }, 400); }
+  try { new MutationObserver(scanPlusTard).observe(document.documentElement, { childList: true, subtree: true }); } catch (e) {}
+  window.TWDateHeure = { ouvrir: ouvrir };
+})();
+</script>
 </body>
 </html>

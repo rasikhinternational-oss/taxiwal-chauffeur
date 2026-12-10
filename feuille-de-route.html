@@ -1696,6 +1696,15 @@ input:not([type=checkbox]):not([type=radio]):not([type=file]), select{ min-heigh
 .sous-plateforme .puce{ min-height:46px; font-weight:800; }
 .grille-type .puce-raccourci-plateforme{ font-weight:800; }
 </style>
+<style>/* v99 : Identité repliée (1 ligne), Pause une seule fois (barre du haut) */
+#bloc-identite:not(.ouvert) > p, #bloc-identite:not(.ouvert) > button{ display:none !important; }
+#bloc-identite > h2{ cursor:pointer; margin-bottom:0; }
+#bloc-identite > h2::after{ content:" ▾"; }
+#bloc-identite.ouvert > h2::after{ content:" ▴"; }
+#bloc-identite{ padding-top:10px !important; padding-bottom:10px !important; }
+#btn-pause-rapide{ display:none !important; }
+@media print{ #bloc-identite > p{ display:block !important; } #bloc-identite > h2::after{ content:""; } }
+</style>
 </head>
 <body>
 
@@ -3553,6 +3562,8 @@ function majEnteteFeuilleVehicule() {
     + `<span id="badge-statut-feuille-vehicule" style="display:inline-block; margin-top:6px; padding:3px 10px; border-radius:999px; font-weight:800; font-size:.9rem; background:${signee ? "#d8f0e0" : "#ffe1a8"}; color:${signee ? "#1f6b3f" : "#7a4a00"};">${badge}</span>`
     + ``
     + htmlRemarqueExploitant(f, false);
+  // v99 : la voiture et le statut sont déjà sur l'onglet du haut → ce bandeau ne s'affiche que s'il y a une remarque de la direction
+  ent.style.display = (f.note_exploitant ? "" : "none");
 }
 function majControleVoitureFeuille() {
   try { majEnteteFeuilleVehicule(); } catch (e) {}
@@ -8896,6 +8907,14 @@ function twBanniere(texte, bouton, action, duree) {
 window.TWFinCoursePlusTard = function () {
   try { return (lignesActuelles || []).some(function (l) { return l && !l.cloturee && l.debarquement_heure && l.type_course !== "prive"; }); } catch (e) { return false; }
 };
+</script>
+<script>
+(function(){ var b=document.getElementById("bloc-identite"); if(!b) return; var h=b.querySelector("h2");
+  function resume(){ var g=function(id){ var e=document.getElementById(id); return e?e.textContent.trim():""; };
+    h.textContent = "Identité · " + [g("identite-chauffeur"), g("identite-plaque")].filter(function(x){return x&&x!=="—";}).join(" · "); }
+  h.addEventListener("click", function(){ b.classList.toggle("ouvert"); });
+  setInterval(resume, 3000); setTimeout(resume, 800);
+})();
 </script>
 </body>
 </html>
