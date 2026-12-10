@@ -110,7 +110,7 @@
     css();
     var q = etat.question;
     boite = document.createElement("div"); boite.id = "tw-dispo-q"; boite.setAttribute("role", "dialog"); boite.setAttribute("aria-modal", "true");
-    boite.innerHTML = '<div class="twq-c"><div class="twq-t"><img src="logo-taxiwal-96.webp" alt="Taxi Wal"><b>TAXI WAL</b></div>'
+    boite.innerHTML = '<div class="twq-c"><div class="twq-t"><img src="icon-192.png" alt="Taxi Wal"><b>TAXI WAL</b></div>'
       + '<div class="twq-m"></div><h2>Tu es disponible ?</h2>'
       + '<div class="twq-b"><button type="button" class="twq-oui">✅ Oui</button><button type="button" class="twq-non">⏸️ Pas encore</button></div></div>';
     boite.querySelector(".twq-m").textContent = texteMotif();
@@ -125,8 +125,14 @@
   }
   function marquer(q) { finFermeA = Date.now(); if (!q && etat.question) q = etat.question; if (!q) return; repondu[q] = 1; try { sessionStorage.setItem("tw_dispo_repondu", JSON.stringify(repondu)); } catch (e) {} }
   function cacher() { if (boite) { try { boite.remove(); } catch (e) {} boite = null; } }
+  // v97 : pendant que le chauffeur remplit encore la course (pas clôturée) ou répond à une autre question,
+  // on ne pose PAS « Et maintenant ? » : il arrivera une seule fois, juste après la clôture.
+  function plusTard() {
+    try { if (typeof window.TWFinCoursePlusTard === "function" && window.TWFinCoursePlusTard()) return true; } catch (e) {}
+    return !!document.querySelector(".modale-confirmer-dans-page, .tw-aide-dlg");
+  }
   function verifierQuestion() {
-    if (etat.motif === "depose" && etat.question && !etat.prive && !repondu[etat.question]) { if (finFermeA && (Date.parse(etat.question) || 0) < finFermeA + 120000) { marquer(etat.question); return; } if (document.visibilityState !== "hidden") finCourse({ question: etat.question }); return; }
+    if (etat.motif === "depose" && etat.question && !etat.prive && !repondu[etat.question]) { if (plusTard()) return; if (finFermeA && (Date.parse(etat.question) || 0) < finFermeA + 120000) { marquer(etat.question); return; } if (document.visibilityState !== "hidden") finCourse({ question: etat.question }); return; }
     if (fin) return;
     var poser = etat.question && etat.statut !== "disponible" && !etat.prive && !repondu[etat.question];
     if (poser && document.visibilityState !== "hidden") montrer();
@@ -189,7 +195,7 @@
   function fermerFin() { if (finMinuteur) { clearTimeout(finMinuteur); finMinuteur = null; } if (fin) { try { fin.el.remove(); } catch (e) {} fin = null; } }
   function relancerMinuteur() { if (finMinuteur) clearTimeout(finMinuteur); finMinuteur = setTimeout(function () { if (fin) { marquer(fin.question); fermerFin(); } }, 180000); }
   function entete() {
-    return '<div class="twf-h"><img src="logo-taxiwal-96.webp" alt="Taxi Wal"><b>TAXI WAL</b><button type="button" class="twf-x" aria-label="Fermer">✕</button></div>';
+    return '<div class="twf-h"><img src="icon-192.png" alt="Taxi Wal"><b>TAXI WAL</b><button type="button" class="twf-x" aria-label="Fermer">✕</button></div>';
   }
   function ecran1() {
     fin.ecran = 1;
@@ -258,6 +264,7 @@
     opts = opts || {};
     if (etat.prive) return false;          // 🔒 trajet privé : on ne demande rien
     if (fin) return true;
+    if (plusTard()) { if (!opts._essai || opts._essai < 40) setTimeout(function () { finCourse(Object.assign({}, opts, { _essai: (opts._essai || 0) + 1 })); }, 1500); return false; }
     if (!document.body) return false;
     cacher(); css(); cssFin();
     var el = document.createElement("div"); el.id = "tw-fin"; el.setAttribute("role", "dialog"); el.setAttribute("aria-modal", "true"); el.setAttribute("aria-label", "Et maintenant ?");

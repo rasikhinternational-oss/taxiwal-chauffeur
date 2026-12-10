@@ -1668,6 +1668,16 @@ body{ line-height:1.45; }
 .btn-maintenant, .btn-position, .btn-y-aller{ min-height:44px; }
 input:not([type=checkbox]):not([type=radio]):not([type=file]), select{ min-height:44px; }
 </style>
+<style>/* v97 : écran plus compact */
+#btn-imprimer-fr{ padding:8px 12px !important; font-size:.85rem !important; }
+#sous-titre{ font-size:.78rem; margin:4px 0; opacity:.7; }
+</style>
+<style>#entete-feuille-vehicule{padding:6px 10px !important;margin-bottom:6px !important;} #badge-statut-feuille-vehicule{margin-top:0 !important;font-size:.8rem !important;padding:1px 8px !important;}</style>
+<style>/* v97 : « Ajouter une course » en haut, la course la plus récente juste en dessous (plus besoin de descendre) */
+#btn-ajouter-ligne{ padding:14px !important; margin:4px 0 10px !important; border:none !important; border-radius:12px !important; background:#1f8a4c !important; color:#fff !important; font-weight:800 !important; font-size:1.05rem !important; }
+#liste-lignes{ display:flex; flex-direction:column-reverse; }
+.ligne-course.ligne-fermee{ padding:6px 10px !important; margin-bottom:5px !important; font-size:.9rem; }
+</style>
 </head>
 <body>
 
@@ -1817,6 +1827,7 @@ input:not([type=checkbox]):not([type=radio]):not([type=file]), select{ min-heigh
 
 <div class="bloc" id="bloc-courses">
   <h2>Courses</h2>
+  <button id="btn-ajouter-ligne">+ Ajouter une course</button>
   <div id="liste-lignes"></div>
   <div id="resume-totaux-feuille" class="resume-totaux" style="display:none"></div>
   <div id="overlay-qr">
@@ -1832,7 +1843,6 @@ input:not([type=checkbox]):not([type=radio]):not([type=file]), select{ min-heigh
       <button type="button" id="oq-fermer" style="background:#dcdcda; color:#111;">✕ Fermer</button>
     </div>
   </div>
-  <button id="btn-ajouter-ligne">+ Ajouter une course</button>
 </div>
 
 <div class="bloc" id="bloc-caisse">
@@ -3509,9 +3519,9 @@ function majEnteteFeuilleVehicule() {
   const cle = txt + badge + (f.note_exploitant || "") + (f.note_exploitant_at || "");
   if (ent.dataset.txt === cle) return;
   ent.dataset.txt = cle;
-  ent.innerHTML = `<div style="font-size:1.12rem; font-weight:800; line-height:1.25;">${esc(txt)}</div>`
+  ent.innerHTML = `<span style="font-size:.92rem; font-weight:800;">${esc(txt)}</span> `
     + `<span id="badge-statut-feuille-vehicule" style="display:inline-block; margin-top:6px; padding:3px 10px; border-radius:999px; font-weight:800; font-size:.9rem; background:${signee ? "#d8f0e0" : "#ffe1a8"}; color:${signee ? "#1f6b3f" : "#7a4a00"};">${badge}</span>`
-    + `<span style="font-size:.8rem; opacity:.85; margin-left:8px;">Tout ce qui est affiché ici concerne uniquement cette voiture.</span>`
+    + ``
     + htmlRemarqueExploitant(f, false);
 }
 function majControleVoitureFeuille() {
@@ -4053,13 +4063,12 @@ function afficherSelecteurFeuilles() {
     const rappel = document.createElement("div");
     rappel.id = "rappel-feuille-a-cloturer";
     rappel.style.cssText = "margin:0 0 8px; padding:8px 12px; border-radius:10px; border:2px solid #e0a040; background:#fff4e0; color:#7a4a00; font-size:.86rem; font-weight:700;";
-    rappel.innerHTML = `📝 Feuille à clôturer — ${esc(libelleVehiculeFeuille())}<br><span style="font-weight:600;">Une voiture = une feuille. Complète-la (compteurs et heure de fin) et signe-la quand tu as fini avec cette voiture.</span>`;
-    barre.appendChild(rappel);
+    // v97 : rappel retiré (le badge « à compléter » de l'onglet le dit déjà)
     const btnVoitureFeuille = document.createElement("button");
     btnVoitureFeuille.type = "button";
     btnVoitureFeuille.id = "btn-changer-voiture-feuille";
     btnVoitureFeuille.textContent = "🚗 Changer la voiture de cette feuille";
-    btnVoitureFeuille.style.cssText = "width:100%; margin-bottom:6px; padding:11px; font-size:.95rem; border-radius:12px; border:2px solid #8a5a00; background:#fff8ec; color:#8a5a00; font-weight:800;";
+    btnVoitureFeuille.style.cssText = "width:100%; margin-bottom:4px; padding:8px; font-size:.88rem; border-radius:10px; border:1px solid #c9a35a; background:#fffaf2; color:#8a5a00; font-weight:700;";
     btnVoitureFeuille.addEventListener("click", changerVoitureDeLaFeuille);   // toujours actif (avec ou sans courses)
     barre.appendChild(btnVoitureFeuille);
   }
@@ -4068,7 +4077,7 @@ function afficherSelecteurFeuilles() {
   btnNouvelle.type = "button";
   btnNouvelle.id = "btn-nouvelle-feuille";
   btnNouvelle.textContent = "➕ Nouvelle feuille de route";
-  btnNouvelle.style.cssText = "width:100%; padding:8px; font-size:.86rem; border-radius:12px; border:1px solid #1d4f86; background:#eef4fb; color:#1d4f86; font-weight:700;";
+  btnNouvelle.style.cssText = "width:auto; display:block; margin:2px auto 0; padding:4px 10px; font-size:.8rem; border:none; background:none; color:#1d4f86; font-weight:700; text-decoration:underline;";
   btnNouvelle.addEventListener("click", ouvrirNouvelleFeuille);
   barre.appendChild(btnNouvelle);
 }
@@ -5034,9 +5043,9 @@ function majTotauxFeuilleLocale() {
   if (!zone || !feuilleActuelle) return;
   const t = totauxLignesLocales(lignesActuelles);
   zone.style.display = (lignesActuelles || []).length ? "" : "none";
-  zone.innerHTML = `<div class="rt-ligne"><span>Recette (sommes perçues)</span><b id="rt-recette">${esc(formatEuro(t.recette))}</b></div>
-    <div class="rt-ligne rt-pb"><span>💶 Pourboires${t.nbPourboires ? " · " + t.nbPourboires : ""}<small>non compris dans la recette</small></span><b id="rt-pourboires">${esc(formatEuro(t.pourboires))}</b></div>`
-    + (() => { try { return htmlVueGlobale(lignesActuelles, "rt-ligne"); } catch (_) { return ""; } })();
+  // v97 : une seule ligne ici — le détail (Uber, Bolt, factures, cash) est dans « Caisse », pas répété
+  zone.innerHTML = `<div class="rt-ligne"><span>💰 Recette</span><b id="rt-recette">${esc(formatEuro(t.recette))}</b></div>`
+    + (t.pourboires > 0 ? `<div class="rt-ligne rt-pb"><span>💶 Pourboires (hors recette)</span><b id="rt-pourboires">${esc(formatEuro(t.pourboires))}</b></div>` : `<b id="rt-pourboires" hidden></b>`);
   const rp = document.getElementById("resume-pourboires");
   if (rp) rp.textContent = formatEuro(t.pourboires);
 }
@@ -5100,17 +5109,17 @@ async function afficherCaisse() {
       <div class="cp-montant">${formatEuro(especesDansCaisse)}</div>
       <div class="cp-label">${modes.cash.nb} course(s) payée(s) en espèces${modes.uber_cash.nb ? " + " + modes.uber_cash.nb + " Uber payée(s) en cash" : ""}${modes.bolt_cash.nb ? " + " + modes.bolt_cash.nb + " Bolt payée(s) en cash" : ""}</div>
     </div>
-    <div class="caisse-ligne caisse-a-remettre"><span>💶 Cash à remettre = espèces ${formatEuro(modes.cash.total)} + Uber cash ${formatEuro(modes.uber_cash.total)} + Bolt cash ${formatEuro(modes.bolt_cash.total)}</span><b>${formatEuro(especesDansCaisse)}</b></div>
-    <div class="caisse-ligne caisse-uber-cash"><span>${modes.uber_cash.nom}${modes.uber_cash.nb ? " · " + modes.uber_cash.nb : ""}</span><b>${formatEuro(modes.uber_cash.total)}</b></div>
-    <div class="caisse-ligne caisse-uber-cash caisse-bolt-cash"><span>${modes.bolt_cash.nom}${modes.bolt_cash.nb ? " · " + modes.bolt_cash.nb : ""}</span><b>${formatEuro(modes.bolt_cash.total)}</b></div>
-    <div class="caisse-ligne caisse-factures"><span>🧾 Factures (hors recette, déclarées à part)</span><b>${formatEuro(Math.round(totalFactures * 100) / 100)}${nbFacturesSansPrix ? " + " + nbFacturesSansPrix + " sans prix" : ""}</b></div>`;
+    ${(modes.uber_cash.nb || modes.bolt_cash.nb) ? `<div class="caisse-ligne caisse-a-remettre"><span>💶 dont espèces ${formatEuro(modes.cash.total)}${modes.uber_cash.nb ? " + Uber cash " + formatEuro(modes.uber_cash.total) : ""}${modes.bolt_cash.nb ? " + Bolt cash " + formatEuro(modes.bolt_cash.total) : ""}</span><b>${formatEuro(especesDansCaisse)}</b></div>` : ""}`;
+  const vG = (() => { try { return totauxVueGlobale(lignes); } catch (e) { return {}; } })();
   Object.values(modes).forEach(m => {
     if (!m.nb || m === modes.uber_cash || m === modes.bolt_cash) return;
-    html += `<div class="caisse-ligne"><span>${m.nom} · ${m.nb}</span><b>${(m === modes.uber || m === modes.bolt) ? "—" : formatEuro(m.total)}</b></div>`;
+    html += `<div class="caisse-ligne"><span>${m.nom} · ${m.nb}</span><b>${m === modes.uber ? formatEuro(vG.uberApp || 0) : m === modes.bolt ? formatEuro(vG.boltApp || 0) : formatEuro(m.total)}</b></div>`;
   });
+  if (modes.uber_cash.nb) html += `<div class="caisse-ligne"><span>${modes.uber_cash.nom} · ${modes.uber_cash.nb}</span><b>${formatEuro(modes.uber_cash.total)}</b></div>`;
+  if (modes.bolt_cash.nb) html += `<div class="caisse-ligne"><span>${modes.bolt_cash.nom} · ${modes.bolt_cash.nb}</span><b>${formatEuro(modes.bolt_cash.total)}</b></div>`;
+  if (totalFactures > 0 || nbFacturesSansPrix) html += `<div class="caisse-ligne"><span>🧾 Factures (hors recette)</span><b>${formatEuro(Math.round(totalFactures * 100) / 100)}${nbFacturesSansPrix ? " + " + nbFacturesSansPrix + " sans prix" : ""}</b></div>`;
   if (nbForfaits) html += `<div class="caisse-ligne"><span>dont forfaits · ${nbForfaits}</span><b>${formatEuro(totalForfaits)}</b></div>`;
-  html += `<div class="caisse-ligne caisse-total"><span>Recette (tous paiements, hors Uber, Bolt et factures)</span><b>${formatEuro(totalGeneral)}</b></div>`;
-  try { html += htmlVueGlobale(lignes, "caisse-ligne"); } catch (e) { console.warn(e); }
+  html += `<div class="caisse-ligne caisse-total"><span>💰 Recette <small>(sans Uber, Bolt, factures)</small></span><b>${formatEuro(totalGeneral)}</b></div>`;
   // v85 — ligne de contrôle : Uber + Bolt + Recette (détail par paiement, même règle que la recette) + Factures = Total
   try {
     const v = totauxVueGlobale(lignes), parts = { cash: 0, carte: 0, qr: 0, cheque_social: 0, autre: 0 };
@@ -5124,7 +5133,7 @@ async function afficherCaisse() {
     const detail = [["cash", parts.cash], ["carte", parts.carte], ["QR", parts.qr], ["chèque", parts.cheque_social], ["autre", parts.autre]].filter(x => x[1] > 0).map(x => x[0] + " " + formatEuro(r2(x[1]))).join(" · ") || "—";
     const fact = r2(totalFactures), total = r2((v.uber || 0) + (v.bolt || 0) + totalGeneral + fact);
     html += `<div class="caisse-ligne caisse-controle" style="display:block;font-size:.88rem;line-height:1.45;background:#f4f6f8;border-radius:8px;padding:8px 10px;margin-top:6px">
-      <b>🧮 Contrôle :</b> Uber ${formatEuro(r2(v.uber || 0))} + Bolt ${formatEuro(r2(v.bolt || 0))} + Recette ${formatEuro(totalGeneral)} <small>(${esc(detail)})</small>${fact ? " + Factures " + formatEuro(fact) : ""} = <b>${formatEuro(total)}</b></div>`;
+      <b>🧮 Total de la journée (tout compris) :</b> <b>${formatEuro(total)}</b></div>`;
   } catch (e) { console.warn(e); }
   if (totalPourboiresJour > 0) html += `<div class="caisse-ligne caisse-pourboires"><span>💶 Pourboires de cette feuille (non compris dans la recette)</span><b>${formatEuro(totalPourboiresJour)}</b></div>`;
   if (nbAnnulees) html += `<div class="caisse-ligne"><span>❌ Courses annulées (rien encaissé)</span><b>${nbAnnulees}</b></div>`;
@@ -8779,6 +8788,31 @@ function twBanniere(texte, bouton, action, duree) {
 
   window.TWAideSaisie = { questionOuverte: function () { return !!document.querySelector(".tw-aide-dlg"); } };
 })();
+</script>
+<script>
+// v97 : bouton Disponible / Occupé dans la barre du haut, à côté de Pause (1 touche)
+(function(){
+  function poser(){
+    var barre=document.getElementById("fdr-barre"); if(!barre||!window.TWDispo){ return setTimeout(poser,500); }
+    if(document.getElementById("fdr-dispo")) return;
+    var b=document.createElement("button"); b.type="button"; b.id="fdr-dispo";
+    b.style.cssText="flex-shrink:0;border:none;border-radius:999px;padding:8px 12px;font-weight:800;font-size:.9rem;color:#fff;white-space:nowrap;";
+    function maj(){ var st=(TWDispo.etat()||{}).statut; var on=st==="disponible";
+      b.textContent=on?"🟢 Dispo":"🔴 Occupé"; b.style.background=on?"#1f8a4c":"#b3261e"; b.setAttribute("aria-pressed",on?"true":"false"); }
+    b.addEventListener("click",function(){ var on=(TWDispo.etat()||{}).statut==="disponible"; TWDispo.definir(on?"occupe":"disponible","manuel"); maj(); });
+    var img=barre.querySelector("img"); barre.insertBefore(b,img||null);
+    if(img) img.style.width="34px";
+    maj(); setInterval(maj,3000);
+    try{ TWDispo.lire().then(maj); }catch(e){}
+  }
+  if(document.readyState==="loading") document.addEventListener("DOMContentLoaded",poser); else poser();
+})();
+</script>
+<script>
+// v97 : « Et maintenant ? » seulement quand la course est clôturée (pas pendant qu'on remplit le paiement)
+window.TWFinCoursePlusTard = function () {
+  try { return (lignesActuelles || []).some(function (l) { return l && !l.cloturee && l.debarquement_heure && l.type_course !== "prive"; }); } catch (e) { return false; }
+};
 </script>
 </body>
 </html>
