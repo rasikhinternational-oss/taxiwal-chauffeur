@@ -1247,6 +1247,8 @@ async function tenterClotureAuto(id) {
   if (document.getElementById("fenetre-prix-uber") || prixUberEnCours.has(id)) { planifierClotureAuto(id, 3000); return; }
   // Panneau « Course annulée — frais ? » ouvert ou choix en route : on attend
   if (document.getElementById("fenetre-annulation") || annulationEnCours.has(id)) { planifierClotureAuto(id, 3000); return; }
+  // v97 : une question de l'aide à la saisie est ouverte → on attend la réponse du chauffeur
+  if (window.TWAideSaisie && TWAideSaisie.questionOuverte()) { planifierClotureAuto(id, 3000); return; }
   if (!etatCompletude(ligne, null, feuilleActuelle).complet) return;
   if (uberPaiementAConfirmer(ligne)) return;
   const err = await cloturerLigneEnBase(ligne);
@@ -8577,6 +8579,206 @@ function twBanniere(texte, bouton, action, duree) {
   }
   setInterval(function(){ document.querySelectorAll(".ligne-course[data-ligne-id]").forEach(majLigne); },700);
 }catch(e){ console.warn("[type v81]",e); }})();
+</script>
+<script>
+// ================== v97 : AIDE À LA SAISIE (moins d'erreurs, jamais de blocage dur) ==================
+// Dès qu'un chiffre semble faux, UNE question claire : « Corriger » (valeur proposée en 1 touche)
+// ou « ✅ Je confirme, c'est comme ça ». Tout se passe sur le téléphone : marche aussi sans réseau.
+(function () {
+  var CLE_OK = "taxiwal_aide_confirme";
+  var confirmes = {}; try { confirmes = JSON.parse(localStorage.getItem(CLE_OK) || "{}"); } catch (e) {}
+  function dejaConfirme(k) { return !!confirmes[k]; }
+  function noterConfirme(k) { confirmes[k] = Date.now(); try { var t = Date.now() - 20 * 864e5; for (var x in confirmes) if (confirmes[x] < t) delete confirmes[x]; localStorage.setItem(CLE_OK, JSON.stringify(confirmes)); } catch (e) {} }
+  function num(v) { if (v === null || v === undefined || String(v).trim() === "") return null; var n = Number(String(v).replace(/\s/g, "").replace(",", ".")); return isFinite(n) ? n : null; }
+  function fr(n, euros) { if (n === null) return "—"; var s = (Math.round(n * 100) / 100).toLocaleString("fr-BE", { minimumFractionDigits: euros ? 2 : 0, maximumFractionDigits: 2 }); return euros ? s + " €" : s; }
+  var programme = false;
+  function ecrire(inp, valeur) { if (!inp) return; programme = true; try { inp.value = valeur; inp.dispatchEvent(new Event("input", { bubbles: true })); inp.dispatchEvent(new Event("change", { bubbles: true })); } finally { programme = false; } }
+  // Le compteur repasse de 999 à 0 (3 derniers chiffres) : ce n'est pas une erreur
+  function tourDeCompteur(avant, apres) { return avant !== null && apres !== null && avant >= 900 && apres < 150; }
+
+  // ---- fenêtre de question : un titre, un texte, de gros boutons ----
+  var fileQuestions = Promise.resolve();
+  function demander(titre, texte, boutons) {
+    var p = fileQuestions.then(function () {
+      return new Promise(function (resolve) {
+        var fond = document.createElement("div");
+        fond.className = "tw-aide-dlg";
+        fond.style.cssText = "position:fixed;inset:0;z-index:100002;background:rgba(0,0,0,.5);display:flex;align-items:flex-end;justify-content:center;padding:12px;";
+        var b = document.createElement("div");
+        b.style.cssText = "background:#fff;color:#111;width:100%;max-width:460px;border-radius:18px;padding:18px;font:17px/1.4 -apple-system,Arial,sans-serif;box-shadow:0 10px 40px rgba(0,0,0,.35);max-height:85vh;overflow:auto;";
+        var h = document.createElement("div"); h.style.cssText = "font-weight:800;font-size:1.15rem;margin-bottom:8px;"; h.textContent = titre;
+        var t = document.createElement("div"); t.style.cssText = "white-space:pre-wrap;margin-bottom:6px;"; t.textContent = texte;
+        b.appendChild(h); b.appendChild(t);
+        boutons.forEach(function (bt) {
+          var x = document.createElement("button"); x.type = "button"; x.textContent = bt.texte;
+          x.style.cssText = "display:block;width:100%;margin-top:10px;padding:15px;border:none;border-radius:12px;font-weight:800;font-size:1.05rem;background:" + (bt.couleur || "#e5e5e5") + ";color:" + (bt.couleur ? "#fff" : "#111") + ";";
+          x.onclick = function (e) { e.stopPropagation(); fond.remove(); resolve(bt.valeur); };
+          b.appendChild(x);
+        });
+        b.addEventListener("click", function (e) { e.stopPropagation(); });
+        fond.appendChild(b); document.body.appendChild(fond);
+        try { if (navigator.vibrate) navigator.vibrate(120); } catch (e) {}
+      });
+    });
+    fileQuestions = p.catch(function () {});
+    return p;
+  }
+  var VERT = "#1f8a4c", BLEU = "#1d4f86", ORANGE = "#c46a00";
+
+  // ================== 1) COURSES ==================
+  function carteDe(el) { return el && el.closest ? el.closest(".ligne-course[data-ligne-id]") : null; }
+  function champ(carte, c) { return carte.querySelector('[data-champ="' + c + '"]'); }
+  function val(carte, c) { var i = champ(carte, c); return i ? i.value : null; }
+  function lignePrecedente(idLigne) {
+    var ls = (typeof lignesActuelles !== "undefined" && lignesActuelles) || [];
+    var l = ls.find(function (x) { return String(x.id) === String(idLigne); }); if (!l) return null;
+    var av = ls.filter(function (x) { return x.id !== l.id && x.type_course !== "prive" && (x.n_ordre || 0) < (l.n_ordre || 0) && num(x.debarquement_index) !== null; });
+    av.sort(function (a, b) { return (b.n_ordre || 0) - (a.n_ordre || 0); });
+    return av[0] || null;
+  }
+  function ajouterNote(carte, texte) {
+    var n = carte.querySelector(".note-chauffeur"); if (!n || n.disabled) return;
+    var ancien = n.value.trim();
+    if (ancien.indexOf(texte) >= 0) return;
+    ecrire(n, (ancien ? ancien + " · " : "") + texte);
+  }
+
+  async function verifierIndex(carte, id, c, inp) {
+    var v = num(inp.value); if (v === null) return;
+    var emb = num(val(carte, "embarquement_index")), deb = num(val(carte, "debarquement_index"));
+    if (c === "embarquement_index") {
+      var p = lignePrecedente(id), pd = p ? num(p.debarquement_index) : null;
+      if (pd !== null && Math.abs(v - pd) > 0.5 && !tourDeCompteur(pd, v) && v < pd) {
+        var k = id + "|emb|" + v; if (dejaConfirme(k)) return;
+        var r = await demander("🚗 Index d'embarquement", "Le client précédent a été déposé à l'index " + fr(pd) + ".\nTu as tapé " + fr(v) + " : c'est plus petit, le compteur ne peut pas reculer.",
+          [{ texte: "✏️ Mettre " + fr(pd), valeur: "corriger", couleur: BLEU }, { texte: "✅ Je confirme " + fr(v) + ", c'est comme ça", valeur: "ok", couleur: VERT }, { texte: "Je corrige moi-même", valeur: "moi" }]);
+        if (r === "corriger") ecrire(inp, String(pd)); else if (r === "ok") noterConfirme(k); else focusSur(inp);
+        return;
+      }
+    }
+    if (emb !== null && deb !== null) {
+      var kd = id + "|deb|" + emb + "|" + deb; if (dejaConfirme(kd)) return;
+      if (deb < emb && !tourDeCompteur(emb, deb)) {
+        var r2 = await demander("🚗 Index de dépose", "Embarquement : " + fr(emb) + "\nDépose : " + fr(deb) + "\n\nLa dépose doit être plus grande que l'embarquement.",
+          [{ texte: "Je corrige", valeur: "moi", couleur: BLEU }, { texte: "✅ Je confirme, c'est comme ça", valeur: "ok", couleur: VERT }]);
+        if (r2 === "ok") noterConfirme(kd); else focusSur(champ(carte, "debarquement_index"));
+      } else if (deb - emb > 250 && !tourDeCompteur(emb, deb)) {
+        var r3 = await demander("🚗 Course très longue ?", "Cette course fait " + fr(deb - emb) + " km (" + fr(emb) + " → " + fr(deb) + ").\nUne faute de frappe ?",
+          [{ texte: "Je corrige", valeur: "moi", couleur: BLEU }, { texte: "✅ Oui, " + fr(deb - emb) + " km, c'est juste", valeur: "ok", couleur: VERT }]);
+        if (r3 === "ok") noterConfirme(kd); else focusSur(champ(carte, "debarquement_index"));
+      }
+    }
+  }
+
+  async function verifierHeure(carte, id) {
+    var p = lignePrecedente(id); if (!p || !p.debarquement_heure) return;
+    var h = val(carte, "embarquement_heure"); if (!h) return;
+    var a = String(p.debarquement_heure).slice(0, 5), b = String(h).slice(0, 5);
+    if (b >= a) return;
+    var diff = (+a.slice(0, 2) * 60 + +a.slice(3, 5)) - (+b.slice(0, 2) * 60 + +b.slice(3, 5));
+    if (diff <= 0 || diff > 720) return;    // passage de minuit : normal
+    var k = id + "|h|" + b; if (dejaConfirme(k)) return;
+    var r = await demander("🕒 Heure d'embarquement", "Le client précédent a été déposé à " + a + ".\nTu as mis " + b + " pour celui-ci, c'est avant.",
+      [{ texte: "Je corrige", valeur: "moi", couleur: BLEU }, { texte: "✅ Je confirme " + b, valeur: "ok", couleur: VERT }]);
+    if (r === "ok") noterConfirme(k); else focusSur(champ(carte, "embarquement_heure"));
+  }
+
+  async function verifierArgent(carte, id) {
+    var mode = val(carte, "mode_paiement") || "", type = val(carte, "type_course") || "";
+    if (/uber|bolt|facture|prive/.test(mode + " " + type) || type === "forfait" || val(carte, "motif_forfait")) return;
+    var prix = num(val(carte, "prix_taximetre")), recu = num(val(carte, "sommes_percues"));
+    if (prix !== null && prix > 250 && type !== "forfait") {
+      var kp = id + "|prix|" + prix;
+      if (!dejaConfirme(kp)) {
+        var propose = prix >= 1000 ? prix / 100 : null;
+        var bts = [];
+        if (propose) bts.push({ texte: "✏️ Mettre " + fr(propose, true), valeur: "corriger", couleur: BLEU });
+        bts.push({ texte: "Je corrige moi-même", valeur: "moi" }, { texte: "✅ Oui, " + fr(prix, true) + ", c'est juste", valeur: "ok", couleur: VERT });
+        var rp = await demander("💶 Prix taximètre", "Tu as tapé " + fr(prix, true) + ". C'est beaucoup pour une course : n'as-tu pas oublié la virgule ?", bts);
+        if (rp === "corriger") { ecrire(champ(carte, "prix_taximetre"), String(propose)); return; }
+        if (rp === "ok") noterConfirme(kp); else { focusSur(champ(carte, "prix_taximetre")); return; }
+      }
+    }
+    if (prix === null || recu === null || recu >= prix - 0.5) return;
+    var k = id + "|argent|" + prix + "|" + recu; if (dejaConfirme(k)) return;
+    var r = await demander("💶 Il manque " + fr(prix - recu, true), "Le taximètre dit " + fr(prix, true) + ".\nTu as noté " + fr(recu, true) + " reçus.\n\nQue s'est-il passé ?", [
+      { texte: "✏️ Le client a payé " + fr(prix, true), valeur: "plein", couleur: BLEU },
+      { texte: "🤝 J'ai fait une réduction", valeur: "Réduction accordée", couleur: VERT },
+      { texte: "👛 Le client n'avait pas assez", valeur: "Client n'avait pas assez", couleur: VERT },
+      { texte: "✍️ Autre raison…", valeur: "autre", couleur: ORANGE }]);
+    if (r === "plein") { ecrire(champ(carte, "sommes_percues"), String(prix)); return; }
+    var raison = r;
+    if (r === "autre") {
+      raison = (typeof demanderTexteDansPage === "function") ? await demanderTexteDansPage("Pourquoi " + fr(recu, true) + " au lieu de " + fr(prix, true) + " ?", "", "OK") : null;
+      if (!raison || !String(raison).trim()) return;
+    }
+    noterConfirme(k);
+    ajouterNote(carte, "Reçu " + fr(recu, true) + " au lieu de " + fr(prix, true) + " : " + String(raison).trim());
+  }
+
+  function focusSur(inp) { if (inp && !inp.disabled) setTimeout(function () { try { inp.focus(); inp.select && inp.select(); } catch (e) {} }, 150); }
+
+  document.addEventListener("change", function (e) {
+    if (programme) return;
+    var t = e.target, c = t && t.dataset && t.dataset.champ; if (!c) return;
+    var carte = carteDe(t); if (!carte) return;
+    var id = carte.dataset.ligneId;
+    setTimeout(function () {
+      if (c === "embarquement_index" || c === "debarquement_index") verifierIndex(carte, id, c, t);
+      else if (c === "embarquement_heure") verifierHeure(carte, id);
+      else if (c === "prix_taximetre" || c === "sommes_percues" || c === "mode_paiement") verifierArgent(carte, id);
+    }, 60);
+  }, true);
+
+  // ================== 2) COMPTEURS DU SERVICE (ticket des totaux) ==================
+  var COMPTEURS = [
+    { d: "km-debut", f: "km-fin", pf: "index_km_fin", nom: "Km tableau de bord", prive: true, seuil: 1000 },
+    { d: "prise-debut", f: "prise-fin", pf: "prise_en_charge_fin", nom: "Courses (prises en charge)", seuil: 60 },
+    { d: "chutes-debut", f: "chutes-fin", pf: "chutes_fin", nom: "Nombre de chutes", seuil: 5000 },
+    { d: "taxi-debut", f: "taxi-fin", pf: "taximetre_fin", nom: "Recette globale", seuil: 1500, euros: true },
+    { d: "kmcharge-debut", f: "kmcharge-fin", pf: "km_en_charge_fin", nom: "Distance en charge", seuil: 1000 },
+    { d: "kmtotaux-debut", f: "kmtotaux-fin", pf: "index_km_totaux_fin", nom: "Distance totale", prive: true, seuil: 1000 }
+  ];
+  function precedentCompteurs() {
+    try { var f = feuilleActuelle; if (!f) return null; var c = JSON.parse(localStorage.getItem("taxiwal_compteurs_prec_" + f.id) || "null"); return c && c.vehicule === f.vehicule_id ? c.v : null; } catch (e) { return null; }
+  }
+  async function verifierCompteur(L, estDebut, inp) {
+    var f = (typeof feuilleActuelle !== "undefined") ? feuilleActuelle : null; if (!f || f.verrouillee) return;
+    var v = num(inp.value); if (v === null) return;
+    var fid = f.id, euros = !!L.euros;
+    if (estDebut) {
+      var prec = precedentCompteurs(), pf = prec ? num(prec[L.pf]) : null;
+      if (pf === null || Math.abs(v - pf) < 0.01) return;
+      if (L.prive && v >= pf) return;     // la voiture a pu rouler en privé entre deux services
+      var k = fid + "|" + L.d + "|" + v; if (dejaConfirme(k)) return;
+      var r = await demander("🧾 " + L.nom + " — début", "Sur la feuille précédente de cette voiture, la fin était " + fr(pf, euros) + ".\nTu as tapé " + fr(v, euros) + ".\n\n" + (L.prive ? "Le compteur ne peut pas reculer." : "Le début doit être le même chiffre que la fin d'hier (ticket des totaux)."),
+        [{ texte: "✏️ Mettre " + fr(pf, euros), valeur: "corriger", couleur: BLEU }, { texte: "✅ Je confirme " + fr(v, euros) + " (j'ai vérifié le ticket)", valeur: "ok", couleur: VERT }, { texte: "Je corrige moi-même", valeur: "moi" }]);
+      if (r === "corriger") ecrire(inp, String(pf)); else if (r === "ok") noterConfirme(k); else focusSur(inp);
+      return;
+    }
+    var d = num((document.getElementById(L.d) || {}).value); if (d === null) return;
+    var kf = fid + "|" + L.f + "|" + d + "|" + v; if (dejaConfirme(kf)) return;
+    if (v < d && !(L.prive && tourDeCompteur(d % 1000, v % 1000) && v < 1000)) {
+      var r2 = await demander("🧾 " + L.nom + " — fin", "Début : " + fr(d, euros) + "\nFin : " + fr(v, euros) + "\n\nLa fin ne peut pas être plus petite que le début.",
+        [{ texte: "Je corrige", valeur: "moi", couleur: BLEU }, { texte: "✅ Je confirme, c'est comme ça", valeur: "ok", couleur: VERT }]);
+      if (r2 === "ok") noterConfirme(kf); else focusSur(inp);
+    } else if (v - d > L.seuil) {
+      var r3 = await demander("🧾 " + L.nom + " — fin", "Début " + fr(d, euros) + " → fin " + fr(v, euros) + " : écart de " + fr(v - d, euros) + " sur une journée.\nUne faute de frappe ?",
+        [{ texte: "Je corrige", valeur: "moi", couleur: BLEU }, { texte: "✅ Je confirme, c'est juste", valeur: "ok", couleur: VERT }]);
+      if (r3 === "ok") noterConfirme(kf); else focusSur(inp);
+    }
+  }
+  document.addEventListener("change", function (e) {
+    if (programme) return;
+    var id = e.target && e.target.id; if (!id) return;
+    COMPTEURS.forEach(function (L) {
+      if (id === L.d) setTimeout(function () { verifierCompteur(L, true, e.target); }, 60);
+      else if (id === L.f) setTimeout(function () { verifierCompteur(L, false, e.target); }, 60);
+    });
+  }, true);
+
+  window.TWAideSaisie = { questionOuverte: function () { return !!document.querySelector(".tw-aide-dlg"); } };
+})();
 </script>
 </body>
 </html>
