@@ -607,6 +607,16 @@ window.onerror = function(msg, url, line, col, err) {
 
   /* Carte */
   #carte{ height:62vh; border-radius:12px; }
+  #tw103-liste{ background:#fff; border:1px solid #e2e2e0; border-radius:12px; padding:8px 10px; margin:10px 0; font-size:.85rem; color:#111; }
+  .tw103-t{ display:flex; align-items:center; gap:6px; margin-bottom:4px; }
+  .tw103-t button{ width:auto; margin:0; padding:5px 10px; border-radius:8px; font-size:.78rem; }
+  .tw103-l{ border-left:5px solid #999; padding:5px 8px; margin:4px 0; border-radius:6px; background:#f6f6f4; cursor:pointer; }
+  .tw103-l.tw103-suivi{ background:#eaf4ff; outline:2px solid #2563eb; }
+  .tw103-h{ display:flex; align-items:center; gap:6px; flex-wrap:wrap; }
+  .tw103-st{ color:#fff; font-weight:700; font-size:.72rem; padding:1px 7px; border-radius:999px; }
+  .tw103-m{ color:#555; font-size:.76rem; }
+  .tw103-c{ font-size:.78rem; margin-top:2px; }
+  .tw103-alerte{ color:#b45309; font-weight:700; font-size:.78rem; margin-top:2px; }
   #cp-statuts{ background:var(--noir-2); border-radius:12px; padding:10px 12px; margin:10px 0; font-size:.88rem; }
   .cp-ligne{ background:#fff; border-radius:8px; padding:6px 8px; margin-bottom:6px; cursor:pointer; }
   .cp-chip{ display:inline-block; border:1px solid #bbb; border-radius:999px; padding:1px 7px; font-size:.72rem; font-weight:700; background:#fff; white-space:nowrap; }
@@ -9456,6 +9466,7 @@ async function chargerCarte() {
     initTrajetJour();
     initTraceursCarte();
     cpOutilsCarte();
+    try { tw103BoutonCarte(); } catch (e) { console.warn(e); }
     // Position des chauffeurs en direct : dès qu'un téléphone envoie sa position, on redessine
     supabase.channel("positions-admin")
       .on("postgres_changes", { event: "*", schema: "public", table: "positions_chauffeurs" }, () => {
@@ -9603,6 +9614,7 @@ async function chargerCarteInterne() {
   cpListeStatuts();
   cpAppliquerFocus();
   cpDessinerPlan().then(() => cpDessinerTraces()).catch(e => console.warn("plan", e));
+  try { tw103Apres().catch(e => console.warn("suivi rapide", e)); } catch (e) { console.warn("suivi rapide", e); }
 }
 
 // (minuterie de la carte : une seule, créée à l'ouverture de la carte — l'ancien doublon toutes les 15 s est retiré)
@@ -11923,6 +11935,190 @@ function cpListeStatuts() {
 function cpAppliquerFocus() {
   Object.entries(marqueurs || {}).forEach(([id, m]) => { try { m.setOpacity(!window.cpFocus || window.cpFocus === id ? 1 : .3); m.setZIndexOffset(window.cpFocus === id ? 1000 : 0); } catch (_) {} });
   try { if (coucheTraceurs) coucheTraceurs.eachLayer(l => l.setOpacity && l.setOpacity(window.cpFocus ? .3 : 1)); } catch (_) {}
+}
+
+// ================== v103 : suivi plus simple (étiquettes, flèche, traces 30 min, liste compacte, suivre, alertes) ==================
+window.tw103 = { suivi: null, prec: {}, anim: {}, couche: null, feuillesOuvertes: new Set(), traces: {}, derniereTrace: 0 };
+function tw103Statut(i) {
+  const p = i.p;
+  if (i.etat === "prive") return { cle: "prive", lib: "🔒 Privé", coul: "#8a919c", ordre: 9 };
+  if (i.ageMin > 10 || i.etat === "horsligne") return { cle: "horsligne", lib: "Hors ligne", coul: "#9a9a9a", ordre: 3 };
+  if (i.etat === "course" || i.etat === "approche") return { cle: "course", lib: i.etat === "approche" ? "Vers le client" : "En course", coul: "#c81e2c", ordre: 0 };
+  if (p.dispo_statut === "occupe") return { cle: "course", lib: "Occupé", coul: "#c81e2c", ordre: 0 };
+  if (i.etat === "pause" || i.etat === "arrete") return { cle: "pause", lib: i.etat === "arrete" ? "Arrêté" : "Pause", coul: "#ea8a00", ordre: 2 };
+  return { cle: "dispo", lib: i.etat === "retour" ? "Disponible (retour)" : "Disponible", coul: "#1f8a4c", ordre: 1 };
+}
+function tw103Source(i) {
+  const p = i.p;
+  if (p.source_position === "traceur" || i.source === "traceur") return "📡 traceur";
+  if (p.source === "gps_arriere_plan") return "📍 Traccar";
+  return "📱 app";
+}
+function tw103Icone(nom, st, p) {
+  const roule = Number(p.vitesse_kmh) > 5 && p.cap != null && !isNaN(Number(p.cap)) && st.cle !== "horsligne";
+  const fleche = roule ? `<div style="position:absolute; left:50%; top:50%; width:0; height:0; transform:translate(-50%,-50%) rotate(${Math.round(Number(p.cap))}deg);">
+      <div style="position:absolute; left:-6px; top:-19px; width:0; height:0; border-left:6px solid transparent; border-right:6px solid transparent; border-bottom:10px solid ${st.coul};"></div></div>` : "";
+  return L.divIcon({ className: "", iconSize: [0, 0], iconAnchor: [0, 0],
+    html: `<div style="position:absolute; left:0; top:0; pointer-events:auto;">
+      <div style="position:absolute; left:-9px; top:-9px; width:18px; height:18px; border-radius:50%; background:${st.coul}; border:3px solid #fff; box-shadow:0 1px 5px rgba(0,0,0,.45); box-sizing:border-box;"></div>
+      ${fleche}
+      <div style="position:absolute; left:13px; top:-11px; background:#fff; color:#111; border-left:4px solid ${st.coul}; font-weight:800; font-size:12px; padding:2px 7px; border-radius:6px; white-space:nowrap; box-shadow:0 1px 5px rgba(0,0,0,.35);">${esc(cpPrenom(nom))}${st.cle === "horsligne" ? " ⚫" : ""}</div>
+    </div>` });
+}
+function tw103Animer(id, m, vers) {
+  const de = window.tw103.prec[id];
+  window.tw103.prec[id] = vers;
+  if (window.tw103.anim[id]) cancelAnimationFrame(window.tw103.anim[id]);
+  if (!de || (de[0] === vers[0] && de[1] === vers[1])) return;
+  if (Math.abs(de[0] - vers[0]) + Math.abs(de[1] - vers[1]) > 0.2) return;   // grand saut : pas d'animation
+  const t0 = performance.now(), duree = 1200;
+  m.setLatLng(de);
+  const pas = (t) => {
+    const k = Math.min(1, (t - t0) / duree), e = k < .5 ? 2 * k * k : 1 - Math.pow(-2 * k + 2, 2) / 2;
+    m.setLatLng([de[0] + (vers[0] - de[0]) * e, de[1] + (vers[1] - de[1]) * e]);
+    if (k < 1) window.tw103.anim[id] = requestAnimationFrame(pas); else delete window.tw103.anim[id];
+  };
+  window.tw103.anim[id] = requestAnimationFrame(pas);
+}
+async function tw103ChargerTraces(infos) {
+  const T = window.tw103, depuis = new Date(Date.now() - 30 * 60000).toISOString();
+  const tel = infos.filter(([, i]) => !(i.p.source_position === "traceur" && i.p.unit_id)).map(([id]) => id);
+  const unites = infos.filter(([, i]) => i.p.source_position === "traceur" && i.p.unit_id);
+  const res = {};
+  try {
+    if (tel.length) {
+      const { data } = await supabase.from("trajets_gps").select("chauffeur_id, latitude, longitude, enregistre_le")
+        .in("chauffeur_id", tel).gte("enregistre_le", depuis).order("enregistre_le", { ascending: true }).limit(5000);
+      (data || []).forEach(r => { if (r.latitude != null) (res[r.chauffeur_id] = res[r.chauffeur_id] || []).push([Number(r.latitude), Number(r.longitude)]); });
+    }
+    await Promise.all(unites.map(async ([id, i]) => {
+      const { data } = await supabase.from("traceurs_positions").select("lat, lon, position_at").eq("unit_id", i.p.unit_id)
+        .gte("position_at", depuis).order("position_at", { ascending: true }).limit(2000);
+      res[id] = (data || []).filter(r => r.lat != null).map(r => [Number(r.lat), Number(r.lon)]);
+    }));
+  } catch (e) { console.warn("traces 30 min", e); return; }
+  T.traces = res;
+}
+async function tw103ChargerFeuilles() {
+  try {
+    const { data } = await supabase.from("feuilles_route").select("chauffeur_id").eq("date_service", dateLocaleISO()).is("heure_fin", null);
+    window.tw103.feuillesOuvertes = new Set((data || []).map(f => f.chauffeur_id));
+  } catch (_) {}
+}
+async function tw103Apres() {
+  const T = window.tw103;
+  if (!carteLeaflet) return;
+  const infos = Object.entries(window.cpInfos || {}).filter(([, i]) => i && i.p && !i.p.mode_prive);
+  // 1. Marqueurs : point couleur du statut + prénom + flèche de direction ; mouvement fluide
+  for (const [id, i] of infos) {
+    const m = marqueurs[id];
+    if (!m) continue;
+    const st = tw103Statut(i);
+    if (st.cle !== "prive") { try { m.setIcon(tw103Icone(i.p.profils?.nom || "Chauffeur", st, i.p)); } catch (_) {} }
+    tw103Animer(id, m, [Number(i.p.latitude), Number(i.p.longitude)]);
+  }
+  Object.keys(T.prec).forEach(id => { if (!marqueurs[id]) delete T.prec[id]; });
+  try { cpAppliquerFocus(); } catch (_) {}
+  // 2. Traces des 30 dernières minutes (rechargées au plus toutes les 15 s)
+  if (Date.now() - T.derniereTrace > 14000) {
+    T.derniereTrace = Date.now();
+    await Promise.all([tw103ChargerTraces(infos.filter(([, i]) => i.etat !== "prive")), tw103ChargerFeuilles()]);
+  }
+  const couche = L.layerGroup();
+  for (const [id, i] of infos) {
+    if (i.etat === "prive") continue;
+    const pts = (T.traces[id] || []).slice();
+    if (!pts.length) continue;
+    pts.push([Number(i.p.latitude), Number(i.p.longitude)]);
+    L.polyline(pts, { color: tw103Statut(i).coul, weight: 3, opacity: window.cpFocus && window.cpFocus !== id ? .2 : .75, lineCap: "round", interactive: false }).addTo(couche);
+  }
+  if (T.couche) carteLeaflet.removeLayer(T.couche);
+  T.couche = couche.addTo(carteLeaflet);
+  // 3. Liste compacte
+  tw103Liste(infos);
+  // Suivi automatique du chauffeur choisi
+  if (T.suivi) {
+    const i = (window.cpInfos || {})[T.suivi];
+    if (i && !i.p.mode_prive) carteLeaflet.panTo([Number(i.p.latitude), Number(i.p.longitude)], { animate: true, duration: 1 });
+    else tw103ArreterSuivi();
+  }
+}
+function tw103Course(i) {
+  const hm = d => new Date(d).toLocaleTimeString("fr-BE", { timeZone: "Europe/Brussels", hour: "2-digit", minute: "2-digit" });
+  const c = i.courant || i.suivante;
+  if (i.rue) return `🚕 ${esc(i.rue.embarquement_heure || "")} ${esc(cpCourt(i.rue.embarquement_lieu || "?"))} → ${esc(cpCourt(i.rue.debarquement_lieu || "?"))}`;
+  if (!c) return "";
+  return `${c === i.courant ? "🚕" : "⏭️"} ${hm(c.date_heure)} ${esc(cpCourt(c.adresse_depart || "?"))} → ${esc(cpCourt(c.adresse_arrivee || "?"))}`;
+}
+function tw103Liste(infos) {
+  const col = document.getElementById("cp-colonne");
+  if (!col) return;
+  let box = document.getElementById("tw103-liste");
+  if (!box) { box = document.createElement("div"); box.id = "tw103-liste"; col.insertBefore(box, col.firstChild); }
+  const T = window.tw103;
+  const lignes = infos.map(([id, i]) => ({ id, i, st: tw103Statut(i) }))
+    .sort((a, b) => a.st.ordre - b.st.ordre || String(a.i.p.profils?.nom || "").localeCompare(String(b.i.p.profils?.nom || "")));
+  const html = lignes.map(({ id, i, st }) => {
+    const p = i.p, age = p.updated_at ? (Date.now() - new Date(p.updated_at).getTime()) / 60000 : 9999;
+    const adr = cacheAdresseInverse[Number(p.latitude).toFixed(3) + "," + Number(p.longitude).toFixed(3)];
+    const lieu = st.cle === "prive" ? "" : (adr ? cpCourt(adr) : "");
+    const vit = p.vitesse_kmh != null && st.cle !== "horsligne" ? Math.round(Number(p.vitesse_kmh)) + " km/h" : "";
+    const alerte = T.feuillesOuvertes.has(id) && age > 10
+      ? `<div class="tw103-alerte">⚠️ plus de position depuis ${age < 60 ? Math.round(age) + " min" : Math.floor(age / 60) + " h " + String(Math.round(age % 60)).padStart(2, "0")}</div>` : "";
+    const course = tw103Course(i);
+    const suivi = T.suivi === id;
+    return `<div class="tw103-l${suivi ? " tw103-suivi" : ""}" data-ch="${esc(id)}" style="border-left-color:${st.coul};">
+      <div class="tw103-h"><b>${esc(p.profils?.nom || "Chauffeur")}</b><span class="tw103-st" style="background:${st.coul};">${esc(st.lib)}</span>
+        <span class="tw103-m">${[vit, p.updated_at ? ageMiseAJour(p.updated_at) : "", tw103Source(i)].filter(Boolean).map(esc).join(" · ")}</span></div>
+      ${lieu ? `<div class="tw103-m">📍 ${esc(lieu)}</div>` : ""}
+      ${course ? `<div class="tw103-c">${course}</div>` : ""}
+      ${alerte}
+    </div>`;
+  }).join("");
+  box.innerHTML = `<div class="tw103-t"><b style="flex:1;">Suivi rapide</b>
+      ${T.suivi ? `<button type="button" data-a="tous">👥 Voir tout le monde</button>` : ""}<button type="button" data-a="voir">👥 Tout voir</button></div>
+    ${T.suivi ? `<div class="tw103-m" style="margin-bottom:4px;">🎯 Suivi automatique : ${esc((window.cpInfos[T.suivi]?.p.profils?.nom) || "")}</div>` : `<div class="tw103-m" style="margin-bottom:4px;">Touche un chauffeur pour le suivre sur la carte.</div>`}
+    ${html || `<div class="tw103-m">Aucun chauffeur visible.</div>`}`;
+  box.querySelectorAll("button[data-a]").forEach(b => b.addEventListener("click", e => { e.stopPropagation(); tw103ToutVoir(); }));
+  box.querySelectorAll(".tw103-l").forEach(el => el.addEventListener("click", () => {
+    const id = el.dataset.ch;
+    if (T.suivi === id) { tw103ToutVoir(); return; }
+    tw103Suivre(id);
+  }));
+}
+function tw103Suivre(id) {
+  const i = (window.cpInfos || {})[id];
+  if (!i || !carteLeaflet) return;
+  window.tw103.suivi = id; window.cpFocus = id;
+  carteLeaflet.setView([Number(i.p.latitude), Number(i.p.longitude)], Math.max(carteLeaflet.getZoom(), 15));
+  try { cpAppliquerFocus(); cpListeStatuts(); } catch (_) {}
+  tw103Apres().catch(() => {});
+  document.getElementById("carte").scrollIntoView({ behavior: "smooth", block: "center" });
+}
+function tw103ArreterSuivi() { window.tw103.suivi = null; window.cpFocus = null; try { cpOuverts.clear(); cpAppliquerFocus(); cpListeStatuts(); } catch (_) {} }
+function tw103ToutVoir() {
+  tw103ArreterSuivi();
+  if (!carteLeaflet) return;
+  const infos = Object.values(window.cpInfos || {}).filter(i => i && i.p && !i.p.mode_prive);
+  const actifs = infos.filter(i => tw103Statut(i).cle !== "horsligne");
+  const liste = (actifs.length ? actifs : infos).map(i => [Number(i.p.latitude), Number(i.p.longitude)]);
+  if (liste.length === 1) carteLeaflet.setView(liste[0], 14);
+  else if (liste.length) carteLeaflet.fitBounds(L.latLngBounds(liste), { padding: [50, 50], maxZoom: 14 });
+  tw103Apres().catch(() => {});
+}
+function tw103BoutonCarte() {
+  const ctl = L.control({ position: "topleft" });
+  ctl.onAdd = () => {
+    const b = L.DomUtil.create("button");
+    b.textContent = "👥 Tout voir";
+    b.style.cssText = "width:auto; padding:7px 10px; border-radius:8px; border:none; background:#fff; font-weight:700; font-size:.8rem; box-shadow:0 2px 8px rgba(0,0,0,.3); cursor:pointer; color:#111;";
+    L.DomEvent.disableClickPropagation(b);
+    b.addEventListener("click", tw103ToutVoir);
+    return b;
+  };
+  ctl.addTo(carteLeaflet);
+  // si on déplace la carte à la main, on arrête le suivi automatique
+  carteLeaflet.on("dragstart", () => { if (window.tw103.suivi) tw103ArreterSuivi(); });
 }
 
 // ---------- Outils : plein écran, 📏 mesurer, 🛑 arrêts & km ----------
