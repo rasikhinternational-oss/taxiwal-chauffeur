@@ -1705,6 +1705,16 @@ input:not([type=checkbox]):not([type=radio]):not([type=file]), select{ min-heigh
 #btn-pause-rapide{ display:none !important; }
 @media print{ #bloc-identite > p{ display:block !important; } #bloc-identite > h2::after{ content:""; } }
 </style>
+<style>#btn-trajet-prive{ width:100%; padding:11px; margin:0 0 10px; border-radius:12px; border:2px dashed #6b6b6b; background:#f3f3f1; color:#333; font-weight:800; font-size:.95rem; }
+.tp-f{position:fixed;inset:0;z-index:100060;background:rgba(0,0,0,.5);display:flex;align-items:flex-end;justify-content:center}
+.tp-b{background:#fff;color:#111;width:100%;max-width:520px;max-height:92vh;overflow:auto;border-radius:20px 20px 0 0;padding:16px 14px calc(18px + env(safe-area-inset-bottom,0px));font:16px/1.35 -apple-system,Arial,sans-serif}
+.tp-b h3{margin:0 0 10px;font-size:1.15rem}.tp-g{display:grid;grid-template-columns:1fr 1fr;gap:8px}.tp-b label{display:block;font-weight:700;font-size:.85rem;color:#555;margin:8px 0 3px}
+.tp-b input{width:100%;box-sizing:border-box;min-height:48px;font-size:1.1rem;padding:8px 10px;border:2px solid #d5d9d6;border-radius:10px}
+.tp-chips{display:flex;flex-wrap:wrap;gap:6px;margin-top:6px}.tp-chips button{border:2px solid #d5d9d6;background:#f6f7f6;border-radius:999px;padding:8px 12px;font-weight:700}
+.tp-ok{width:100%;margin-top:14px;min-height:54px;border:none;border-radius:14px;background:#333;color:#fff;font-size:1.1rem;font-weight:800}
+.tp-x{width:100%;margin-top:8px;min-height:44px;border:none;background:none;color:#666;text-decoration:underline}
+.tp-maint{margin-top:4px;border:1px solid #1f8a4c;background:#eaf6ef;color:#1f8a4c;border-radius:8px;padding:6px 10px;font-weight:700}
+</style>
 </head>
 <body>
 
@@ -1855,6 +1865,7 @@ input:not([type=checkbox]):not([type=radio]):not([type=file]), select{ min-heigh
 <div class="bloc" id="bloc-courses">
   <h2>Courses</h2>
   <button id="btn-ajouter-ligne">+ Ajouter une course</button>
+  <button id="btn-trajet-prive" type="button">🔒 + Trajet privé (enfants, traduction, carwash…)</button>
   <div id="liste-lignes"></div>
   <div id="resume-totaux-feuille" class="resume-totaux" style="display:none"></div>
   <div id="overlay-qr">
@@ -7031,6 +7042,66 @@ document.getElementById("btn-ajouter-ligne").addEventListener("click", async () 
   etatManuelLignes.set(data.id, true);
   afficherLignes();
 });
+
+// v102 : « 🔒 + Trajet privé » — une ligne simple : heure début/fin, km début/fin, motif. Rien d'autre.
+(function () {
+  const btn = document.getElementById("btn-trajet-prive"); if (!btn) return;
+  const hm = () => { const d = new Date(); return String(d.getHours()).padStart(2, "0") + ":" + String(d.getMinutes()).padStart(2, "0"); };
+  const heureOk = v => /^([01]?\d|2[0-3])[:h.]?([0-5]\d)$/.test(String(v || "").trim());
+  const normH = v => { const m = String(v || "").trim().match(/^([01]?\d|2[0-3])[:h.]?([0-5]\d)$/); return m ? m[1].padStart(2, "0") + ":" + m[2] : null; };
+  const num = v => { if (v === null || v === undefined || String(v).trim() === "") return null; const n = Number(String(v).replace(/\s/g, "").replace(",", ".")); return isFinite(n) ? n : NaN; };
+  // le bouton suit l'état du bouton « Ajouter une course » (caché si la feuille est signée)
+  setInterval(() => { const a = document.getElementById("btn-ajouter-ligne"); btn.style.display = a && a.style.display === "none" ? "none" : "block"; }, 1500);
+  btn.addEventListener("click", async () => {
+    if (!feuilleActuelle || feuilleActuelle.verrouillee) return;
+    const prec = (lignesActuelles || []).filter(l => !ligneVide(l)).pop();
+    const kmDebut = prec ? (prec.debarquement_index ?? "") : (indexDebutFeuille(feuilleActuelle) ?? "");
+    const hDebut = prec && prec.debarquement_heure ? String(prec.debarquement_heure).slice(0, 5) : hm();
+    const f = document.createElement("div"); f.className = "tp-f";
+    f.innerHTML = `<div class="tp-b"><h3>🔒 Trajet privé</h3>
+      <div class="tp-g"><div><label>Heure de début</label><input id="tp-hd" inputmode="numeric" value="${hDebut}"><button type="button" class="tp-maint" data-m="tp-hd">🕐 Maintenant</button></div>
+      <div><label>Heure de fin</label><input id="tp-hf" inputmode="numeric" placeholder="ex : 1745"><button type="button" class="tp-maint" data-m="tp-hf">🕐 Maintenant</button></div>
+      <div><label>Km début (compteur)</label><input id="tp-kd" inputmode="decimal" value="${kmDebut}"></div>
+      <div><label>Km fin (compteur)</label><input id="tp-kf" inputmode="decimal" placeholder="ex : 486"></div></div>
+      <label>Motif (obligatoire)</label><input id="tp-motif" placeholder="ex : déposé les enfants à La Louvière">
+      <div class="tp-chips">${["Enfants", "Traduction", "Carwash", "Garage", "Plein carburant", "Personnel"].map(x => `<button type="button" data-c="${x}">${x}</button>`).join("")}</div>
+      <div id="tp-msg" style="color:#b3261e;font-weight:700;margin-top:8px;min-height:1.2em"></div>
+      <button type="button" class="tp-ok">✅ Enregistrer le trajet privé</button><button type="button" class="tp-x">Annuler</button></div>`;
+    document.body.appendChild(f);
+    const $ = id => f.querySelector("#" + id), msg = $("tp-msg");
+    f.addEventListener("click", async (e) => {
+      const t = e.target;
+      if (t === f || t.classList.contains("tp-x")) { f.remove(); return; }
+      if (t.dataset.m) { $(t.dataset.m).value = hm(); return; }
+      if (t.dataset.c) { const m = $("tp-motif"); m.value = m.value.trim() ? m.value.trim() + " · " + t.dataset.c : t.dataset.c; m.focus(); return; }
+      if (!t.classList.contains("tp-ok")) return;
+      const hd = normH($("tp-hd").value), hf = $("tp-hf").value.trim() ? normH($("tp-hf").value) : null;
+      const kd = num($("tp-kd").value), kf = num($("tp-kf").value), motif = $("tp-motif").value.trim();
+      if (!hd) { msg.textContent = "Heure de début : écris par ex. 1710 ou 17:10."; return; }
+      if ($("tp-hf").value.trim() && !hf) { msg.textContent = "Heure de fin : écris par ex. 1745 ou 17:45."; return; }
+      if (kd === null || isNaN(kd)) { msg.textContent = "Km début : écris le compteur."; return; }
+      if (isNaN(kf)) { msg.textContent = "Km fin : uniquement des chiffres."; return; }
+      if (motif.length < 2) { msg.textContent = "Écris le motif (ex : enfants, traduction…)."; return; }
+      if (kf !== null && kf < kd && !(kd >= 900 && kf < 150)) {
+        if (!confirm("Km fin (" + kf + ") plus petit que km début (" + kd + ").\nJe confirme quand même ?")) return;
+      }
+      t.disabled = true; t.textContent = "⏳ …";
+      const complet = hf !== null && kf !== null;
+      const n = (lignesActuelles || []).length ? Math.max(...lignesActuelles.map(l => l.n_ordre || 0)) + 1 : 1;
+      const champs = { id: TWHL.uuid(), feuille_route_id: feuilleActuelle.id, n_ordre: n, index_depart: kd,
+        type_course: "prive", embarquement_index: kd, embarquement_heure: hd, embarquement_lieu: "🔒 Trajet privé",
+        debarquement_index: kf, debarquement_heure: hf, debarquement_lieu: "🔒 " + motif, note_chauffeur: "Trajet privé : " + motif,
+        cloturee: complet };
+      const local = Object.assign({ created_at: new Date().toISOString(), courses: null }, champs);
+      const { data, error } = await TWHL.ecrire({ table: "lignes_feuille_route", op: "upsert", payload: champs,
+        select: "*", optimiste: local, local: local, label: "Trajet privé n° " + n });
+      if (error || !data) afficherToast("⚠️ Trajet privé gardé sur le téléphone, il sera envoyé dès que le réseau revient.");
+      lignesActuelles.push(data || local);
+      f.remove(); afficherLignes();
+      afficherToast(complet ? "🔒 Trajet privé enregistré : " + hd + " → " + hf + " · " + kd + " → " + kf + " km" : "🔒 Trajet privé ouvert : complète l'heure et les km de fin au retour.");
+    });
+  });
+})();
 
 // Signature en 2 étapes (bouton éloigné de « Clôturer cette course » pour éviter les erreurs)
 // Champs obligatoires pour signer (ordre : horaires, compteur voiture, puis ticket dans l'ordre du ticket)

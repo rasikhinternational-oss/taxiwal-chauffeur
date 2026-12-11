@@ -198,11 +198,13 @@
     var zone = document.createElement("div");
     zone.style.cssText = "max-width:520px; margin:0 auto;";
     zone.innerHTML = lignes;
-    if (mode === "accepter") {
+    if (mode === "demarrer") { try { var sbv = client(); if (sbv) sbv.rpc("chauffeur_rappel_vu", { p_course: c.id }).then(function () {}, function () {}); } catch (e) {} }   // stoppe les rappels répétés
+    if (mode === "accepter" || mode === "demarrer") {
       distanceVersClient(c).then(function (dk) {
         var el = zone.querySelector("#ca-km");
-        if (el) el.innerHTML = (dk != null ? "🚗 Client à " + dk + " km de toi" : "") + (dk != null && trajetKm ? "<br>" : "") + (trajetKm ? "🛣️ Trajet ≈ " + trajetKm + " km" : "");
-        annoncerVoix(c, q, dk, trajetKm);
+        var mn = dk != null ? minutesRoute(dk) : null;
+        if (el) el.innerHTML = (dk != null ? "🚗 Client à " + dk + " km de toi (≈ " + mn + " min)" : "") + (dk != null && trajetKm ? "<br>" : "") + (trajetKm ? "🛣️ Trajet ≈ " + trajetKm + " km" : "");
+        annoncerVoix(c, q, dk, trajetKm, mode);
       });
     }
     var msg = document.createElement("div");
@@ -218,6 +220,7 @@
           if (!ok) { bA.disabled = false; bA.textContent = "✅ ACCEPTER LA COURSE"; msg.textContent = "Échec : réessaie (vérifie ta connexion)."; return; }
           enAttente = enAttente.filter(function (x) { return x.id !== c.id; });
           var m = minutesAvant(c);
+          if (m === null || m <= 30) { try { localStorage.setItem("ca_rappel30_" + c.id, "1"); } catch (e) {} }
           ouvrirOverlay(c, m === null || m <= 30 ? "demarrer" : "plus-tard");
         }).catch(function (err) { log("accepter", err); bA.disabled = false; bA.textContent = "✅ ACCEPTER LA COURSE"; });
       });
@@ -292,19 +295,38 @@
     });
   }
   function nombreParle(n) { return String(n).replace(".", ","); }
-  function annoncerVoix(c, q, dk, tk) {
+  function minutesRoute(km) { return Math.max(2, Math.round(km / 40 * 60) + 2); }   // ≈ 40 km/h en moyenne + 2 min
+  // iPhone : la voix ne part qu'après un toucher → si elle n'a pas pu parler, elle parle au prochain toucher
+  var voixEnAttente = null;
+  ["pointerdown", "touchstart"].forEach(function (ev) {
+    document.addEventListener(ev, function () {
+      if (!voixEnAttente || !window.speechSynthesis) return;
+      var u = voixEnAttente; voixEnAttente = null;
+      try { speechSynthesis.cancel(); speechSynthesis.speak(u); } catch (e) {}
+    }, true);
+  });
+  function annoncerVoix(c, q, dk, tk, mode) {
     try {
       if (!window.speechSynthesis || localStorage.getItem("taxiwal_voix_off") === "1") return;
-      var t = "Nouvelle course. " + (q && q.mention ? q.mention.replace(/·/g, ",").toLowerCase() + ". " : "")
+      var m = minutesAvant(c), d = new Date(c.date_heure);
+      var hParle = isFinite(d.getTime()) ? d.getHours() + " heures" + (d.getMinutes() ? " " + d.getMinutes() : "") : "";
+      var debut = mode === "demarrer"
+        ? "Rappel. Prochaine course " + (m != null && m > 0 ? "dans " + m + " minutes, " : "maintenant, ") + "à " + hParle + ". "
+        : "Nouvelle course. " + (q && q.mention ? q.mention.replace(/·/g, ",").toLowerCase() + ". " : "");
+      var t = debut
         + "Départ : " + (c.adresse_depart || "inconnu") + ". Destination : " + (c.adresse_arrivee || "inconnue") + ". "
-        + (dk != null ? "Le client est à " + nombreParle(dk) + " kilomètres. " : "")
+        + (dk != null ? "Le client est à " + nombreParle(dk) + " kilomètres, environ " + minutesRoute(dk) + " minutes de route. " : "")
         + (tk ? "Trajet d'environ " + nombreParle(tk) + " kilomètres." : "");
       var u = new SpeechSynthesisUtterance(t);
       u.lang = "fr-FR"; u.rate = 1;
       var voix = (speechSynthesis.getVoices() || []).filter(function (v) { return /^fr/i.test(v.lang); });
       if (voix.length) u.voice = voix.find(function (v) { return /fr-BE/i.test(v.lang); }) || voix[0];
       speechSynthesis.cancel();
-      setTimeout(function () { try { speechSynthesis.speak(u); } catch (e) {} }, 1800);   // après la sonnerie
+      setTimeout(function () {
+        try { speechSynthesis.speak(u); } catch (e) {}
+        // pas parti (iPhone sans toucher récent) → au prochain toucher de l'écran
+        setTimeout(function () { try { if (!speechSynthesis.speaking) voixEnAttente = u; } catch (e) {} }, 1200);
+      }, 1800);   // après la sonnerie
     } catch (e) { log("voix", e); }
   }
   function choisirMotifRefus(zone, suite) {
@@ -425,6 +447,15 @@
       if (overlay && overlayMode === "accepter" && !enAttente.some(function (c) { return c.id === overlayCourseId; })) fermerOverlay();
       if (overlay && overlayMode !== "accepter" && !acceptees.some(function (c) { return c.id === overlayCourseId; })) fermerOverlay();
 
+      // v101 : rappel 30 min avant une course acceptée (sonnerie + voix + km), une seule fois par course
+      if (!overlay && !enAttente.length) {
+        var rap = acceptees.filter(function (x) { var mm = minutesAvant(x); return mm !== null && mm <= 30 && mm >= -10; })
+          .filter(function (x) { try { return !localStorage.getItem("ca_rappel30_" + x.id); } catch (e) { return true; } })[0];
+        if (rap) {
+          try { localStorage.setItem("ca_rappel30_" + rap.id, "1"); } catch (e) {}
+          ouvrirOverlay(rap, "demarrer"); sonnerieAppel(); vibrer();
+        }
+      }
       if (!overlay && enAttente.length && Date.now() >= masqueJusqua) {
         var c = enAttente[0];
         ouvrirOverlay(c, "accepter");
