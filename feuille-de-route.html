@@ -5830,6 +5830,73 @@ function construireLigneHtml(ligne, numeroAffiche) {
     }
   });
   wrapsParChamp["debarquement_lieu"].insertAdjacentElement("afterend", editeurArrets);
+  // v107 : dépose détectée automatiquement (arrêt de la voiture) → proposée déjà remplie, une touche pour confirmer
+  if (ligne.depose_auto_statut === "proposee" && !ligne.cloturee && !ligne.debarquement_heure && ligne.depose_auto_at) {
+    const dAt = new Date(ligne.depose_auto_at);
+    const hhmm = String(dAt.getHours()).padStart(2, "0") + ":" + String(dAt.getMinutes()).padStart(2, "0");
+    const kmD = Number(ligne.depose_auto_km) || 0;
+    const latD = ligne.depose_auto_lat, lonD = ligne.depose_auto_lon;
+    const gpsTexte = (latD != null && lonD != null) ? "📍 GPS " + Number(latD).toFixed(5) + ", " + Number(lonD).toFixed(5) + " (adresse à compléter)" : "";
+    const bloc = document.createElement("div");
+    bloc.className = "tw-depose-auto";
+    bloc.style.cssText = "background:#e8f8ee;border:3px solid #1a8a4a;color:#0f5132;border-radius:14px;padding:12px;margin:0 0 12px 0;";
+    const titre = document.createElement("div");
+    titre.style.cssText = "font-weight:800;font-size:1.1em;line-height:1.35;";
+    const adrEl = document.createElement("div");
+    adrEl.style.cssText = "margin-top:4px;font-weight:600;";
+    titre.textContent = "🏁 Dépose détectée à " + hhmm + " — ≈ " + kmD.toLocaleString("fr-BE", { maximumFractionDigits: 1 }) + " km depuis l'embarquement";
+    let adresseTrouvee = "";
+    adrEl.textContent = "📍 Recherche de l'adresse…";
+    if (latD != null && lonD != null) {
+      (async () => {
+        let r = null;
+        try { if (navigator.onLine !== false) r = await Promise.race([TWGeo.adresseDepuisPosition(latD, lonD), new Promise(ok => setTimeout(() => ok(null), 6000))]); } catch (e) { r = null; }
+        if (r && r.texte) adresseTrouvee = r.texte;
+        else { try { adresseTrouvee = TWGeo.adresseConnueProche(latD, lonD, 150) || ""; } catch (e) {} }
+        adrEl.textContent = adresseTrouvee || gpsTexte;
+      })();
+    } else adrEl.textContent = "";
+    const boutons = document.createElement("div");
+    boutons.style.cssText = "display:flex;gap:8px;margin-top:10px;flex-wrap:wrap;";
+    const styleBtn = "flex:1 1 140px;min-height:56px;font-size:1.05em;font-weight:800;border-radius:12px;border:none;cursor:pointer;";
+    const bOui = document.createElement("button");
+    bOui.type = "button"; bOui.textContent = "✅ Oui, client déposé";
+    bOui.style.cssText = styleBtn + "background:#1a8a4a;color:#fff;";
+    const bNon = document.createElement("button");
+    bNon.type = "button"; bNon.textContent = "✏️ Non, pas encore";
+    bNon.style.cssText = styleBtn + "background:#fff;color:#0f5132;border:2px solid #1a8a4a;";
+    boutons.append(bOui, bNon);
+    bloc.append(titre, adrEl, boutons);
+    corps.insertBefore(bloc, corps.firstChild);
+    const remplirChamp = (c, v) => { const el = inputsParChamp[c]; if (!el || el.disabled || v === "" || v == null) return; el.value = v; el.dispatchEvent(new Event("change")); };
+    bNon.addEventListener("click", async () => {
+      bOui.disabled = bNon.disabled = true;
+      const { error } = await TWHL.ecrire({ table: "lignes_feuille_route", op: "update", match: { id: ligne.id }, payload: { depose_auto_statut: "refusee" }, label: "Dépose détectée refusée" });
+      if (error) { bOui.disabled = bNon.disabled = false; alert("Pas enregistré : " + (error.message || error)); return; }
+      ligne.depose_auto_statut = "refusee"; bloc.remove();
+    });
+    bOui.addEventListener("click", async () => {
+      bOui.disabled = bNon.disabled = true; bOui.textContent = "⏳ Enregistrement…";
+      const ei = Number(String(ligne.embarquement_index ?? "").replace(",", "."));
+      let di = null;
+      if (ligne.embarquement_index != null && ligne.embarquement_index !== "" && isFinite(ei)) {
+        di = ei + Math.round(kmD);
+        if (ei < 1000 && di >= 1000) di = di % 1000;   // tour de compteur (3 derniers chiffres)
+      }
+      const lieu = adresseTrouvee || gpsTexte;
+      const { error } = await TWHL.ecrire({ table: "lignes_feuille_route", op: "update", match: { id: ligne.id },
+        payload: { depose_auto_statut: "acceptee", debarquement_lat: latD, debarquement_lon: lonD }, label: "Dépose détectée acceptée" });
+      if (error) { bOui.disabled = bNon.disabled = false; bOui.textContent = "✅ Oui, client déposé"; alert("Pas enregistré : " + (error.message || error)); return; }
+      ligne.depose_auto_statut = "acceptee"; ligne.debarquement_lat = latD; ligne.debarquement_lon = lonD;
+      // même chemin que la saisie à la main (événement change → enregistrement, aussi hors ligne) ; tout reste modifiable
+      remplirChamp("debarquement_heure", hhmm);
+      if (di != null) remplirChamp("debarquement_index", String(di));
+      if (lieu && inputsParChamp.debarquement_lieu && !inputsParChamp.debarquement_lieu.value) remplirChamp("debarquement_lieu", lieu);
+      bloc.remove();
+      const wp = wrapsParChamp["mode_paiement"];
+      if (wp) setTimeout(() => { try { wp.scrollIntoView({ behavior: "smooth", block: "center" }); } catch (e) {} }, 300);
+    });
+  }
 
   // ⇅ Inverser embarquement / débarquement : même chemin que la saisie (événement change → TWHL.ecrire)
   try {
@@ -8938,19 +9005,25 @@ function twBanniere(texte, bouton, action, duree) {
     }
     if (prix === null || recu === null || recu >= prix - 0.5) return;
     var k = id + "|argent|" + prix + "|" + recu; if (dejaConfirme(k)) return;
-    var r = await demander("💶 Il manque " + fr(prix - recu, true), "Le taximètre dit " + fr(prix, true) + ".\nTu as noté " + fr(recu, true) + " reçus.\n\nQue s'est-il passé ?", [
+    // v106 : AUCUNE remise sans accord de la centrale. Le chauffeur doit appeler avant.
+    var r = await demander("⛔ Il manque " + fr(prix - recu, true), "Le taximètre dit " + fr(prix, true) + ".\nTu as noté " + fr(recu, true) + " reçus.\n\nLes remises sont INTERDITES sans l'accord de la centrale.", [
       { texte: "✏️ Le client a payé " + fr(prix, true), valeur: "plein", couleur: BLEU },
-      { texte: "🤝 J'ai fait une réduction", valeur: "Réduction accordée", couleur: VERT },
-      { texte: "👛 Le client n'avait pas assez", valeur: "Client n'avait pas assez", couleur: VERT },
-      { texte: "✍️ Autre raison…", valeur: "autre", couleur: ORANGE }]);
+      { texte: "📞 La centrale m'a autorisé une remise", valeur: "Remise autorisée par la centrale (à confirmer)", couleur: ORANGE },
+      { texte: "👛 Le client n'a pas pu payer tout", valeur: "Client n'a pas payé tout", couleur: ORANGE }]);
     if (r === "plein") { ecrire(champ(carte, "sommes_percues"), String(prix)); return; }
-    var raison = r;
-    if (r === "autre") {
-      raison = (typeof demanderTexteDansPage === "function") ? await demanderTexteDansPage("Pourquoi " + fr(recu, true) + " au lieu de " + fr(prix, true) + " ?", "", "OK") : null;
-      if (!raison || !String(raison).trim()) return;
-    }
+    if (!r) return;
     noterConfirme(k);
-    ajouterNote(carte, "⚑ Reçu " + fr(recu, true) + " au lieu de " + fr(prix, true) + " : " + String(raison).trim());
+    var texteAlerte = "⚑ Reçu " + fr(recu, true) + " au lieu de " + fr(prix, true) + " : " + r;
+    ajouterNote(carte, texteAlerte);
+    // la centrale est prévenue tout de suite
+    try {
+      var sbm = (typeof supabase !== "undefined") ? supabase : null;
+      if (sbm) sbm.auth.getSession().then(function (rs) {
+        var uid = rs && rs.data && rs.data.session && rs.data.session.user && rs.data.session.user.id; if (!uid) return;
+        sbm.from("messages_chauffeur").insert({ chauffeur_id: uid, auteur: "chauffeur", auteur_id: uid, texte: "💶 " + texteAlerte.replace("⚑ ", "") + " — à vérifier" }).then(function () {}, function () {});
+      });
+    } catch (e) {}
+    try { if (typeof afficherToast === "function") afficherToast("📨 La centrale est prévenue de cet écart."); } catch (e) {}
   }
 
   function focusSur(inp) { if (inp && !inp.disabled) setTimeout(function () { try { inp.focus(); inp.select && inp.select(); } catch (e) {} }, 150); }

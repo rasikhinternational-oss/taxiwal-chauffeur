@@ -1570,6 +1570,7 @@ nav button.actif{ background:var(--tw-vert-fonce); border-color:var(--tw-vert-fo
     <button data-onglet="vehicules-jour">🚗 Véhicules du jour</button>
     <button data-onglet="photos-vehicules">📸 Photos véhicules</button>
     <button data-onglet="controle-uber">📸 Contrôle Uber / Bolt</button>
+    <button data-onglet="controle-chauffeurs">🕵️ Contrôle chauffeurs</button>
     <button data-onglet="vehicules">Véhicules</button>
     <button data-onglet="caisse">Caisse</button>
     <button data-onglet="partenaires">🤝 Partenaires</button>
@@ -1906,6 +1907,16 @@ nav button.actif{ background:var(--tw-vert-fonce); border-color:var(--tw-vert-fo
   <div id="pva-agrandi" role="dialog" aria-label="Photo agrandie"><span>✕</span><img alt="Photo du véhicule"></div>
 </section>
 
+<section id="section-controle-chauffeurs">
+  <h2 style="margin:0 0 6px;">🕵️ Contrôle chauffeurs</h2>
+  <p style="margin:0 0 10px; color:var(--gris); font-size:.88rem;">Vérifie les feuilles de route : km non déclarés, détours, prix au-dessus ou en dessous du tarif officiel, remises, compteurs qui ne se suivent pas.</p>
+  <div id="cc-periodes" style="display:flex; gap:6px; flex-wrap:wrap; margin-bottom:12px;">
+    <button type="button" data-cc-jours="1">Hier</button>
+    <button type="button" data-cc-jours="7">7 jours</button>
+    <button type="button" data-cc-jours="30" class="actif">30 jours</button>
+  </div>
+  <div id="cc-resultat">Choisis une période.</div>
+</section>
 <section id="section-controle-uber">
   <div class="ev-barre">
     <select id="cu-periode" style="flex:1;">
@@ -19072,6 +19083,80 @@ window.twImprimerTrajetsPrives=async function(opts){
     twImprimerTrajetsPrives({de:p.de,a:p.a,titre:p.titre,vehicule:sv.value,nomVehicule:sv.value?sv.options[sv.selectedIndex].textContent:""}); });
 }catch(e){ console.warn("[trajets privés admin]",e); }})();
 </script>
+<script>
+/* v106 — Admin : 🕵️ Contrôle chauffeurs (km, détours, prix vs tarif officiel, remises, index). Lecture seule. */
+(function(){try{
+  var sec=document.getElementById("section-controle-chauffeurs"), zone=document.getElementById("cc-resultat");
+  var nav=document.querySelector('nav button[data-onglet="controle-chauffeurs"]');
+  if(!sec||!zone||!nav) return;
+  var joursCC=30, dernier=null, filtreCh="";
+  var e=function(v){ return typeof esc==="function"?esc(v):String(v==null?"":v).replace(/[&<>"']/g,function(c){return {"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c];}); };
+  var n=function(v,d){ var x=parseFloat(v); if(!isFinite(x)) return "—"; return x.toLocaleString("fr-BE",{minimumFractionDigits:d||0,maximumFractionDigits:d||0}); };
+  var ymd=function(d){ return d.getFullYear()+"-"+String(d.getMonth()+1).padStart(2,"0")+"-"+String(d.getDate()).padStart(2,"0"); };
+  var dfr=function(s){ var p=String(s||"").split("-"); return p.length===3?p[2]+"/"+p[1]+"/"+p[0]:s; };
+  function periode(){ var f=new Date(); f.setDate(f.getDate()-1); var d=new Date(f); if(joursCC>1){ f=new Date(); d=new Date(); d.setDate(d.getDate()-(joursCC-1)); } return {de:ymd(d),a:ymd(f)}; }
+  async function charger(){
+    var p=periode(); zone.innerHTML="Analyse des feuilles du "+dfr(p.de)+" au "+dfr(p.a)+"…";
+    var r=await supabase.rpc("controle_chauffeurs",{p_debut:p.de,p_fin:p.a});
+    if(r.error){ zone.innerHTML='<div style="color:#b00020">Impossible de charger le contrôle : '+e(r.error.message)+'</div>'; return; }
+    dernier=r.data||{chauffeurs:[]}; rendre();
+  }
+  function ouvrirFeuille(chId,fid,date){
+    var b=document.querySelector('nav button[data-onglet="feuilles"]'); if(b) b.click();
+    if(typeof ouvrirSectionAdminPleinEcran==="function") ouvrirSectionAdminPleinEcran("feuilles");
+    setTimeout(function(){ var d=document.getElementById("fa-date"); if(d){ d.value=date; d.dispatchEvent(new Event("change")); }
+      if(typeof ouvrirFeuilleChauffeurFA==="function") ouvrirFeuilleChauffeurFA(chId,fid,date); },150);
+  }
+  function rendre(){
+    var L=(dernier&&dernier.chauffeurs)||[], seuil=parseFloat(dernier.seuil_eur_km)||0;
+    if(!L.length){ zone.innerHTML='<p style="color:var(--gris)">Aucune feuille de route sur cette période.</p>'; return; }
+    var totM=0,totK=0; L.forEach(function(c){ totM+=parseFloat(c.montant_manquant)||0; totK+=parseFloat(c.km_non_declares)||0; });
+    var h='<div style="display:grid; grid-template-columns:repeat(auto-fit,minmax(220px,1fr)); gap:10px; margin-bottom:14px;">';
+    h+='<div style="background:#7f1d1d; color:#fff; border-radius:12px; padding:14px;"><div style="font-size:.85rem; opacity:.9">💶 Argent manquant (toute l\'équipe)</div><div style="font-size:2rem; font-weight:900">'+n(totM,2)+' €</div><div style="font-size:.8rem; opacity:.9">prix dû − encaissé, sur la période</div></div>';
+    h+='<div style="background:#9a3412; color:#fff; border-radius:12px; padding:14px;"><div style="font-size:.85rem; opacity:.9">🛣️ Km non déclarés (toute l\'équipe)</div><div style="font-size:2rem; font-weight:900">'+n(totK)+' km</div><div style="font-size:.8rem; opacity:.9">trous dans les index du compteur</div></div></div>';
+    h+='<div style="display:grid; grid-template-columns:repeat(auto-fit,minmax(200px,1fr)); gap:8px; margin-bottom:14px;">';
+    L.forEach(function(c){ var m=parseFloat(c.montant_manquant)||0, k=parseFloat(c.km_non_declares)||0;
+      h+='<div class="cc-carte" data-ch="'+e(c.chauffeur_id)+'" style="cursor:pointer; background:#fff; color:#111; border:2px solid '+(m>0||k>0?'#b91c1c':'#cfcfcd')+'; border-radius:12px; padding:10px 12px;">'
+        +'<div style="font-weight:800">'+e(c.nom)+'</div>'
+        +'<div style="font-size:1.5rem; font-weight:900; color:'+(m>0?'#b91c1c':'#178a46')+'">'+n(m,2)+' € <small style="font-size:.75rem; font-weight:700">manquants</small></div>'
+        +'<div style="font-size:1.15rem; font-weight:800; color:'+(k>0?'#9a3412':'#178a46')+'">'+n(k)+' km <small style="font-size:.75rem">non déclarés</small></div>'
+        +'<div style="font-size:.85rem">❌ '+c.nb_rouge+' · ⚠️ '+c.nb_orange+'</div></div>'; });
+    h+='</div>';
+    h+='<div style="overflow-x:auto; margin-bottom:14px;"><table style="width:100%; border-collapse:collapse; background:#fff; color:#111; font-size:.85rem;"><thead><tr style="background:#111; color:#fff;">'
+      +['Chauffeur','Courses','Km roulés','Km en charge','% à vide','Recette caisse','Chiffre total','€/km roulé','€/km en charge','❌','⚠️'].map(function(t){return '<th style="padding:6px; text-align:left; white-space:nowrap">'+t+'</th>';}).join("")+'</tr></thead><tbody>';
+    L.forEach(function(c){ var ek=parseFloat(c.eur_km_ca), bas=seuil>0&&isFinite(ek)&&ek<seuil;
+      h+='<tr class="cc-ligne" data-ch="'+e(c.chauffeur_id)+'" style="border-bottom:1px solid #e5e5e5; cursor:pointer;">'
+        +'<td style="padding:6px; font-weight:800">'+e(c.nom)+'</td><td style="padding:6px">'+n(c.nb_courses)+'</td><td style="padding:6px">'+n(c.km_total)+'</td><td style="padding:6px">'+n(c.km_charge)+'</td>'
+        +'<td style="padding:6px; '+((parseFloat(c.pct_vide)||0)>60?'color:#b91c1c; font-weight:800':'')+'">'+n(c.pct_vide)+' %</td>'
+        +'<td style="padding:6px">'+n(c.recette,2)+' €</td><td style="padding:6px">'+n(c.chiffre,2)+' €</td>'
+        +'<td style="padding:6px; '+(bas?'color:#b91c1c; font-weight:800':'')+'">'+n(c.eur_km_ca,2)+' €'+(bas?' ⚠️':'')+'</td><td style="padding:6px">'+n(c.eur_km_charge,2)+' €</td>'
+        +'<td style="padding:6px; font-weight:800; color:#b91c1c">'+c.nb_rouge+'</td><td style="padding:6px; font-weight:800; color:#b45309">'+c.nb_orange+'</td></tr>'; });
+    h+='</tbody></table><div style="font-size:.75rem; color:var(--gris); margin-top:4px">Recette caisse = espèces, carte, QR, chèque (sans Uber, Bolt ni factures). Chiffre total = avec Uber, Bolt et factures. €/km comparé au seuil de '+n(seuil,2)+' €/km. Km roulés = sans les trajets privés.</div></div>';
+    var sel='<select id="cc-filtre-ch" style="margin-bottom:8px"><option value="">Tous les chauffeurs</option>'+L.map(function(c){return '<option value="'+e(c.chauffeur_id)+'"'+(filtreCh===c.chauffeur_id?' selected':'')+'>'+e(c.nom)+'</option>';}).join("")+'</select>';
+    h+='<h3 style="margin:10px 0 6px">Alertes détaillées</h3>'+sel+'<div id="cc-alertes">';
+    var nbA=0;
+    L.filter(function(c){return !filtreCh||c.chauffeur_id===filtreCh;}).forEach(function(c){
+      (c.alertes||[]).forEach(function(a){ nbA++;
+        var rouge=a.gravite==="❌";
+        var prix=(a.prix_declare!=null||a.prix_attendu!=null)?'<div style="font-size:.85rem; margin-top:3px">💶 Déclaré/encaissé : <b>'+n(a.prix_declare,2)+' €</b> · Tarif officiel : <b>'+n(a.prix_attendu,2)+' €</b>'+(a.km!=null?' · '+n(a.km)+' km':'')+(a.manque>0?' · <b style="color:#b91c1c">manque '+n(a.manque,2)+' €</b>':'')+'</div>':'';
+        var note=a.note?'<div style="font-size:.82rem; margin-top:3px; color:#444">📝 Raison donnée par le chauffeur : '+e(a.note)+'</div>':'';
+        h+='<div class="cc-alerte" data-ch="'+e(c.chauffeur_id)+'" data-f="'+e(a.feuille_id||"")+'" data-d="'+e(a.date)+'" style="cursor:pointer; background:'+(rouge?'#fde8e8':'#fff7e6')+'; color:#111; border-left:5px solid '+(rouge?'#b91c1c':'#d97706')+'; border-radius:8px; padding:8px 10px; margin-bottom:6px;">'
+          +'<div style="font-size:.8rem; color:#555">'+a.gravite+' <b>'+e(c.nom)+'</b> · '+dfr(a.date)+(a.course!=null?' · course n°'+a.course:'')+' · <u>ouvrir la feuille</u></div>'
+          +'<div style="font-size:.9rem; margin-top:2px">'+e(a.message)+'</div>'+prix+note+'</div>'; });
+    });
+    if(!nbA) h+='<p style="color:#178a46; font-weight:700">✅ Aucune alerte sur cette période.</p>';
+    h+='</div>';
+    zone.innerHTML=h;
+    var fs=document.getElementById("cc-filtre-ch"); if(fs) fs.addEventListener("change",function(){ filtreCh=fs.value; rendre(); });
+    zone.querySelectorAll(".cc-carte,.cc-ligne").forEach(function(x){ x.addEventListener("click",function(){ filtreCh=x.dataset.ch; rendre(); var a=document.getElementById("cc-alertes"); if(a) a.scrollIntoView({behavior:"smooth"}); }); });
+    zone.querySelectorAll(".cc-alerte").forEach(function(x){ x.addEventListener("click",function(){ if(x.dataset.f) ouvrirFeuille(x.dataset.ch,x.dataset.f,x.dataset.d); }); });
+  }
+  sec.querySelectorAll("[data-cc-jours]").forEach(function(b){ b.addEventListener("click",function(){
+    sec.querySelectorAll("[data-cc-jours]").forEach(function(x){x.classList.remove("actif");}); b.classList.add("actif");
+    joursCC=parseInt(b.dataset.ccJours,10)||30; charger(); }); });
+  nav.addEventListener("click",function(){ charger(); });
+}catch(err){ console.warn("[contrôle chauffeurs]",err); }})();
+</script>
 <script src="tw-accueil.js"></script>
 <script>
 /* v73 — Admin : accueil personnalisable (tuiles épinglées) + menu ☰ regroupé (toutes les fonctions, aucune supprimée).
@@ -19093,6 +19178,7 @@ window.twImprimerTrajetsPrives=async function(opts){
     it("carte","Carte chauffeurs","🗺️","k","#0f766e"),
     it("feuilles","Feuilles de route","📒","f","#9a3412"),
     it("controle-uber","Contrôle Uber / Bolt","📸","f","#2b2f36",{petit:true}),
+    it("controle-chauffeurs","Contrôle chauffeurs","🕵️","f","#7f1d1d",{petit:true}),
     it("caisse","Caisse","💶","f","#15803d",{petit:true}),
     it("carburant","Carburant","⛽","f","#d97706",{petit:true}),
     it("horaires","Horaires","🗓️","h","#2563eb",{petit:true}),
