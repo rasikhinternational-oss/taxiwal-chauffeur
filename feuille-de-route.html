@@ -7022,6 +7022,34 @@ if ("serviceWorker" in navigator) {
 }
 
 document.getElementById("btn-ajouter-ligne").addEventListener("click", async () => {
+  // v105 : OBLIGATOIRE avant une nouvelle course — le système va directement à la case qui manque.
+  try {
+    const f = feuilleActuelle || {};
+    const sansTaxi = feuilleSansTaximetre(f);
+    const debutManque = CHAMPS_SIGNATURE.filter(([c]) => /_debut$/.test(c))
+      .filter(([c]) => !(sansTaxi && !CHAMPS_HORS_TAXIMETRE.includes(c)))
+      .find(([c]) => f[c] === null || f[c] === undefined || f[c] === "");
+    if (debutManque) {
+      afficherToast("⛔ Avant ta première course, remplis : " + debutManque[1]);
+      allerAuChamp(debutManque[2]); setTimeout(() => surlignerChamp(document.getElementById(debutManque[2])), 400);
+      return;
+    }
+    const nums = numerosCourses(lignesActuelles || []);
+    for (const l of (lignesActuelles || [])) {
+      if (l.type_course === "prive" || l.cloturee) continue;
+      const manque = premiereCaseManquante(l);
+      const n = nums.get(l.id) || l.n_ordre;
+      etatManuelLignes.set(l.id, true); afficherLignes();
+      setTimeout(() => {
+        const carte = document.querySelector('.ligne-course[data-ligne-id="' + l.id + '"]');
+        const champ = carte && manque ? carte.querySelector('[data-champ="' + manque[0] + '"]') : null;
+        const cible = champ || carte;
+        if (cible) { cible.scrollIntoView({ behavior: "smooth", block: "center" }); surlignerChamp(champ); try { champ && champ.focus({ preventScroll: true }); } catch (_) {} }
+      }, 200);
+      afficherToast(manque ? "⛔ Course n° " + n + " : remplis « " + manque[1] + " », puis clôture-la." : "⛔ Clôture d'abord la course n° " + n + " (bouton « Clôturer »).");
+      return;
+    }
+  } catch (e) { console.warn("contrôle nouvelle course", e); }
   await terminerPauseSiEnCours("nouvelle course");
   const prochainNumero = lignesActuelles.length > 0
     ? Math.max(...lignesActuelles.map(l => l.n_ordre || 0)) + 1 : 1;
@@ -7102,6 +7130,28 @@ document.getElementById("btn-ajouter-ligne").addEventListener("click", async () 
     });
   });
 })();
+
+// v105 : les alertes automatiques (⚑ …) sont pour le gérant seulement : jamais imprimées
+function noteSansAlerte(t) { return String(t || "").split(" · ").filter(x => !/^\s*⚑/.test(x)).join(" · ").trim(); }
+// v105 : cases obligatoires d'une course, dans l'ordre où on les remplit
+function premiereCaseManquante(l) {
+  const v = k => l[k] !== null && l[k] !== undefined && String(l[k]).trim() !== "";
+  const mode = String(l.mode_paiement || ""), type = String(l.type_course || "");
+  const sansPrix = /uber|bolt|facture|annulee|qr/.test(mode) || type === "forfait" || type === "garage" || !!l.motif_sans_prix;
+  const liste = [
+    ["embarquement_heure", "heure d'embarquement"], ["embarquement_index", "index (km) à l'embarquement"], ["embarquement_lieu", "adresse d'embarquement"],
+    ["debarquement_heure", "heure de dépose"], ["debarquement_index", "index (km) à la dépose"], ["debarquement_lieu", "adresse de dépose"],
+    ["mode_paiement", "mode de paiement"]
+  ];
+  if (!sansPrix) liste.push(["prix_taximetre", "prix du taximètre"]);
+  if (type === "forfait" || mode === "cash" || mode === "carte") liste.push(["sommes_percues", "somme reçue"]);
+  return liste.find(([k]) => !v(k)) || null;
+}
+function surlignerChamp(el) {
+  if (!el) return;
+  el.style.outline = "4px solid #d32f2f"; el.style.outlineOffset = "2px"; el.style.background = "#fff0f0";
+  setTimeout(() => { el.style.outline = ""; el.style.outlineOffset = ""; el.style.background = ""; }, 6000);
+}
 
 // Signature en 2 étapes (bouton éloigné de « Clôturer cette course » pour éviter les erreurs)
 // Champs obligatoires pour signer (ordre : horaires, compteur voiture, puis ticket dans l'ordre du ticket)
@@ -7811,15 +7861,15 @@ document.getElementById("btn-imprimer-fr").addEventListener("click", async () =>
           }
           // ❌ Annulée : le nombre du taximètre s'il est noté (approche / attente), sinon « — » (le texte va dans Sommes perçues)
           if (l.mode_paiement === "annulee" && !chAnnLigneImp(l)) return prixAnnuleeImp(l) || "—";
-          if (l.motif_sans_prix) return `<span style="font-size:8px; font-weight:bold;">${esc(/^Autre/.test(l.motif_sans_prix) && l.note_chauffeur ? l.note_chauffeur : l.motif_sans_prix)}</span>`;
+          if (l.motif_sans_prix) return `<span style="font-size:8px; font-weight:bold;">${esc(/^Autre/.test(l.motif_sans_prix) && noteSansAlerte(l.note_chauffeur) ? noteSansAlerte(l.note_chauffeur) : l.motif_sans_prix)}</span>`;
           if (l.mode_paiement === "annulee") return "—";
           if (l.mode_paiement === "facture") {
             // 🧾 Facture : le montant s'il est connu, sinon « FACTURE »
             const pF = frNum(l.prix_taximetre);
             if (pF === null) return `<b style="font-size:8px;">FACTURE</b>`;
-            return esc(l.prix_taximetre) + (l.type_course === "forfait" ? `<br><span style="font-size:8px;">Forfait${l.motif_forfait ? " — " + esc(l.motif_forfait === "Autre" && l.note_chauffeur ? l.note_chauffeur : l.motif_forfait) : ""}</span>` : "");
+            return esc(l.prix_taximetre) + (l.type_course === "forfait" ? `<br><span style="font-size:8px;">Forfait${l.motif_forfait ? " — " + esc(l.motif_forfait === "Autre" && noteSansAlerte(l.note_chauffeur) ? noteSansAlerte(l.note_chauffeur) : l.motif_forfait) : ""}</span>` : "");
           }
-          if (l.type_course === "forfait") return "Forfait" + (l.motif_forfait ? `<br><span style="font-size:8px;">${esc(l.motif_forfait === "Autre" && l.note_chauffeur ? l.note_chauffeur : l.motif_forfait)}</span>` : "");
+          if (l.type_course === "forfait") return "Forfait" + (l.motif_forfait ? `<br><span style="font-size:8px;">${esc(l.motif_forfait === "Autre" && noteSansAlerte(l.note_chauffeur) ? noteSansAlerte(l.note_chauffeur) : l.motif_forfait)}</span>` : "");
           if (l.prix_taximetre == null || l.prix_taximetre === "") return l.mode_paiement === "facture" ? "Sur facture" : (l.type_course === "navette_aeroport" ? "Navette" : (l.type_course && !["normale", "forfait", "uber", "bolt", "prive", "garage"].includes(l.type_course) ? `<span style="font-size:8px; font-weight:bold;">${esc(libelleTypeCourse(l.type_course))}</span>` : ""));
           const typesConnus = ["", "normale", "forfait", "navette_aeroport", "uber", "bolt", "prive", "garage"];
           const typeLibre = l.type_course && !typesConnus.includes(l.type_course) ? `<br><span style="font-size:8px; font-weight:bold;">${esc(libelleTypeCourse(l.type_course))}</span>` : "";
@@ -8830,6 +8880,19 @@ function twBanniere(texte, bouton, action, duree) {
         return;
       }
     }
+    // v104 : même course tapée deux fois ?
+    if (emb !== null && deb !== null) {
+      var autres = ((typeof lignesActuelles !== "undefined" && lignesActuelles) || []).filter(function (x) { return String(x.id) !== String(id) && num(x.embarquement_index) === emb && num(x.debarquement_index) === deb; });
+      var kdb = id + "|dbl|" + emb + "|" + deb;
+      if (autres.length && !dejaConfirme(kdb)) {
+        var nn = (typeof numerosCourses === "function" ? numerosCourses(lignesActuelles).get(autres[0].id) : null) || autres[0].n_ordre;
+        var rd = await demander("⚠️ Course en double ?", "La course n° " + nn + " a déjà exactement les mêmes km (" + fr(emb) + " → " + fr(deb) + ").\nTu as peut-être ouvert deux fois la même course.",
+          [{ texte: "Oui, c'est un doublon : je préviens la centrale", valeur: "dbl", couleur: ORANGE }, { texte: "✅ Non, ce sont 2 courses différentes", valeur: "ok", couleur: VERT }]);
+        noterConfirme(kdb);
+        if (rd === "dbl") { ajouterNote(carte, "⚑ DOUBLON de la course n° " + nn + " — à supprimer par la centrale"); }
+        return;
+      }
+    }
     if (emb !== null && deb !== null) {
       var kd = id + "|deb|" + emb + "|" + deb; if (dejaConfirme(kd)) return;
       if (deb < emb && !tourDeCompteur(emb, deb)) {
@@ -8887,7 +8950,7 @@ function twBanniere(texte, bouton, action, duree) {
       if (!raison || !String(raison).trim()) return;
     }
     noterConfirme(k);
-    ajouterNote(carte, "Reçu " + fr(recu, true) + " au lieu de " + fr(prix, true) + " : " + String(raison).trim());
+    ajouterNote(carte, "⚑ Reçu " + fr(recu, true) + " au lieu de " + fr(prix, true) + " : " + String(raison).trim());
   }
 
   function focusSur(inp) { if (inp && !inp.disabled) setTimeout(function () { try { inp.focus(); inp.select && inp.select(); } catch (e) {} }, 150); }
