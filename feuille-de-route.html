@@ -1,6 +1,7 @@
 <!DOCTYPE html>
 <html lang="fr">
 <head>
+<!-- Feuille de route Taxi Wal — v108 (motifs en gros boutons) -->
 <meta http-equiv="Content-Security-Policy" content="object-src 'none'; base-uri 'self'">
 <script>
 // Messages d'erreur : aucun détail technique affiché à l'écran (le détail reste dans la console)
@@ -1256,6 +1257,8 @@ async function tenterClotureAuto(id) {
   if (window.TWAideSaisie && TWAideSaisie.questionOuverte()) { planifierClotureAuto(id, 3000); return; }
   if (!etatCompletude(ligne, null, feuilleActuelle).complet) return;
   if (uberPaiementAConfirmer(ligne)) return;
+  // v108 : reçu < prix → le chauffeur touche un bouton avant la clôture
+  if (window.TWMotif && TWMotif.aResoudre(ligne).length) { if (!(await TWMotif.resoudre(ligne))) return; if (ligne.cloturee) return; }
   const err = await cloturerLigneEnBase(ligne);
   if (err) { console.warn("Clôture auto impossible :", err.message); return; }
   afficherToast("✅ Course clôturée");
@@ -1750,7 +1753,7 @@ input:not([type=checkbox]):not([type=radio]):not([type=file]), select{ min-heigh
 <div id="bloc-pauses">
   <div id="entete-pauses" role="button" tabindex="0" aria-expanded="false" aria-controls="contenu-pauses" aria-label="Horaires et interruptions — ouvrir ou fermer">
     <div class="ep-txt">
-      <div class="ep-titre">Horaires &amp; interruptions</div>
+      <div class="ep-titre">Horaires &amp; pauses</div>
       <div id="resume-entete-pauses">🕐 —</div>
     </div>
     <button type="button" id="btn-pause-rapide">⏸️ Pause</button>
@@ -1906,6 +1909,11 @@ input:not([type=checkbox]):not([type=radio]):not([type=file]), select{ min-heigh
 
 <script src="https://unpkg.com/@supabase/supabase-js@2.45.4/dist/umd/supabase.js" crossorigin="anonymous"></script>
 <script>
+// v108 : bibliothèque Supabase introuvable (CDN bloqué / pas en copie) → 2e source, puis copie locale du site
+if (!window.supabase) document.write('<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js" crossorigin="anonymous"><\/script>');
+</script>
+<script>if (!window.supabase) document.write('<script src="supabase-2.45.4.js"><\/script>');</script>
+<script>
 // ================== MODE HORS LIGNE (pas de réseau) ==================
 // - Lectures : la dernière réponse reçue du serveur est gardée sur le téléphone ; sans réseau, l'app
 //   s'affiche avec ces données (il faut avoir ouvert l'app au moins une fois avec du réseau).
@@ -1958,6 +1966,9 @@ input:not([type=checkbox]):not([type=radio]):not([type=file]), select{ min-heigh
     var m = String((err && (err.message || err.code)) || "");
     return /JWT|PGRST30/i.test(m);
   }
+  // v108 : promesse limitée dans le temps (réseau qui ne répond pas)
+  var DELAI_DEPASSE = { delai: true };
+  function avecDelai(p, ms) { var t; return Promise.race([Promise.resolve(p).finally(function () { clearTimeout(t); }), new Promise(function (r) { t = setTimeout(function () { r(DELAI_DEPASSE); }, ms); })]); }
   function horsLigne() { return navigator.onLine === false || etat.reseauKO; }
 
   // ---- session enregistrée sur le téléphone (pour démarrer sans réseau) ----
@@ -2528,7 +2539,7 @@ input:not([type=checkbox]):not([type=radio]):not([type=file]), select{ min-heigh
     } else if (etat.enCours) {
       fond = "#1d4f86"; html = "🔄 Envoi en cours…";
     } else if (horsLigne()) {
-      fond = "#333"; html = "📴 Hors ligne — tu peux continuer, tout sera envoyé dès le retour du réseau (" + n + " en attente)";
+      fond = "#333"; html = (navigator.onLine === false ? "📴 Hors-ligne" : "📶 Le serveur ne répond pas") + " – tout est enregistré sur le téléphone" + (n ? " (" + n + " en attente d'envoi)" : "");
     } else if (n) {
       fond = "#b86e00"; html = "⏳ " + n + " modification(s) en attente d'envoi…";
     } else if (Date.now() < (etat.infoRefusJusqua || 0)) {
@@ -2642,7 +2653,9 @@ input:not([type=checkbox]):not([type=radio]):not([type=file]), select{ min-heigh
     // Sans réseau : la session enregistrée sur le téléphone suffit (pas de renvoi vers la connexion)
     auth.getSession = async function () {
       if (horsLigne()) { var s = sessionLocale(); if (s) return { data: { session: s }, error: null }; }
-      var r = await getSessionOrig();
+      // v108 : réseau faible (« connecté mais rien ne passe ») : jamais plus de 3 s d'attente au démarrage
+      var r = await avecDelai(getSessionOrig(), 3000);
+      if (r === DELAI_DEPASSE) { var s3 = sessionLocale(); if (s3) { etat.reseauKO = true; try { majBandeau(); } catch (e) {} return { data: { session: s3 }, error: null }; } r = await getSessionOrig(); }
       if (r && r.data && !r.data.session && r.error && estErreurReseau(r.error, r.error.status)) {
         var s2 = sessionLocale(); if (s2) return { data: { session: s2 }, error: null };
       }
@@ -2651,7 +2664,8 @@ input:not([type=checkbox]):not([type=radio]):not([type=file]), select{ min-heigh
     auth.getUser = async function (jwt) {
       if (!jwt && horsLigne()) { var u = utilisateurLocal(); if (u) return { data: { user: u }, error: null }; }
       var r;
-      try { r = await getUserOrig(jwt); } catch (e) { r = { data: { user: null }, error: e }; }
+      try { r = await avecDelai(getUserOrig(jwt), 3000); } catch (e) { r = { data: { user: null }, error: e }; }
+      if (r === DELAI_DEPASSE) { var u3 = !jwt && utilisateurLocal(); if (u3) { etat.reseauKO = true; try { majBandeau(); } catch (e) {} return { data: { user: u3 }, error: null }; } try { r = await getUserOrig(jwt); } catch (e) { r = { data: { user: null }, error: e }; } }
       if (r && r.data && r.data.user) return r;
       if (!jwt && r && r.error && (estErreurReseau(r.error, r.error.status) || horsLigne())) {
         var u2 = utilisateurLocal(); if (u2) return { data: { user: u2 }, error: null };
@@ -2675,8 +2689,26 @@ input:not([type=checkbox]):not([type=radio]):not([type=file]), select{ min-heigh
 const SUPABASE_URL = "https://dgtsgylgqucyzujvfkgo.supabase.co";
 const SUPABASE_KEY = "sb_publishable_-UQH_c6pHVqDVqU1SySBUw_5LYDbfYp";
 // Hors ligne : délai maximum + dernières données gardées sur le téléphone + file d'attente (voir TWHL)
-const supabase = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY, { global: { fetch: TWHL.fetch } });
-TWHL.installer(supabase, { app: "feuille", apresSync: () => { try { rechargerSilencieusement(); } catch (e) {} } });
+// v108 : jamais d'écran blanc — toute erreur au démarrage affiche un message lisible (les données restent sur le téléphone)
+(function () {
+  function montrer(msg) {
+    try {
+      if (document.getElementById("tw-erreur-demarrage")) return;
+      var d = document.createElement("div"); d.id = "tw-erreur-demarrage";
+      d.style.cssText = "position:sticky;top:0;z-index:100010;background:#b3141b;color:#fff;padding:12px 14px;font:600 15px/1.35 -apple-system,Arial,sans-serif;";
+      d.innerHTML = "⚠️ " + msg + "<br><span style=\"font-weight:400\">Tes saisies sont gardées sur le téléphone.</span> <button type=\"button\" style=\"margin-left:6px;padding:6px 10px;border:none;border-radius:8px;background:#fff;color:#b3141b;font-weight:800\">🔁 Recharger</button>";
+      d.querySelector("button").onclick = function () { location.reload(); };
+      (document.body || document.documentElement).insertBefore(d, (document.body || document.documentElement).firstChild);
+    } catch (e) {}
+  }
+  window.TWErreurDemarrage = montrer;
+  var t0 = Date.now();
+  window.addEventListener("error", function (e) { if (Date.now() - t0 < 20000 && e && e.message && !/ResizeObserver|Script error/.test(e.message)) montrer("Un problème est survenu au démarrage."); });
+  window.addEventListener("unhandledrejection", function (e) { var m = String((e && e.reason && (e.reason.message || e.reason)) || ""); if (/fetch|hors ligne|network|abort|load failed/i.test(m)) return; if (Date.now() - t0 < 20000) montrer("Démarrage incomplet (réseau ?)."); });
+  if (!window.supabase) montrer("📴 Reconnecte-toi une fois au réseau pour charger l'app (elle sera ensuite gardée sur ce téléphone).");
+})();
+const supabase = window.supabase ? window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY, { global: { fetch: TWHL.fetch } }) : null;
+if (supabase) TWHL.installer(supabase, { app: "feuille", apresSync: () => { try { rechargerSilencieusement(); } catch (e) {} } });
 // Déconnexion : on envoie d'abord ce qui attend ; sans réseau, avertissement avant de tout effacer du téléphone
 document.getElementById("btn-deconnexion-fr").addEventListener("click", async () => {
   if (!(await confirmerDansPage("Se déconnecter de l'application Taxi Wal ?", "Se déconnecter", "Annuler"))) return;
@@ -3174,7 +3206,7 @@ async function chargerVehiculeDuJour(uid, date) {
 // Une voiture utilisée par un autre chauffeur garde une petite note « (aussi utilisée par …) ».
 // null = pas de réseau / liste indisponible.
 async function chargerVehiculesDisponibles() {
-  if (TWHL.horsLigne()) return null;
+  if (TWHL.horsLigne()) { chargerVehiculesDisponibles.raison = "reseau"; return null; }
   let data = null;
   try {
     const r = await supabase.rpc("chauffeur_vehicules_choix", { p_date: dateLocaleISO() });
@@ -3184,6 +3216,7 @@ async function chargerVehiculesDisponibles() {
       if (!r2.error && Array.isArray(r2.data)) data = r2.data;
     }
   } catch (e) {}
+  chargerVehiculesDisponibles.raison = data ? null : ((navigator.onLine === false || TWHL.horsLigne()) ? "reseau" : "serveur");
   if (!data) return null;
   // + toute voiture active connue du téléphone que le serveur n'aurait pas renvoyée
   const ids = new Set(data.map(v => v.id));
@@ -3349,13 +3382,15 @@ async function choisirVehiculeDuJourLibre(plaqueSouhaitee) {
   for (let essai = 0; essai < 5; essai++) {
     const libres = await chargerVehiculesDisponibles();
     if (!libres) {
-      afficherToast("📴 Pas de réseau : choisir une voiture demande du réseau. Réessaie dès que le réseau revient.");
+      afficherToast(chargerVehiculesDisponibles.raison === "serveur"
+        ? "⚠️ Erreur du serveur Taxi Wal (ce n'est pas ton réseau). Réessaie dans un instant ou appelle la centrale."
+        : "📴 Pas de réseau : choisir une voiture demande du réseau. Réessaie dès que le réseau revient.");
       return null;
     }
     let vAccueil = null;
     if (essai === 0 && plaqueSouhaitee) { try { vAccueil = trouverVehiculeParPlaque(libres, plaqueSouhaitee); } catch (e) { vAccueil = null; } }
     const v = vAccueil || await choisirVehicule("🚗 Aucune voiture ne t'a été attribuée aujourd'hui — choisis ta voiture", {
-      liste: libres, libelleAnnuler: "Plus tard", note: libres.length ? "" : "Aucune voiture active pour le moment — appelle la centrale."
+      liste: libres, obligatoire: libres.length > 0, note: libres.length ? "" : "Aucune voiture active pour le moment — appelle la centrale."
     });
     if (!v) return null;
     const r = await enregistrerChoixVehicule(v);
@@ -4041,7 +4076,7 @@ async function feuillesDuJourOnglets(jour) {
 function boutonAutreVoiture() {
   const autre = document.createElement("button");
   autre.type = "button"; autre.id = "btn-changer-vehicule"; autre.className = "onglet-autre-voiture";
-  autre.innerHTML = `<span style="display:block; font-weight:900; font-size:1.18rem; white-space:nowrap;">➕ Autre voiture</span><span style="display:block; font-size:.9rem; font-weight:700; white-space:nowrap;">= nouvelle feuille</span>`;
+  autre.innerHTML = `<span style="display:block; font-weight:900; font-size:1.18rem; white-space:nowrap;">🚗 Changer de voiture</span><span style="display:block; font-size:.9rem; font-weight:700; white-space:nowrap;">= nouvelle feuille</span>`;
   autre.title = "🚗 Je change de voiture → nouvelle feuille";
   autre.style.cssText = "flex:1 1 170px; text-align:left; padding:12px 16px; border-radius:14px; min-height:72px; border:3px dashed var(--vert); background:#e3f5e9; color:var(--vert); box-shadow:0 2px 8px rgba(31,138,76,.18);";
   autre.addEventListener("click", () => { jourOnglets = null; ouvrirChangementVehicule(); });
@@ -4167,9 +4202,9 @@ function choisirVehicule(titre, opts) {
     annuler.type = "button"; annuler.textContent = opts.libelleAnnuler || "Annuler"; annuler.className = "btn-annuler-choix-vehicule";
     annuler.style.cssText = "display:block; width:100%; padding:12px; border-radius:12px; border:1px solid #ccc; background:#fff;";
     annuler.onclick = () => { fond.remove(); resolve(null); };
-    boite.appendChild(annuler);
+    if (!opts.obligatoire) boite.appendChild(annuler);   // v108c : pas de travail sans voiture → pas de « Plus tard »
     fond.appendChild(boite);
-    fond.addEventListener("click", (e) => { if (e.target === fond) { fond.remove(); resolve(null); } });
+    fond.addEventListener("click", (e) => { if (e.target === fond && !opts.obligatoire) { fond.remove(); resolve(null); } });
     document.body.appendChild(fond);
   });
 }
@@ -4284,6 +4319,8 @@ function choisirOptionsNouvelleFeuille(vehicule) {
 // Signature de la feuille actuelle avant d'en ouvrir une nouvelle : même contrôle que « Signer la feuille »
 async function signerFeuilleActuelleAvantNouvelle() {
   if (!feuilleActuelle || feuilleActuelle.verrouillee) return true;
+  // v108c : chaque course avec un problème d'argent → un bouton touché avant toute signature
+  if (window.TWMotif && !(await TWMotif.toutResoudre())) return false;
   // Heure de fin remplie automatiquement seulement si c'est la SEULE chose qui manque
   if (!feuilleActuelle.heure_fin && manquesSignature().length === 1) {
     const h = heureMaintenantTexte();
@@ -4922,7 +4959,7 @@ function afficherPauses() {
   if (zoneListe.contains(document.activeElement)) { listePausesARedessiner = true; majTotalPauses(); return; }
   listePausesARedessiner = false;
   let brouillons = brouillonsFeuille();
-  if (!verrou && !a.elements.length && !brouillons.length) brouillons = brouillonsPauses[feuilleActuelle.id] = [{ debut: "", fin: "" }];
+  // v108c : pas de pause vide par défaut (les pauses se font avec le bouton ⏸️ Pause)
   const lignes = a.elements.concat(verrou ? [] : brouillons);
   const champ = (cls, v, ph) => `<input type="text" inputmode="numeric" autocomplete="off" class="${cls}" value="${esc(v || "")}" placeholder="${ph}"${verrou ? " disabled" : ""}>`;
   document.getElementById("liste-pauses").innerHTML = lignes.map(e => e.brut
@@ -5413,6 +5450,7 @@ function construireLigneHtml(ligne, numeroAffiche) {
     const estCheckbox = type === "checkbox";
     const wrap = document.createElement("div");
     wrapsParChamp[champ] = wrap;
+    wrap.dataset.wrapChamp = champ;
     // « Sommes perçues » : on peut écrire un texte à la place du montant
     if (champ === "sommes_percues") {
       const zoneTexte = document.createElement("div");
@@ -6367,6 +6405,8 @@ function construireLigneHtml(ligne, numeroAffiche) {
     };
     btnCloturer.addEventListener("click", async () => {
       await completerPaiementAvantCloture();
+      // v108 : problème d'argent (pas d'argent noté, reçu < prix) → un bouton à toucher, sinon pas de clôture
+      if (window.TWMotif && !(await TWMotif.resoudre(ligne))) return;
       // Même règle que la clôture automatique : prix OU motif « pas de prix », sommes OU motif/texte
       const st = etatCompletude(ligne, null, feuilleActuelle);
       // Jamais bloquant : ce qui manque est signalé, la course est clôturée quand même et la centrale corrigera
@@ -6381,11 +6421,17 @@ function construireLigneHtml(ligne, numeroAffiche) {
       majInfoCompletude();
       const aVerifier = st.bloquants.filter(x => !/manquante\.$/.test(x));
       let message = "";
-      if (manques.length) message += "⚠️ Il manque : " + manques.join(", ") + ".\n\nTu peux continuer, la centrale corrigera.\n\n";
+      const manquesBloquants = manques.filter(x => !/\(app retenu\)/.test(x));
+      if (manquesBloquants.length) {
+        // v108c : impossible de clôturer une course incomplète (prix ou motif, argent ou motif…)
+        alert("⛔ Avant de clôturer, il manque : " + manquesBloquants.join(", ") + ".");
+        try { const c = document.querySelector('.ligne-course[data-ligne-id="' + ligne.id + '"]'); const m0 = [...st.champs][0]; if (c && m0) { c._accForce = m0; window.TWPasAPas && TWPasAPas.maj(true); } } catch (e) {}
+        return;
+      }
       if (aVerifier.length) message += "⚠️ Index à vérifier :\n• " + aVerifier.join("\n• ") + "\n\n";
       message += "Clôturer cette course ? Tu ne pourras plus la modifier ensuite (seule la direction pourra).";
-      if (!(await confirmerDansPage(message, manques.length || aVerifier.length ? "✅ Clôturer quand même" : "✅ Oui, clôturer", "Annuler"))) return;
-      const err = await cloturerLigneEnBase(ligne, manques);
+      if (!(await confirmerDansPage(message, aVerifier.length ? "✅ J'ai vérifié, clôturer" : "✅ Oui, clôturer", "Annuler"))) return;
+      const err = await cloturerLigneEnBase(ligne, []);   // v108c : rien ne manque (sinon bloqué plus haut) → aucune alerte « il manque » au gérant
       if (err) { alert("Erreur : " + err.message); return; }
       afficherToast("✅ Course clôturée");
     });
@@ -7096,6 +7142,19 @@ document.getElementById("btn-ajouter-ligne").addEventListener("click", async () 
     const debutManque = CHAMPS_SIGNATURE.filter(([c]) => /_debut$/.test(c))
       .filter(([c]) => !(sansTaxi && !CHAMPS_HORS_TAXIMETRE.includes(c)))
       .find(([c]) => f[c] === null || f[c] === undefined || f[c] === "");
+    if (debutManque && window.TWDebutService) {
+      if (!(await TWDebutService.ouvrir())) return;
+      // les cases sont enregistrées (hors ligne compris) : on attend qu'elles soient dans la feuille, puis la course s'ouvre
+      for (let k = 0; k < 30; k++) {
+        const f2 = feuilleActuelle || {};
+        if (!CHAMPS_SIGNATURE.filter(([c]) => /_debut$/.test(c)).filter(([c]) => !(sansTaxi && !CHAMPS_HORS_TAXIMETRE.includes(c))).some(([c]) => f2[c] === null || f2[c] === undefined || f2[c] === "")) break;
+        await new Promise(r => setTimeout(r, 200));
+      }
+      const f = feuilleActuelle || {};
+      const encore = CHAMPS_SIGNATURE.filter(([c]) => /_debut$/.test(c)).filter(([c]) => !(sansTaxi && !CHAMPS_HORS_TAXIMETRE.includes(c)))
+        .find(([c]) => f[c] === null || f[c] === undefined || f[c] === "");
+      if (!encore) { setTimeout(() => document.getElementById("btn-ajouter-ligne").click(), 300); return; }
+    }
     if (debutManque) {
       afficherToast("⛔ Avant ta première course, remplis : " + debutManque[1]);
       allerAuChamp(debutManque[2]); setTimeout(() => surlignerChamp(document.getElementById(debutManque[2])), 400);
@@ -7158,8 +7217,9 @@ document.getElementById("btn-ajouter-ligne").addEventListener("click", async () 
       <div><label>Heure de fin</label><input id="tp-hf" inputmode="numeric" placeholder="ex : 1745"><button type="button" class="tp-maint" data-m="tp-hf">🕐 Maintenant</button></div>
       <div><label>Km début (compteur)</label><input id="tp-kd" inputmode="decimal" value="${kmDebut}"></div>
       <div><label>Km fin (compteur)</label><input id="tp-kf" inputmode="decimal" placeholder="ex : 486"></div></div>
-      <label>Motif (obligatoire)</label><input id="tp-motif" placeholder="ex : déposé les enfants à La Louvière">
-      <div class="tp-chips">${["Enfants", "Traduction", "Carwash", "Garage", "Plein carburant", "Personnel"].map(x => `<button type="button" data-c="${x}">${x}</button>`).join("")}</div>
+      <label>Motif : touche un bouton</label>
+      <div class="tp-chips">${["👧 Enfants", "🗣️ Traduction", "🧽 Carwash", "🔧 Garage", "⛽ Plein carburant", "🏠 Personnel"].map(x => `<button type="button" data-c="${x}" style="min-height:48px;font-size:1rem;font-weight:800">${x}</button>`).join("")}</div>
+      <input id="tp-motif" placeholder="Détail (facultatif)" style="font-size:.9rem">
       <div id="tp-msg" style="color:#b3261e;font-weight:700;margin-top:8px;min-height:1.2em"></div>
       <button type="button" class="tp-ok">✅ Enregistrer le trajet privé</button><button type="button" class="tp-x">Annuler</button></div>`;
     document.body.appendChild(f);
@@ -7168,15 +7228,15 @@ document.getElementById("btn-ajouter-ligne").addEventListener("click", async () 
       const t = e.target;
       if (t === f || t.classList.contains("tp-x")) { f.remove(); return; }
       if (t.dataset.m) { $(t.dataset.m).value = hm(); return; }
-      if (t.dataset.c) { const m = $("tp-motif"); m.value = m.value.trim() ? m.value.trim() + " · " + t.dataset.c : t.dataset.c; m.focus(); return; }
+      if (t.dataset.c) { f._tpChoix = t.dataset.c; f.querySelectorAll("[data-c]").forEach(x => { x.style.background = x === t ? "#1f8a4c" : ""; x.style.color = x === t ? "#fff" : ""; }); return; }
       if (!t.classList.contains("tp-ok")) return;
       const hd = normH($("tp-hd").value), hf = $("tp-hf").value.trim() ? normH($("tp-hf").value) : null;
-      const kd = num($("tp-kd").value), kf = num($("tp-kf").value), motif = $("tp-motif").value.trim();
+      const kd = num($("tp-kd").value), kf = num($("tp-kf").value), detailTp = $("tp-motif").value.trim(), motif = (f._tpChoix ? f._tpChoix + (detailTp ? " (" + detailTp + ")" : "") : detailTp);
       if (!hd) { msg.textContent = "Heure de début : écris par ex. 1710 ou 17:10."; return; }
       if ($("tp-hf").value.trim() && !hf) { msg.textContent = "Heure de fin : écris par ex. 1745 ou 17:45."; return; }
       if (kd === null || isNaN(kd)) { msg.textContent = "Km début : écris le compteur."; return; }
       if (isNaN(kf)) { msg.textContent = "Km fin : uniquement des chiffres."; return; }
-      if (motif.length < 2) { msg.textContent = "Écris le motif (ex : enfants, traduction…)."; return; }
+      if (motif.length < 2) { msg.textContent = "Touche un bouton pour le motif (Enfants, Carwash…)."; return; }
       if (kf !== null && kf < kd && !(kd >= 900 && kf < 150)) {
         if (!confirm("Km fin (" + kf + ") plus petit que km début (" + kd + ").\nJe confirme quand même ?")) return;
       }
@@ -7365,6 +7425,7 @@ document.getElementById("chk-fin-journee").addEventListener("change", (e) => {
 document.getElementById("btn-signer-annuler").addEventListener("click", () => { document.getElementById("etape-signature").style.display = "none"; });
 document.getElementById("btn-signer-confirmer").addEventListener("click", async () => {
   if (manquesSignature().length || !document.getElementById("chk-fin-journee").checked) return;
+  if (window.TWMotif && !(await TWMotif.toutResoudre())) return;
   document.getElementById("etape-signature").style.display = "none";
   await terminerPauseSiEnCours("clôture");
 
@@ -9004,6 +9065,8 @@ function twBanniere(texte, bouton, action, duree) {
       }
     }
     if (prix === null || recu === null || recu >= prix - 0.5) return;
+    // v108c : plus de question pendant la saisie — la remise est demandée en boutons À LA CLÔTURE (TWMotif, même règle v106)
+    if (window.TWMotif) return;
     var k = id + "|argent|" + prix + "|" + recu; if (dejaConfirme(k)) return;
     // v106 : AUCUNE remise sans accord de la centrale. Le chauffeur doit appeler avant.
     var r = await demander("⛔ Il manque " + fr(prix - recu, true), "Le taximètre dit " + fr(prix, true) + ".\nTu as noté " + fr(recu, true) + " reçus.\n\nLes remises sont INTERDITES sans l'accord de la centrale.", [
@@ -9121,6 +9184,471 @@ window.TWFinCoursePlusTard = function () {
     h.textContent = "Identité · " + [g("identite-chauffeur"), g("identite-plaque")].filter(function(x){return x&&x!=="—";}).join(" · "); }
   h.addEventListener("click", function(){ b.classList.toggle("ouvert"); });
   setInterval(resume, 3000); setTimeout(resume, 800);
+})();
+</script>
+<script>
+// ================== v108 : MOTIFS EN GROS BOUTONS (1 toucher = enregistré, hors ligne compris) ==================
+// Rien à écrire. Question posée SEULEMENT s'il y a un problème d'argent (pas d'argent noté, reçu < prix). Les km à vide : calculés par le serveur.
+// Impossible de clôturer la course / signer la feuille sans avoir touché un bouton.
+// Enregistré dans les colonnes existantes : note_chauffeur (« ⚑ … », vu par le gérant seulement),
+// motif_sans_prix / sommes_texte / mode_paiement pour une course sans argent. Aucune nouvelle table.
+(function () {
+  var MOTIFS_REMISE = ["📞 Remise autorisée par la centrale", "👛 Le client n'a pas pu payer tout", "🧮 Erreur de prix au taximètre", "📞 Autre – centrale prévenue"];
+  var CAISSE = ["cash", "carte", "qr", "cheque", "cheque_social"];
+  function n(v) { return (typeof frNum === "function") ? frNum(v) : (v == null || String(v).trim() === "" ? null : Number(String(v).replace(",", "."))); }
+  function eur(x) { return (Math.round(x * 100) / 100).toLocaleString("fr-BE", { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + " €"; }
+  function note(l) { return String((l && l.note_chauffeur) || ""); }
+
+  // ---- la petite fenêtre du bas : gros boutons, texte facultatif ----
+  function feuilleBas(titre, texte, choix, opts) {
+    opts = opts || {};
+    return new Promise(function (resolve) {
+      var fond = document.createElement("div");
+      fond.className = "tw-aide-dlg tw-motif-dlg";
+      fond.style.cssText = "position:fixed;inset:0;z-index:100003;background:rgba(0,0,0,.55);display:flex;align-items:flex-end;justify-content:center;";
+      var b = document.createElement("div");
+      b.style.cssText = "background:#fff;color:#111;width:100%;max-width:520px;border-radius:18px 18px 0 0;padding:16px 14px calc(env(safe-area-inset-bottom,0px) + 14px);font:16px/1.35 -apple-system,Arial,sans-serif;max-height:90vh;overflow:auto;";
+      var h = document.createElement("div"); h.style.cssText = "font-weight:900;font-size:1.15rem;"; h.textContent = titre; b.appendChild(h);
+      if (texte) { var t = document.createElement("div"); t.style.cssText = "color:#444;margin:4px 0 10px;white-space:pre-wrap;"; t.textContent = texte; b.appendChild(t); }
+      var g = document.createElement("div"); g.style.cssText = "display:grid;grid-template-columns:1fr 1fr;gap:8px;";
+      var detail = document.createElement("input");
+      function fin(v) { fond.remove(); resolve(v); }
+      choix.forEach(function (c) {
+        var x = document.createElement("button"); x.type = "button"; x.textContent = c.texte;
+        x.style.cssText = "min-height:64px;padding:10px 8px;border-radius:14px;border:2px solid " + (c.couleur || "#d0d0cc") + ";background:" + (c.fond || "#f6f6f3") + ";color:#111;font-weight:800;font-size:1rem;line-height:1.15;" + (c.large ? "grid-column:1 / -1;" : "");
+        x.onclick = function (e) { e.stopPropagation(); var d = detail.value.trim(); fin({ valeur: c.valeur !== undefined ? c.valeur : c.texte, detail: d }); };
+        g.appendChild(x);
+      });
+      b.appendChild(g);
+      if (!opts.sansDetail) {
+        detail.type = "text"; detail.placeholder = "Détail (facultatif)"; detail.autocomplete = "off";
+        detail.style.cssText = "width:100%;box-sizing:border-box;margin-top:10px;padding:9px;border:1px solid #ddd;border-radius:10px;font-size:.9rem;";
+        b.appendChild(detail);
+      }
+      if (opts.retour) {
+        var r = document.createElement("button"); r.type = "button"; r.textContent = opts.retour;
+        r.style.cssText = "width:100%;margin-top:10px;padding:12px;border:none;border-radius:12px;background:#e5e5e5;color:#111;font-weight:700;";
+        r.onclick = function (e) { e.stopPropagation(); fin(null); };
+        b.appendChild(r);
+      }
+      b.addEventListener("click", function (e) { e.stopPropagation(); });
+      fond.appendChild(b); document.body.appendChild(fond);
+      try { if (navigator.vibrate) navigator.vibrate(120); } catch (e) {}
+    });
+  }
+  function avecDetail(r) { return r.valeur + (r.detail ? " (" + r.detail.replace(/[·⚑]/g, " ").trim() + ")" : ""); }
+
+  // ---- détection des problèmes d'une course ----
+  function argentManquant(l) {
+    if (!l || (typeof estPriveOuGarage === "function" && estPriveOuGarage(l.type_course))) return null;
+    if (l.type_course === "forfait" || l.motif_forfait) return null;
+    if (CAISSE.indexOf(l.mode_paiement) < 0) return null;
+    var prix = n(l.prix_taximetre), recu = n(l.sommes_percues), pb = n(l.pourboire) || 0;
+    if (prix === null || prix <= 0 || recu === null) return null;
+    return (recu - pb < prix - 0.5) ? { prix: prix, recu: recu - pb } : null;
+  }
+  function sansArgent(l) {
+    if (!l || l.cloturee || l.mode_paiement === "annulee") return false;
+    if (typeof etatCompletude !== "function") return false;
+    try { return etatCompletude(l, null, feuilleActuelle).champs.has("sommes_percues"); } catch (e) { return false; }
+  }
+  function aResoudre(l) {
+    var p = [];
+    // v108b : les km à vide ne sont JAMAIS demandés au chauffeur (calculés par le serveur : dépose → client suivant)
+    if (sansArgent(l)) p.push({ type: "argent" });
+    var a = argentManquant(l); if (a && note(l).indexOf("⚑ Reçu") < 0) p.push({ type: "remise", prix: a.prix, recu: a.recu });
+    return p;
+  }
+
+  // ---- enregistrement (même file hors ligne que le reste de l'app) ----
+  async function ajouterAlerte(l, texte) {
+    var ancien = note(l).trim();
+    if (ancien.indexOf(texte) >= 0) return true;
+    var v = (ancien ? ancien + " · " : "") + texte;
+    var r = await TWHL.ecrire({ op: "rpc", fn: "maj_note_billet_ligne", args: { p_ligne: l.id, p_champ: "note_chauffeur", p_valeur: v },
+      table: "lignes_feuille_route", match: { id: l.id }, local: { note_chauffeur: v }, label: "Motif" });
+    if (r && r.error) { alert("Erreur : " + r.error.message); return false; }
+    l.note_chauffeur = v;
+    var carte = document.querySelector('.ligne-course[data-ligne-id="' + l.id + '"] .note-chauffeur'); if (carte) carte.value = v;
+    return true;
+  }
+  async function ecrireLigne(l, maj) {
+    var r = await TWHL.ecrire({ table: "lignes_feuille_route", op: "update", match: { id: l.id }, payload: maj,
+      optimiste: Object.assign({}, l, maj), label: "Motif" });
+    if (r && r.error) { alert("Erreur : " + r.error.message); return false; }
+    Object.assign(l, maj);
+    var carte = document.querySelector('.ligne-course[data-ligne-id="' + l.id + '"]');
+    if (carte) Object.keys(maj).forEach(function (c) { var i = carte.querySelector('[data-champ="' + c + '"]'); if (i) i.value = maj[c] == null ? "" : maj[c]; });
+    return true;
+  }
+  function prevenirCentrale(texte) {
+    // comme v106 : la centrale est prévenue tout de suite (si réseau ; le motif, lui, est toujours gardé hors ligne)
+    try {
+      supabase.auth.getSession().then(function (rs) {
+        var uid = rs && rs.data && rs.data.session && rs.data.session.user && rs.data.session.user.id; if (!uid) return;
+        supabase.from("messages_chauffeur").insert({ chauffeur_id: uid, auteur: "chauffeur", auteur_id: uid, texte: texte }).then(function () {}, function () {});
+      });
+    } catch (e) {}
+  }
+
+  // ---- une question par problème ; renvoie false si le chauffeur revient à la course ----
+  async function resoudreUn(l, p, num) {
+    var titreCourse = "Course n° " + (num || l.n_ordre || "?");
+    if (p.type === "argent") {
+      var prix = n(l.prix_taximetre);
+      var ch = [];
+      if (prix !== null && prix > 0) ch.push({ texte: "💶 Le client a payé " + eur(prix), valeur: "paye", large: true, couleur: "#1f8a4c", fond: "#e7f5ec" });
+      ch.push({ texte: "❌ Client a annulé", valeur: "annule" }, { texte: "🧾 Facture / compte client", valeur: "facture" },
+        { texte: "🆓 Gratuite – la centrale a donné son accord", valeur: "gratuit" }, { texte: "📞 Autre – centrale prévenue", valeur: "autre" });
+      var r2 = await feuilleBas("💶 Aucun argent noté", titreCourse + " : que s'est-il passé ?", ch, { retour: "← Je tape le montant reçu" });
+      if (!r2) return false;
+      var d = r2.detail ? " (" + r2.detail + ")" : "";
+      if (r2.valeur === "paye") return ecrireLigne(l, { sommes_percues: prix });
+      if (r2.valeur === "annule") { prevenirCentrale("❌ " + titreCourse + " : client a annulé" + d + " — à vérifier"); return ecrireLigne(l, { mode_paiement: "annulee", sommes_texte: "Course annulée par le client" + d }); }
+      if (r2.valeur === "facture") { prevenirCentrale("🧾 " + titreCourse + " : facture / compte client" + d + " — à vérifier"); return ecrireLigne(l, { mode_paiement: "facture", sommes_texte: "🧾 Facture / compte client" + d }); }
+      if (r2.valeur === "gratuit") {
+        // comme une remise : seulement avec l'accord de la centrale, signalé au gérant (⚑) qui doit valider
+        prevenirCentrale("🆓 " + titreCourse + " : course gratuite, accord de la centrale" + d + " — à confirmer");
+        if (!(await ecrireLigne(l, { motif_sans_prix: "🆓 Course gratuite (accord centrale)" + d, sommes_texte: "🆓 Course gratuite (accord centrale)" + d }))) return false;
+        return ajouterAlerte(l, "⚑ 🆓 Course gratuite : accord de la centrale (à confirmer)" + d);
+      }
+      prevenirCentrale("📞 " + titreCourse + " : pas d'argent reçu" + d + " — à vérifier");
+      return ecrireLigne(l, { motif_sans_prix: "📞 Autre – centrale prévenue" + d, sommes_texte: "📞 Autre – centrale prévenue" + d });
+    }
+    if (p.type === "remise") {
+      // v106 conservé : AUCUNE remise sans l'accord de la centrale
+      var ch3 = [{ texte: "✏️ Le client a payé " + eur(p.prix), valeur: "plein", large: true, couleur: "#1d4f86", fond: "#e8f0fa" }]
+        .concat(MOTIFS_REMISE.map(function (m) { return { texte: m }; }));
+      var r3 = await feuilleBas("⛔ Il manque " + eur(p.prix - p.recu), titreCourse + " : taximètre " + eur(p.prix) + ", reçu " + eur(p.recu) + ".\nLes remises sont INTERDITES sans l'accord de la centrale.", ch3, { retour: "← Je corrige le montant" });
+      if (!r3) return false;
+      if (r3.valeur === "plein") return ecrireLigne(l, { sommes_percues: p.prix + (n(l.pourboire) || 0) });
+      var txt = "⚑ Reçu " + eur(p.recu) + " au lieu de " + eur(p.prix) + " : " + avecDetail(r3);
+      prevenirCentrale("💶 " + titreCourse + " : " + txt.replace("⚑ ", "") + " — à vérifier");
+      return ajouterAlerte(l, txt);
+    }
+    return true;
+  }
+  async function resoudre(l, num) {
+    var garde = 0, p;
+    while ((p = aResoudre(l)).length && garde++ < 6) { if (!(await resoudreUn(l, p[0], num))) return false; }
+    return true;
+  }
+  function numeroDe(l) { try { return numerosCourses(lignesActuelles).get(l.id); } catch (e) { return null; } }
+  async function toutResoudre() {
+    var ls = ((typeof lignesActuelles !== "undefined" && lignesActuelles) || []);
+    for (var i = 0; i < ls.length; i++) { if (aResoudre(ls[i]).length && !(await resoudre(ls[i], numeroDe(ls[i])))) return false; }
+    return true;
+  }
+  window.TWMotif = { aResoudre: aResoudre, resoudre: function (l) { return resoudre(l, numeroDe(l)); }, toutResoudre: toutResoudre, feuilleBas: feuilleBas, argentManquant: argentManquant };
+
+  // ---- signature de la feuille : toutes les courses avec un problème doivent avoir un bouton touché ----
+  var enCours = false;
+  document.addEventListener("click", async function (e) {
+    var b = e.target && e.target.closest && e.target.closest("#btn-signer, #btn-signer-confirmer");
+    if (!b || enCours) return;
+    var ls = ((typeof lignesActuelles !== "undefined" && lignesActuelles) || []).filter(function (l) { return aResoudre(l).length; });
+    if (!ls.length) return;
+    e.preventDefault(); e.stopImmediatePropagation();
+    enCours = true;
+    try {
+      for (var i = 0; i < ls.length; i++) {
+        var l = ls[i], p;
+        while ((p = aResoudre(l)).length) { if (!(await resoudreUn(l, p[0], numeroDe(l)))) return; }
+      }
+    } finally { enCours = false; }
+    b.click();
+  }, true);
+})();
+</script>
+<style>
+/* v108 : saisie PAS À PAS en accordéon — un seul bloc ouvert en grand, les autres en une petite ligne */
+.ligne-course [data-wrap-champ].acc-ferme > *:not(.acc-resume){ display:none !important; }
+.ligne-course [data-wrap-champ] > .acc-resume{ display:none; }
+.ligne-course [data-wrap-champ].acc-ferme{ grid-column:1 / -1; min-width:0; }
+.ligne-course [data-wrap-champ].acc-ferme > .acc-resume{ display:flex !important; }
+.acc-resume{ align-items:center; gap:8px; width:100%; box-sizing:border-box; min-height:40px; padding:7px 10px; margin:0; border:1px solid #d6d6d2; border-radius:10px; background:#f7f7f4; color:#111; font-size:.9rem; text-align:left; cursor:pointer; }
+.acc-resume .acc-t{ flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.acc-resume.acc-ok{ border-color:#bfe0cb; background:#eef8f1; }
+.acc-resume.acc-vide{ color:#666; border-style:dashed; }
+.ligne-course [data-wrap-champ].acc-ouvert{ grid-column:1 / -1; padding:10px; border:2px solid #1f8a4c; border-radius:14px; background:#fff; }
+.ligne-course [data-wrap-champ].acc-ouvert > label{ font-size:1.05rem; font-weight:800; }
+.ligne-course [data-wrap-champ].acc-ouvert input:not([type=checkbox]){ font-size:1.35rem; min-height:52px; }
+.acc-retour{ display:inline-block; margin:6px 0 0; padding:4px 8px; border:none; background:none; color:#1d4f86; font-size:.82rem; text-decoration:underline; }
+.acc-motif{ grid-column:1 / -1; }
+@media (max-width:380px){ .acc-resume{ font-size:.84rem; } .ligne-course [data-wrap-champ].acc-ouvert input:not([type=checkbox]){ font-size:1.2rem; } }
+</style>
+<script>
+(function () {
+  var OPTION_VIDE = /^\s*(—|-|\(|Choisir)/;
+  function texteValeur(w) {
+    var i = w.querySelector("[data-champ]"); if (!i) return "";
+    if (i.type === "checkbox") return i.checked ? "oui" : "";
+    if (i.tagName === "SELECT") { var o = i.options[i.selectedIndex]; return i.value && o && !OPTION_VIDE.test(o.text) ? o.text : (i.value || ""); }
+    return String(i.value || "").trim();
+  }
+  function libelle(w) { var l = w.querySelector("label"); return l ? l.textContent.replace(/\s+/g, " ").trim() : w.dataset.wrapChamp; }
+  function ligneDe(carte) { try { return (lignesActuelles || []).find(function (x) { return String(x.id) === carte.dataset.ligneId; }); } catch (e) { return null; } }
+  function resume(w) {
+    var r = w.querySelector(":scope > .acc-resume");
+    if (!r) {
+      r = document.createElement("button"); r.type = "button"; r.className = "acc-resume";
+      r.addEventListener("click", function (e) { e.stopPropagation(); var c = w.closest(".ligne-course"); c._accForce = w.dataset.wrapChamp; majCarte(c, true); });
+      w.insertBefore(r, w.firstChild);
+    }
+    return r;
+  }
+  function majCarte(carte, focus) {
+    var l = ligneDe(carte); if (!l || l.cloturee || carte.classList.contains("acc-off")) return;
+    var manque = new Set();
+    try { manque = etatCompletude(l, null, feuilleActuelle).champs; } catch (e) {}
+    // v108c : « Pas de prix ? motif » seulement si le prix tapé est 0 (ou si un motif est déjà choisi) ; il passe alors en premier
+    var wm = carte.querySelector('[data-wrap-champ="motif_sans_prix"]'), ip = carte.querySelector('[data-champ="prix_taximetre"]');
+    var prix0 = false;
+    if (wm) { var pv = ip ? String(ip.value || "").trim().replace(",", ".") : ""; prix0 = pv !== "" && Number(pv) === 0;
+      var im = wm.querySelector("[data-champ]"); wm.classList.toggle("acc-cache", !(prix0 || (im && im.value))); }
+    if (prix0 && wm && !(wm.querySelector("[data-champ]") || {}).value && !carte._accForce) carte._accForce = "motif_sans_prix";
+    var wraps = [].slice.call(carte.querySelectorAll("[data-wrap-champ]")).filter(function (w) { return w.style.display !== "none" && w.offsetParent !== null || w.classList.contains("acc-ferme"); })
+      .filter(function (w) { return w.style.display !== "none" && !w.classList.contains("acc-cache"); });
+    var actif = document.activeElement, ouvert = null;
+    // bloc où le chauffeur est en train d'écrire : reste ouvert
+    wraps.forEach(function (w) { if (!ouvert && actif && w.contains(actif) && actif.matches("input,textarea,select")) ouvert = w; });
+    if (!ouvert && carte._accForce) ouvert = wraps.find(function (w) { return w.dataset.wrapChamp === carte._accForce; }) || null;
+    // v108c : le mode de paiement avant les sommes perçues (en cash, les sommes se remplissent toutes seules)
+    if (!ouvert && manque.has("mode_paiement") && !manque.has("prix_taximetre")) ouvert = wraps.find(function (w) { return w.dataset.wrapChamp === "mode_paiement"; }) || null;
+    if (!ouvert) ouvert = wraps.find(function (w) { return manque.has(w.dataset.wrapChamp) && !texteValeur(w); }) || wraps.find(function (w) { return manque.has(w.dataset.wrapChamp); }) || null;
+    var precedent = null;
+    wraps.forEach(function (w) {
+      var r = resume(w), v = texteValeur(w), estOuvert = w === ouvert;
+      w.classList.toggle("acc-ferme", !estOuvert); w.classList.toggle("acc-ouvert", estOuvert);
+      var oblig = manque.has(w.dataset.wrapChamp);
+      r.className = "acc-resume " + (v && !oblig ? "acc-ok" : "acc-vide");
+      r.innerHTML = "";
+      var t = document.createElement("span"); t.className = "acc-t";
+      t.textContent = (v && !oblig ? "✓ " : "○ ") + libelle(w).replace(/\s*\(obligatoire\)/i, "") + (v ? " : " + v : (oblig ? "" : " (facultatif)"));
+      var m = document.createElement("span"); m.textContent = "✏️"; m.style.fontSize = ".8rem";
+      r.appendChild(t); r.appendChild(m);
+      var ret = w.querySelector(":scope > .acc-retour");
+      if (estOuvert && precedent) {
+        if (!ret) { ret = document.createElement("button"); ret.type = "button"; ret.className = "acc-retour"; w.appendChild(ret); }
+        var p = precedent; ret.textContent = "← retour : " + libelle(p);
+        ret.onclick = function (e) { e.stopPropagation(); carte._accForce = p.dataset.wrapChamp; majCarte(carte, true); };
+        ret.style.display = "";
+      } else if (ret) ret.style.display = "none";
+      if (!estOuvert) precedent = w; else if (!precedent) precedent = null;
+    });
+    if (ouvert && focus) {
+      var inp = ouvert.querySelector("input[data-champ]:not([type=checkbox]):not([type=hidden])");
+      if (inp && !inp.disabled && inp.offsetParent !== null && document.activeElement !== inp) setTimeout(function () { try { inp.focus(); } catch (e) {} }, 120);
+      try { ouvert.scrollIntoView({ block: "center", behavior: "smooth" }); } catch (e) {}
+    }
+    majMotif(carte, l);
+  }
+  // ligne « Motif » toujours visible ; ne s'ouvre en grand que s'il y a un problème
+  // v108c : ligne « Motif » seulement quand un motif a été choisi (jamais de fenêtre ici : elle ne s'ouvre qu'à la clôture)
+  function majMotif(carte, l) {
+    var corps = carte.querySelector("[data-wrap-champ]"); if (!corps) return; corps = corps.parentNode;
+    var z = corps.querySelector(":scope > .acc-motif");
+    var alertes = String(l.note_chauffeur || "").split(" · ").filter(function (x) { return /^\s*⚑/.test(x); });
+    if (!alertes.length) { if (z) z.remove(); return; }
+    if (!z) { z = document.createElement("div"); z.className = "acc-resume acc-motif acc-ok"; z.style.display = "flex"; corps.appendChild(z); }
+    z.innerHTML = ""; var t = document.createElement("span"); t.className = "acc-t";
+    t.textContent = "✓ Motif : " + alertes.map(function (x) { return x.replace(/^\s*⚑\s*/, ""); }).join(" · "); z.appendChild(t);
+  }
+  function toutes(focus) { document.querySelectorAll(".ligne-course[data-ligne-id]").forEach(function (c) { try { majCarte(c, focus); } catch (e) { console.warn("[pas à pas]", e); } }); }
+  // un toucher / une valeur validée → le bloc se referme et le suivant s'ouvre
+  document.addEventListener("change", function (e) {
+    var c = e.target && e.target.closest && e.target.closest(".ligne-course[data-ligne-id]"); if (!c || !e.target.dataset || !e.target.dataset.champ) return;
+    c._accForce = null;
+    setTimeout(function () { try { if (document.activeElement && c.contains(document.activeElement)) document.activeElement.blur(); } catch (x) {} majCarte(c, true); }, 450);
+  }, true);   // capture : les grilles de boutons envoient un « change » qui ne remonte pas
+  // index : dès 3 chiffres tapés et une petite pause, validé tout seul
+  var minut = null;
+  document.addEventListener("input", function (e) {
+    var t = e.target; if (!t || !t.dataset || !/index/.test(t.dataset.champ || "")) return;
+    clearTimeout(minut);
+    if (/^\d{3,}([.,]\d)?$/.test(String(t.value).trim())) minut = setTimeout(function () { if (document.activeElement === t) t.blur(); }, 1300);
+  }, true);
+  document.addEventListener("focusout", function () { setTimeout(function () { toutes(false); }, 300); });
+  setInterval(function () { toutes(false); }, 1500);
+  setTimeout(function () { toutes(false); }, 800);
+  window.TWPasAPas = { maj: toutes };
+})();
+</script>
+<style>
+/* v108c : un seul bloc horaires (les heures et pauses du bloc « Service » sont cachées : même valeur, saisie unique) */
+#contenu-service .grille-heures{ display:none !important; }
+#btn-pause-manuelle{ display:none !important; }
+/* voiture : un seul bouton « Changer de voiture » */
+#identite-vehicule-select{ display:none !important; }
+/* haut de page : Imprimer et « Ouvrir en grand » rangés dans le menu ⋯ */
+#btn-imprimer-fr{ display:none !important; }
+.ligne-course:not(.plein-ecran) .btn-plein-ecran{ display:none !important; }
+#fdr-barre b{ flex:1 1 auto; min-width:0; white-space:nowrap; overflow:visible; font-size:clamp(.82rem,3.6vw,1rem); }
+#fdr-barre #fdr-accueil{ padding:8px 10px !important; }
+#fdr-menu-btn{ flex-shrink:0; border:none; background:#eef0f3; border-radius:999px; width:40px; height:40px; font-size:1.3rem; font-weight:900; line-height:1; }
+#fdr-menu{ position:fixed; right:8px; top:calc(env(safe-area-inset-top,0px) + 58px); z-index:100050; background:#fff; border:1px solid #ddd; border-radius:14px; box-shadow:0 8px 30px rgba(0,0,0,.2); padding:6px; min-width:230px; }
+#fdr-menu button{ display:block; width:100%; text-align:left; padding:13px 12px; border:none; background:none; font-size:1rem; font-weight:700; border-radius:10px; }
+#fdr-menu button:active{ background:#f0f0ee; }
+/* course : motif sans prix seulement si prix = 0 ; boutons Embarquer / Déposer */
+.ligne-course [data-wrap-champ].acc-cache{ display:none !important; }
+.tw-ed{ grid-column:1 / -1; display:block; width:100%; min-height:60px; margin:2px 0 8px; border:none; border-radius:14px; font-size:1.2rem; font-weight:900; color:#fff; }
+.tw-ed.emb{ background:#1d4f86; } .tw-ed.dep{ background:#1f8a4c; }
+/* assistant début de service */
+.tw-ds-err{ color:#c81e2c; font-weight:800; min-height:1.3em; margin-top:6px; }
+.tw-ds-fait{ display:flex; justify-content:space-between; gap:8px; width:100%; box-sizing:border-box; margin:0 0 6px; padding:8px 10px; border:1px solid #bfe0cb; background:#eef8f1; border-radius:10px; font-size:.9rem; text-align:left; }
+</style>
+<script>
+// ================== v108c ==================
+(function () {
+  function $(i) { return document.getElementById(i); }
+  function num(v) { if (v == null || String(v).trim() === "") return null; var n = Number(String(v).replace(/\s/g, "").replace(",", ".")); return isFinite(n) ? n : NaN; }
+
+  // ---- 10) une seule fenêtre à la fois : la plus récente est montrée, les autres attendent derrière ----
+  function estFenetre(el) {
+    if (!el || el.nodeType !== 1 || el.id === "fdr-menu" || el.id === "tw-erreur-demarrage" || el.id === "toast-feuille") return false;
+    var s = el.style; if (s.position !== "fixed") return false;
+    return s.inset === "0px" || s.inset === "0" || (s.top === "0px" && s.left === "0px" && (s.right === "0px" || s.width === "100%"));
+  }
+  var pile = [];
+  function majPile() {
+    pile = pile.filter(function (x) { return x.isConnected; });
+    pile.forEach(function (x, i) { var dessus = i === pile.length - 1; if (dessus) { if (x.dataset.twCache) { x.style.visibility = ""; delete x.dataset.twCache; } } else if (!x.dataset.twCache) { x.dataset.twCache = "1"; x.style.visibility = "hidden"; } });
+  }
+  new MutationObserver(function (ms) {
+    var change = false;
+    ms.forEach(function (m) { m.addedNodes.forEach(function (n) { if (estFenetre(n)) { pile.push(n); change = true; } }); if (m.removedNodes.length) change = true; });
+    if (change) majPile();
+  }).observe(document.documentElement, { childList: true, subtree: false });
+  var obsBody = function () { if (!document.body) return setTimeout(obsBody, 50);
+    new MutationObserver(function (ms) { var c = false; ms.forEach(function (m) { m.addedNodes.forEach(function (n) { if (estFenetre(n)) { pile.push(n); c = true; } }); if (m.removedNodes.length) c = true; }); if (c) majPile(); })
+      .observe(document.body, { childList: true }); };
+  obsBody();
+
+  // ---- 12) menu ⋯ en haut ----
+  function poserMenu() {
+    var barre = $("fdr-barre"); if (!barre) return setTimeout(poserMenu, 400);
+    if ($("fdr-menu-btn")) return;
+    var acc = $("fdr-accueil"); if (acc) { acc.textContent = "←"; acc.setAttribute("aria-label", "Accueil"); }
+    var t = barre.querySelector("b"); if (t) t.textContent = "📋 Feuille de route";
+    var b = document.createElement("button"); b.type = "button"; b.id = "fdr-menu-btn"; b.textContent = "⋯"; b.setAttribute("aria-label", "Plus d'options");
+    barre.appendChild(b);
+    b.addEventListener("click", function (e) {
+      e.stopPropagation();
+      var m = $("fdr-menu"); if (m) { m.remove(); return; }
+      m = document.createElement("div"); m.id = "fdr-menu";
+      var ouv = document.querySelector(".ligne-course[data-ligne-id] .btn-plein-ecran");
+      var items = [["🖨️ Imprimer / PDF de cette feuille", function () { var p = $("btn-imprimer-fr"); if (p) p.click(); }]];
+      var carteOuverte = [].slice.call(document.querySelectorAll(".ligne-course[data-ligne-id]")).find(function (c) { var l = ((typeof lignesActuelles !== "undefined" && lignesActuelles) || []).find(function (x) { return String(x.id) === c.dataset.ligneId; }); return l && !l.cloturee; });
+      if (carteOuverte) items.push(["🔍 Ouvrir la course en grand", function () { var x = carteOuverte.querySelector(".btn-plein-ecran"); if (x) x.click(); }]);
+      items.forEach(function (it) { var x = document.createElement("button"); x.type = "button"; x.textContent = it[0]; x.onclick = function () { m.remove(); it[1](); }; m.appendChild(x); });
+      document.body.appendChild(m);
+      setTimeout(function () { document.addEventListener("click", function f() { var mm = $("fdr-menu"); if (mm) mm.remove(); document.removeEventListener("click", f); }); }, 0);
+    });
+  }
+  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", poserMenu); else poserMenu();
+
+  // ---- 9) course plus courte ----
+  function ligneDe(c) { try { return (lignesActuelles || []).find(function (x) { return String(x.id) === c.dataset.ligneId; }); } catch (e) { return null; } }
+  function w(c, ch) { return c.querySelector('[data-wrap-champ="' + ch + '"]'); }
+  function v(c, ch) { var i = c.querySelector('[data-champ="' + ch + '"]'); return i ? String(i.value || "").trim() : ""; }
+  function poserHeureEtLieu(c, cote) {
+    var wh = w(c, cote + "_heure"), wl = w(c, cote + "_lieu");
+    var bh = wh && wh.querySelector(".btn-maintenant"); if (bh) bh.click();
+    if (wl && !v(c, cote + "_lieu")) { var bp = wl.querySelector(".btn-position"); if (bp) bp.click(); }
+    try { if (window.TWPasAPas) setTimeout(function () { TWPasAPas.maj(true); }, 600); } catch (e) {}
+  }
+  function majCartes() {
+    document.querySelectorAll(".ligne-course[data-ligne-id]").forEach(function (c) {
+      var l = ligneDe(c); if (!l || l.cloturee || l.type_course === "prive" || l.type_course === "garage") { var o = c.querySelector(".tw-ed"); if (o) o.remove(); return; }
+      var corps = (c.querySelector("[data-wrap-champ]") || {}).parentNode; if (!corps) return;
+      var etape = !v(c, "embarquement_heure") ? "emb" : (!v(c, "debarquement_heure") ? "dep" : null);
+      var bt = corps.querySelector(":scope > .tw-ed");
+      if (!etape || c.querySelector("[data-champ]:disabled[data-champ=embarquement_heure]")) { if (bt) bt.remove(); }
+      else {
+        if (!bt) { bt = document.createElement("button"); bt.type = "button"; corps.insertBefore(bt, corps.firstChild);
+          bt.addEventListener("click", function (e) { e.stopPropagation(); poserHeureEtLieu(c, bt.dataset.e === "emb" ? "embarquement" : "debarquement"); }); }
+        if (bt.dataset.e !== etape) { bt.dataset.e = etape; bt.className = "tw-ed " + etape; bt.textContent = etape === "emb" ? "🚕 Embarquer (heure + position)" : "🏁 Déposer (heure + position)"; }
+      }
+      // « Pas de prix ? motif » seulement si le prix tapé est 0 (ou si un motif est déjà choisi)
+      var wm = w(c, "motif_sans_prix");
+      if (wm) { var p = num(v(c, "prix_taximetre")); wm.classList.toggle("acc-cache", !(p === 0 || v(c, "motif_sans_prix"))); }
+    });
+  }
+  setInterval(majCartes, 900);
+  // sommes perçues = prix par défaut en cash
+  document.addEventListener("change", function (e) {
+    var t = e.target, ch = t && t.dataset && t.dataset.champ; if (ch !== "prix_taximetre" && ch !== "mode_paiement") return;
+    var c = t.closest(".ligne-course[data-ligne-id]"); if (!c) return;
+    setTimeout(function () {
+      var p = num(v(c, "prix_taximetre")), s = c.querySelector('[data-champ="sommes_percues"]');
+      if (v(c, "mode_paiement") === "cash" && p > 0 && s && !s.disabled && String(s.value).trim() === "") {
+        s.value = String(p).replace(".", ","); s.dispatchEvent(new Event("input", { bubbles: true })); s.dispatchEvent(new Event("change", { bubbles: true }));
+      }
+    }, 700);
+  }, false);
+
+  // ---- 6) début de service : un seul assistant (heure auto → km pré-remplis → ticket) ----
+  var ETAPES = [["heure_debut", "🕐 Heure de début", "heure-debut", "heure"], ["index_km_debut", "🚗 Compteur voiture (tableau de bord)", "km-debut", "km"],
+    ["prise_en_charge_debut", "🧾 Courses (ticket)", "prise-debut"], ["chutes_debut", "🧾 Nbre chutes (ticket)", "chutes-debut"],
+    ["taximetre_debut", "🧾 Rec. globale (ticket) €", "taxi-debut"], ["km_en_charge_debut", "🧾 Dist. charge (ticket) km", "kmcharge-debut"],
+    ["index_km_totaux_debut", "🧾 Dist. totale (ticket) km", "kmtotaux-debut"]];
+  function precedent() { try { var f = feuilleActuelle; var c = JSON.parse(localStorage.getItem("taxiwal_compteurs_prec_" + f.id) || "null"); return c && c.vehicule === f.vehicule_id ? c.v : null; } catch (e) { return null; } }
+  function ouvrir() {
+    return new Promise(function (resolve) {
+      var f = feuilleActuelle || {};
+      if (!f.vehicule_id) { alert("🚗 Choisis d'abord ta voiture."); var bc = $("btn-changer-vehicule"); if (bc) bc.click(); return resolve(false); }
+      var sansTaxi = (typeof feuilleSansTaximetre === "function") && feuilleSansTaximetre(f);
+      var liste = ETAPES.filter(function (e) { return !(sansTaxi && ["heure_debut", "index_km_debut"].indexOf(e[0]) < 0); });
+      var prec = precedent() || {};
+      var vals = {}; liste.forEach(function (e) { var x = f[e[0]]; vals[e[0]] = (x === null || x === undefined || x === "") ? null : String(x); });
+      var fond = document.createElement("div"); fond.className = "tw-ds";
+      fond.style.cssText = "position:fixed;inset:0;z-index:100004;background:rgba(0,0,0,.55);display:flex;align-items:flex-end;justify-content:center;";
+      var b = document.createElement("div");
+      b.style.cssText = "background:#fff;color:#111;width:100%;max-width:520px;border-radius:18px 18px 0 0;padding:16px 14px calc(env(safe-area-inset-bottom,0px) + 14px);font:16px/1.35 -apple-system,Arial,sans-serif;max-height:92vh;overflow:auto;box-sizing:border-box;";
+      fond.appendChild(b); document.body.appendChild(fond);
+      var force = null;
+      function fin(ok) { fond.remove(); resolve(ok); }
+      function rendre() {
+        var cur = force || liste.find(function (e) { return vals[e[0]] === null; });
+        if (!cur) { return fin(true); }
+        var i = liste.indexOf(cur);
+        b.innerHTML = "";
+        var h = document.createElement("div"); h.style.cssText = "font-weight:900;font-size:1.15rem;margin-bottom:8px;"; h.textContent = "🚦 Début de service · " + (i + 1) + "/" + liste.length; b.appendChild(h);
+        liste.forEach(function (e) { if (e === cur || vals[e[0]] === null) return;
+          var x = document.createElement("button"); x.type = "button"; x.className = "tw-ds-fait"; x.innerHTML = "<span></span><span>✏️</span>"; x.firstChild.textContent = "✓ " + e[1] + " : " + vals[e[0]];
+          x.onclick = function () { force = e; rendre(); }; b.appendChild(x); });
+        var lab = document.createElement("div"); lab.style.cssText = "font-weight:800;font-size:1.1rem;margin-top:6px;"; lab.textContent = cur[1]; b.appendChild(lab);
+        var inp = document.createElement("input"); inp.type = "text"; inp.inputMode = cur[3] === "heure" ? "numeric" : "decimal"; inp.autocomplete = "off";
+        inp.style.cssText = "width:100%;box-sizing:border-box;margin-top:6px;padding:12px;font-size:1.5rem;border:2px solid #1f8a4c;border-radius:12px;";
+        var defaut = vals[cur[0]];
+        if (defaut === null) defaut = cur[3] === "heure" ? heureMaintenantTexte() : (prec[cur[0].replace(/_debut$/, "_fin")] != null ? String(prec[cur[0].replace(/_debut$/, "_fin")]) : "");
+        inp.value = defaut || ""; b.appendChild(inp);
+        var aide = document.createElement("div"); aide.style.cssText = "font-size:.85rem;color:#555;margin-top:4px;";
+        aide.textContent = cur[3] === "heure" ? "Heure de maintenant mise d'office — corrige si besoin." : (defaut ? "Pré-rempli avec la fin de la feuille précédente de cette voiture — vérifie." : "Lis le chiffre et tape-le.");
+        b.appendChild(aide);
+        var err = document.createElement("div"); err.className = "tw-ds-err"; b.appendChild(err);
+        var ok = document.createElement("button"); ok.type = "button"; ok.textContent = i === liste.length - 1 ? "✅ C'est parti" : "✓ Suivant";
+        ok.style.cssText = "width:100%;margin-top:8px;padding:16px;border:none;border-radius:14px;background:#1f8a4c;color:#fff;font-weight:900;font-size:1.15rem;";
+        b.appendChild(ok);
+        var ann = document.createElement("button"); ann.type = "button"; ann.textContent = "Plus tard (pas de course possible avant)";
+        ann.style.cssText = "width:100%;margin-top:8px;padding:10px;border:none;background:none;color:#666;text-decoration:underline;";
+        ann.onclick = function () { fin(false); }; b.appendChild(ann);
+        function valider() {
+          var brut = inp.value.trim(), val;
+          if (cur[3] === "heure") { val = normaliserHeure(brut); if (!val) { err.textContent = "⛔ Écris l'heure, par ex. 0630 ou 06:30."; inp.focus(); return; } }
+          else { var n = num(brut); if (brut === "" || n === null || isNaN(n) || n < 0) { err.textContent = "⛔ Écris un nombre (chiffres seulement)."; inp.focus(); return; } val = brut.replace(".", ","); }
+          var el = $(cur[2]);
+          if (el) { el.value = val; el.dispatchEvent(new Event("input", { bubbles: true })); el.dispatchEvent(new Event("change", { bubbles: true })); }
+          vals[cur[0]] = val; force = null; rendre();
+        }
+        ok.onclick = valider;
+        inp.addEventListener("keydown", function (e) { if (e.key === "Enter") { e.preventDefault(); valider(); } });
+        setTimeout(function () { try { inp.focus(); inp.select(); } catch (e) {} }, 100);
+      }
+      rendre();
+    });
+  }
+  window.TWDebutService = { ouvrir: ouvrir };
 })();
 </script>
 </body>

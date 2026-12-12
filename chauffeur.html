@@ -1091,6 +1091,11 @@ body.tw-externe #vehicule-du-jour-chauffeur, body.tw-externe #bloc-gains-jour, b
 
 <script src="https://unpkg.com/@supabase/supabase-js@2.45.4/dist/umd/supabase.js" crossorigin="anonymous"></script>
 <script>
+// v108 : bibliothèque Supabase introuvable (CDN bloqué / pas en copie) → 2e source, puis copie locale du site
+if (!window.supabase) document.write('<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js" crossorigin="anonymous"><\/script>');
+</script>
+<script>if (!window.supabase) document.write('<script src="supabase-2.45.4.js"><\/script>');</script>
+<script>
 // ================== MODE HORS LIGNE (pas de réseau) ==================
 // - Lectures : la dernière réponse reçue du serveur est gardée sur le téléphone ; sans réseau, l'app
 //   s'affiche avec ces données (il faut avoir ouvert l'app au moins une fois avec du réseau).
@@ -1142,6 +1147,9 @@ body.tw-externe #vehicule-du-jour-chauffeur, body.tw-externe #bloc-gains-jour, b
     var m = String((err && (err.message || err.code)) || "");
     return /JWT|PGRST30/i.test(m);
   }
+  // v108 : promesse limitée dans le temps (réseau qui ne répond pas)
+  var DELAI_DEPASSE = { delai: true };
+  function avecDelai(p, ms) { var t; return Promise.race([Promise.resolve(p).finally(function () { clearTimeout(t); }), new Promise(function (r) { t = setTimeout(function () { r(DELAI_DEPASSE); }, ms); })]); }
   function horsLigne() { return navigator.onLine === false || etat.reseauKO; }
 
   // ---- session enregistrée sur le téléphone (pour démarrer sans réseau) ----
@@ -1509,7 +1517,7 @@ body.tw-externe #vehicule-du-jour-chauffeur, body.tw-externe #bloc-gains-jour, b
     } else if (etat.enCours) {
       fond = "#1d4f86"; html = "🔄 Envoi en cours…";
     } else if (horsLigne()) {
-      fond = "#333"; html = "📴 Hors ligne — tu peux continuer, tout sera envoyé dès le retour du réseau (" + n + " en attente)";
+      fond = "#333"; html = (navigator.onLine === false ? "📴 Hors-ligne" : "📶 Le serveur ne répond pas") + " – tout est enregistré sur le téléphone" + (n ? " (" + n + " en attente d'envoi)" : "");
     } else if (n) {
       fond = "#b86e00"; html = "⏳ " + n + " modification(s) en attente d'envoi…";
     } else if (Date.now() < (etat.infoRefusJusqua || 0)) {
@@ -1612,7 +1620,9 @@ body.tw-externe #vehicule-du-jour-chauffeur, body.tw-externe #bloc-gains-jour, b
     // Sans réseau : la session enregistrée sur le téléphone suffit (pas de renvoi vers la connexion)
     auth.getSession = async function () {
       if (horsLigne()) { var s = sessionLocale(); if (s) return { data: { session: s }, error: null }; }
-      var r = await getSessionOrig();
+      // v108 : réseau faible (« connecté mais rien ne passe ») : jamais plus de 3 s d'attente au démarrage
+      var r = await avecDelai(getSessionOrig(), 3000);
+      if (r === DELAI_DEPASSE) { var s3 = sessionLocale(); if (s3) { etat.reseauKO = true; try { majBandeau(); } catch (e) {} return { data: { session: s3 }, error: null }; } r = await getSessionOrig(); }
       if (r && r.data && !r.data.session && r.error && estErreurReseau(r.error, r.error.status)) {
         var s2 = sessionLocale(); if (s2) return { data: { session: s2 }, error: null };
       }
@@ -1621,7 +1631,8 @@ body.tw-externe #vehicule-du-jour-chauffeur, body.tw-externe #bloc-gains-jour, b
     auth.getUser = async function (jwt) {
       if (!jwt && horsLigne()) { var u = utilisateurLocal(); if (u) return { data: { user: u }, error: null }; }
       var r;
-      try { r = await getUserOrig(jwt); } catch (e) { r = { data: { user: null }, error: e }; }
+      try { r = await avecDelai(getUserOrig(jwt), 3000); } catch (e) { r = { data: { user: null }, error: e }; }
+      if (r === DELAI_DEPASSE) { var u3 = !jwt && utilisateurLocal(); if (u3) { etat.reseauKO = true; try { majBandeau(); } catch (e) {} return { data: { user: u3 }, error: null }; } try { r = await getUserOrig(jwt); } catch (e) { r = { data: { user: null }, error: e }; } }
       if (r && r.data && r.data.user) return r;
       if (!jwt && r && r.error && (estErreurReseau(r.error, r.error.status) || horsLigne())) {
         var u2 = utilisateurLocal(); if (u2) return { data: { user: u2 }, error: null };
@@ -1647,7 +1658,7 @@ const SUPABASE_KEY = "sb_publishable_-UQH_c6pHVqDVqU1SySBUw_5LYDbfYp";
 if (!window.supabase) {
   document.body.insertAdjacentHTML("afterbegin",
     '<div style="background:#c81e2c;color:#fff;padding:14px;text-align:center;font-weight:600;">' +
-    'Problème de connexion internet — recharge la page.</div>');
+    '📴 Reconnecte-toi une fois au réseau pour charger l\'app (elle sera ensuite gardée sur ce téléphone).</div>');
   throw new Error("supabase-js non chargé (pas de connexion internet ?)");
 }
 const stockageMemoire = {};

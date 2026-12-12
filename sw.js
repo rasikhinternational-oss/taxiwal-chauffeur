@@ -7,13 +7,15 @@
 // n'est utilisée que s'il n'y a pas de réseau. Une mise à jour sur GitHub arrive donc tout de suite.
 // Les données (Supabase) ne passent JAMAIS par ce cache : c'est la page qui les gère.
 // Changer VERSION à chaque modification de ce fichier (les anciennes copies sont effacées).
-const VERSION = "taxiwal-v105";
+const VERSION = "taxiwal-v108";
 const ATTENTE_RESEAU_PAGE_MS = 900; // v73 : page / script : au-delà de 0,9 s, la copie du téléphone est affichée (mise à jour en arrière-plan)
 const CACHE_PAGES = VERSION + "-pages";
 const CACHE_FICHIERS = VERSION + "-fichiers";
 const SUPABASE_JS = "https://unpkg.com/@supabase/supabase-js@2.45.4/dist/umd/supabase.js";
+// v106 (sw) : toutes les sources possibles de supabase-js (2e CDN + copie locale) gardées sur le téléphone
+const LIBS_EXTERNES = [SUPABASE_JS, "https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"];
 
-const PAGES_A_GARDER = ["./chauffeur.html", "./feuille-de-route.html", "./driver.html", "./index.html", "./", "./gps-natif.js", "./push-natif.js", "./rappel-uber.js", "./course-alerte.js", "./dispo-chauffeur.js"];
+const PAGES_A_GARDER = ["./chauffeur.html", "./feuille-de-route.html", "./driver.html", "./index.html", "./", "./gps-natif.js", "./push-natif.js", "./rappel-uber.js", "./course-alerte.js", "./dispo-chauffeur.js", "./supabase-2.45.4.js", "./accueil-chauffeur.js", "./tw-accueil.js", "./promo-aeroports.js"];
 const FICHIERS_A_GARDER = ["./manifest.json", "./manifest-admin.json", "./icon-192.png", "./icon-512.png", "./logo-taxiwal-96.webp"];
 
 self.addEventListener("install", (event) => {
@@ -31,16 +33,29 @@ self.addEventListener("install", (event) => {
     await Promise.all(FICHIERS_A_GARDER.map(async (u) => {
       try { const rep = await fetch(u); if (rep.ok) await fichiers.put(u, rep); } catch (e) {}
     }));
-    try {
-      const rep = await fetch(SUPABASE_JS, { mode: "cors", credentials: "omit" });
-      if (rep.ok) await fichiers.put(SUPABASE_JS, rep);
-    } catch (e) {}
+    await Promise.all(LIBS_EXTERNES.map(async (u) => {
+      try {
+        if (await fichiers.match(u)) return;
+        const rep = await fetch(u, { mode: "cors", credentials: "omit" });
+        if (rep.ok) await fichiers.put(u, rep);
+      } catch (e) {}
+    }));
   })());
 });
 
 self.addEventListener("activate", (event) => {
   event.waitUntil((async () => {
     const noms = await caches.keys();
+    // v106 (sw) : ce que la nouvelle version n'a pas pu télécharger (pas de réseau) est repris des anciennes copies
+    for (const n of noms) {
+      if (n === CACHE_PAGES || n === CACHE_FICHIERS || n.startsWith("taxiwal-donnees")) continue;
+      const cible = n.endsWith("-pages") ? CACHE_PAGES : n.endsWith("-fichiers") ? CACHE_FICHIERS : null;
+      if (!cible) continue;
+      try {
+        const vieux = await caches.open(n), neuf = await caches.open(cible);
+        for (const req of await vieux.keys()) { if (!(await neuf.match(req))) { const r = await vieux.match(req); if (r) await neuf.put(req, r); } }
+      } catch (e) {}
+    }
     // Efface les copies des anciennes versions (garde les données hors ligne gérées par les pages)
     await Promise.all(noms.filter((n) => n !== CACHE_PAGES && n !== CACHE_FICHIERS && !n.startsWith("taxiwal-donnees"))
       .map((n) => caches.delete(n)));
@@ -108,9 +123,10 @@ self.addEventListener("fetch", (event) => {
   const police = url.hostname === "fonts.gstatic.com" || url.hostname === "fonts.googleapis.com";
   if (versionne || police) {
     event.respondWith((async () => {
-      const enCache = await caches.match(req.url);
+      const enCache = await caches.match(req.url, { ignoreSearch: true });
       if (enCache) return enCache;
-      const rep = await fetch(req);
+      let rep;
+      try { rep = await fetch(req); } catch (e) { return Response.error(); }
       if (rep && (rep.ok || rep.type === "opaque")) {
         const copie = rep.clone();
         event.waitUntil(caches.open(CACHE_FICHIERS).then((c) => c.put(req.url, copie)).catch(() => {}));
