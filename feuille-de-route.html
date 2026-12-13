@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="fr">
 <head>
-<!-- Feuille de route Taxi Wal — v108l (course réordonnée : Embarquement → Débarquement → Type de course → Prix et paiement → Clôturer) · v108k (index et adresses comme la v107) · v108j (retours du panel chauffeurs) · v108i (destination en étape, contrôle vitesse) · v108h (course en 3 grandes étapes) · v108g (code couleur des étapes) · v108f (adresses + navigation, index unique, étapes groupées) -->
+<!-- Feuille de route Taxi Wal — v108l (un seul bouton Ajouter) · v108k (index et adresses comme la v107) · v108j (retours du panel chauffeurs) · v108i (destination en étape, contrôle vitesse) · v108h (course en 3 grandes étapes) · v108g (code couleur des étapes) · v108f (adresses + navigation, index unique, étapes groupées) -->
 <meta http-equiv="Content-Security-Policy" content="object-src 'none'; base-uri 'self'">
 <script>
 // Messages d'erreur : aucun détail technique affiché à l'écran (le détail reste dans la console)
@@ -5292,7 +5292,7 @@ const champsLigne = [
   ["motif_forfait", "Motif du forfait", "select_motif"],
   ["aller_retour", "Aller-retour ?", "checkbox"],
   ["prix_taximetre", "Prix taximètre (€)", "number"],
-  ["motif_sans_prix", "Type de course", "select_sans_prix"],   // v108l : ex « Pas de prix ? Choisis le motif » (même champ, mêmes valeurs)
+  ["motif_sans_prix", "Pas de prix ? Choisis le motif", "select_sans_prix"],
   ["sommes_percues", "Sommes perçues (€)", "number"],
   ["mode_paiement", "Mode de paiement", "select"],
   ["numero_dossier", "N° de dossier (assurance)", "text"]
@@ -6892,7 +6892,7 @@ function construireLigneHtml(ligne, numeroAffiche) {
 
   // « Pas de prix ? Choisis le motif » : GRILLE de boutons (2 colonnes), comme le paiement et le forfait
   creerGrilleSelect("motif_sans_prix", "grille-motifs", [
-    { cle: "", texte: "🚕 Course normale (taximètre)" },   // v108l : ex « 💶 Il y a un prix » (valeur inchangée : vide)
+    { cle: "", texte: "💶 Il y a un prix" },
     { cle: "Forfait école", texte: "🏫 Forfait école" },
     { cle: "Contrat / sur facture", texte: "🧾 Contrat / sur facture" },
     { cle: "Uber (prix dans l'app)", texte: "🚕 Uber (prix dans l'app)" },
@@ -9988,7 +9988,7 @@ window.TWFinCoursePlusTard = function () {
       CH_PAY = ["prix_taximetre", "sommes_percues", "mode_paiement", "motif_sans_prix", "motif_forfait", "payeur"];
   function maj(c, force) {
     var l = lig(c); var corps = (c.querySelector("[data-wrap-champ]") || {}).parentNode;
-    if (!l || !corps || l.cloturee || l.type_course === "prive" || l.type_course === "garage") { c.classList.remove("tw3"); var o = c.querySelector(".tw-3"); if (o) o.remove(); var o2 = c.querySelector(".tw-3t"); if (o2) o2.remove(); return; }
+    if (!l || !corps || l.cloturee || l.type_course === "prive" || l.type_course === "garage") { c.classList.remove("tw3"); var o = c.querySelector(".tw-3"); if (o) o.remove(); return; }
     c.classList.add("tw3"); corps.classList.add("tw3-corps");
     c.classList.toggle("tw3-cash", val(c, "mode_paiement") === "cash");
     var num = c.querySelector(":scope > .num");
@@ -10013,9 +10013,6 @@ window.TWFinCoursePlusTard = function () {
     if (!z) { z = document.createElement("div"); z.className = "tw-3"; var nav = corps.querySelector(":scope > .tw-nav"); corps.insertBefore(z, nav ? nav.nextSibling : corps.firstChild); }
     else { var nav2 = corps.querySelector(":scope > .tw-nav"); if (nav2 && z.previousElementSibling !== nav2 && !(z.previousElementSibling && z.previousElementSibling.classList.contains("tw-avancer"))) corps.insertBefore(z, nav2.nextSibling); }
     z.dataset.cle = cle; z.innerHTML = "";
-    // v108l : la question « Quel type de course ? » va dans le bloc « Type de course » (conteneur .tw-3t), plus dans le paiement
-    var zt = corps.querySelector(":scope > .tw-3t"); if (!zt) { zt = document.createElement("div"); zt.className = "tw-3t"; corps.appendChild(zt); }
-    zt.innerHTML = "";
     function etape(ic, titre, sous, etat, action) {
       var b = document.createElement("button"); b.type = "button"; b.className = "tw3-e " + etat;
       b.innerHTML = '<span class="ic"></span><span><span class="ti"></span><small></small></span>';
@@ -10032,7 +10029,7 @@ window.TWFinCoursePlusTard = function () {
       var g = c.querySelector('[data-grille="type_course"]');
       if (g && !st(c).tw3types) {
         var tq = document.createElement("div"); tq.style.cssText = "font-weight:900;font-size:1.1rem;margin:2px 0";
-        tq.textContent = "Quel type de course ?"; zt.appendChild(tq);
+        tq.textContent = "Quel type de course ?"; z.appendChild(tq);
         var t4 = document.createElement("div"); t4.className = "tw3-modes";
         [["🚖 Taxi", "normale", null], ["🚕 Uber", null, "uber"], ["🟢 Bolt", null, "bolt"], ["🧾 Facture", "normale", "facture"]].forEach(function (x) {
           var b = document.createElement("button"); b.type = "button"; b.textContent = x[0];
@@ -10042,12 +10039,12 @@ window.TWFinCoursePlusTard = function () {
           t4.appendChild(b); });
         var at = document.createElement("button"); at.type = "button"; at.textContent = "➕ Autre type";
         at.onclick = function (e) { e.stopPropagation(); st(c).tw3types = true; maj(c, true); }; t4.appendChild(at);
-        zt.appendChild(t4);
+        z.appendChild(t4);
       }
       if (g && st(c).tw3types) { var tz = document.createElement("div"); tz.className = "tw3-types";
         [].slice.call(g.querySelectorAll("button[data-valeur]")).forEach(function (s) { var x = document.createElement("button"); x.type = "button"; x.textContent = s.textContent; x.className = s.classList.contains("choisie") ? "on" : "";
           x.onclick = function (e) { e.stopPropagation(); st(c).typeOk = true; st(c).tw3types = false; if (!s.classList.contains("choisie")) s.click(); setTimeout(function () { maj(c, true); }, 300); }; tz.appendChild(x); });
-        zt.appendChild(tz); }
+        z.appendChild(tz); }
     }
     // 1b) destination
     var dest = val(c, "debarquement_lieu");
@@ -10064,10 +10061,9 @@ window.TWFinCoursePlusTard = function () {
       var co = l.courses || {}, forfaitCentrale = co.mode_tarification === "forfait" && Number(co.prix) > 0;
       p.innerHTML = '<div class="t">💶 Paiement</div>' + (forfaitCentrale ? '<div class="tw3-forfait"></div>' : "")
         + '<div class="tw3-prixzone"><label class="lp"></label><input class="pi" inputmode="decimal" autocomplete="off" placeholder="ex : 18,80"><div class="tw3-est"></div></div>'
-        + '<label>💶 Somme reçue (€)</label><input class="si" inputmode="decimal" autocomplete="off" placeholder="= prix (rempli tout seul en cash / carte)">'
+        + '<div class="tw3-modes"></div><label>💶 Somme reçue (€)</label><input class="si" inputmode="decimal" autocomplete="off" placeholder="= prix (rempli tout seul en cash / carte)">'
         + '<button type="button" class="autre" style="margin-top:6px;min-height:48px;border:2px solid #1d4f86;background:#eef4fb;color:#1d4f86;border-radius:12px;padding:8px;font-weight:800;font-size:1rem;width:100%">💬 Le client a payé un autre montant</button>'
-        + '<button type="button" class="st" style="margin-top:6px;border:1px dashed #b3141b;background:#fff;color:#b3141b;border-radius:10px;padding:8px;font-weight:700;width:100%">✏️ Écrire un texte au lieu du montant</button>'
-        + '<label class="tw3-modes-t">💳 Mode de paiement</label><div class="tw3-modes"></div>';   // v108l : Prix → Somme reçue → modes (rien d'enlevé)
+        + '<button type="button" class="st" style="margin-top:6px;border:1px dashed #b3141b;background:#fff;color:#b3141b;border-radius:10px;padding:8px;font-weight:700;width:100%">✏️ Écrire un texte au lieu du montant</button>';
       if (!mode && st(c).plat && !st(c).platPose) { st(c).platPose = true; var mp = c.querySelector('.grille-paiement [data-mode="' + st(c).plat + '"]'); if (mp) setTimeout(function () { mp.click(); setTimeout(function () { maj(c, true); }, 700); }, 50); }
       var plateforme = /uber|bolt/.test(mode) || /uber|bolt/.test(val(c, "type_course")) || (!mode && /uber|bolt/.test(st(c).plat || "")), platCash = mode === "uber_cash" || mode === "bolt_cash";
       p.querySelector(".lp").textContent = forfaitCentrale ? "Prix de la course (€) — forfait fixé par la centrale" : (platCash ? "Montant reçu en cash (€) — " + (mode === "uber_cash" ? "Uber" : "Bolt") : "Prix au taximètre (€) — lis le taximètre");
@@ -10266,7 +10262,11 @@ body{ padding-bottom:90px !important; }
   var bf = document.createElement("button"); bf.type = "button"; bf.id = "tw-ajout-fixe"; bf.textContent = "+ Ajouter une course";
   bf.addEventListener("click", function () { var b = $("btn-ajouter-ligne"); if (b) b.click(); });
   function poserFixe() { if (document.body) document.body.appendChild(bf); else setTimeout(poserFixe, 100); } poserFixe();
-  setInterval(function () { var b = $("btn-ajouter-ligne"); bf.style.display = (!b || b.style.display === "none") ? "none" : ""; }, 1000);
+  // v108l : un seul « + Ajouter une course » à l'écran — le bouton fixe se cache quand celui de l'étape ② est visible
+  function majFixe() { var b = $("btn-ajouter-ligne"); if (!b || b.style.display === "none") { bf.style.display = "none"; return; }
+    var r = b.getBoundingClientRect(), vu = r.height > 0 && r.bottom > 0 && r.top < window.innerHeight;
+    bf.style.display = vu ? "none" : ""; }
+  setInterval(majFixe, 500); window.addEventListener("scroll", majFixe, { passive: true });
   // 1 : carte voiture « à compléter » → compteurs du matin
   document.addEventListener("click", function (e) {
     var o = e.target.closest && e.target.closest("#onglets-feuilles .onglet-feuille.actuelle"); if (!o) return;
@@ -10359,149 +10359,5 @@ body .ligne-course.tw3.tw3[data-ligne-id] .tw3-corps.tw3-corps > [data-wrap-cham
 body .ligne-course.tw3.tw3[data-ligne-id] .tw3-corps.tw3-corps > [data-wrap-champ="debarquement_heure"]{ order:9 !important; }
 body .ligne-course.tw3.tw3[data-ligne-id] .tw3-corps.tw3-corps > [data-wrap-champ="debarquement_lieu"]::before{ content:"📍 Destination (obligatoire) : tape l\2019 adresse, ou touche « Ma position » à la dépose"; display:block; font-weight:900; color:#1f6b3f; margin:6px 0 2px; }
 </style>
-<style id="tw-v108l">
-/* ================== v108l : ordre de la course = ① Embarquement ② Débarquement ③ Type de course ④ Prix et paiement ⑤ Clôturer ==================
-   Réorganisation SEULEMENT : aucun champ enlevé, aucune règle changée. */
-body .ligne-course.tw3.tw3[data-ligne-id] .tw3-corps.tw3-corps > .tw-sec{ display:block; order:2; margin:10px 0 0; padding:6px 10px; border-radius:10px; background:#1f8a4c; color:#fff; font-weight:900; font-size:1.02rem; }
-body .ligne-course.tw3.tw3[data-ligne-id] .tw3-corps.tw3-corps > .tw-sec-emb{ order:2 !important; }
-body .ligne-course.tw3.tw3[data-ligne-id] .tw3-corps.tw3-corps > [data-wrap-champ="index_depart"]{ order:3 !important; }
-body .ligne-course.tw3.tw3[data-ligne-id] .tw3-corps.tw3-corps > [data-wrap-champ="embarquement_index"]{ order:4 !important; }
-body .ligne-course.tw3.tw3[data-ligne-id] .tw3-corps.tw3-corps > [data-wrap-champ="embarquement_heure"]{ order:5 !important; }
-body .ligne-course.tw3.tw3[data-ligne-id] .tw3-corps.tw3-corps > [data-wrap-champ="embarquement_lieu"]{ order:6 !important; }
-body .ligne-course.tw3.tw3[data-ligne-id] .tw3-corps.tw3-corps > .tw-sec-dep{ order:7 !important; }
-body .ligne-course.tw3.tw3[data-ligne-id] .tw3-corps.tw3-corps > [data-wrap-champ="debarquement_index"]{ order:8 !important; }
-body .ligne-course.tw3.tw3[data-ligne-id] .tw3-corps.tw3-corps > [data-wrap-champ="debarquement_heure"]{ order:9 !important; }
-body .ligne-course.tw3.tw3[data-ligne-id] .tw3-corps.tw3-corps > [data-wrap-champ="debarquement_lieu"],
-body .ligne-course.tw3.tw3[data-ligne-id] .tw3-corps.tw3-corps > .editeur-arrets{ order:10 !important; }
-body .ligne-course.tw3.tw3[data-ligne-id] .tw3-corps.tw3-corps > .tw-sec-type{ order:11 !important; }
-body .ligne-course.tw3.tw3[data-ligne-id] .tw3-corps.tw3-corps > [data-wrap-champ="motif_sans_prix"]{ order:12 !important; }
-body .ligne-course.tw3.tw3[data-ligne-id] .tw3-corps.tw3-corps > .tw-3t{ order:13 !important; display:flex; flex-direction:column; gap:6px; }
-body .ligne-course.tw3.tw3[data-ligne-id] .tw3-corps.tw3-corps > .tw-3t:empty{ display:none !important; }
-body .ligne-course.tw3.tw3[data-ligne-id] .tw3-corps.tw3-corps > [data-wrap-champ="type_course"]{ order:14 !important; }
-body .ligne-course.tw3.tw3[data-ligne-id] .tw3-corps.tw3-corps > [data-wrap-champ="motif_forfait"],
-body .ligne-course.tw3.tw3[data-ligne-id] .tw3-corps.tw3-corps > [data-wrap-champ="aller_retour"]{ order:15 !important; }
-body .ligne-course.tw3.tw3[data-ligne-id] .tw3-corps.tw3-corps > .tw-sec-pay{ order:16 !important; }
-body .ligne-course.tw3.tw3[data-ligne-id] .tw3-corps.tw3-corps > .tw-3{ order:17 !important; }
-/* le reste du paiement suit dans l'ordre de la page : Prix taximètre → Sommes perçues (+ pourboire, mentions) → Mode de paiement → payeur, reçu… */
-body .ligne-course.tw3.tw3[data-ligne-id] .tw3-corps.tw3-corps > [data-wrap-champ="prix_taximetre"],
-body .ligne-course.tw3.tw3[data-ligne-id] .tw3-corps.tw3-corps > [data-wrap-champ="sommes_percues"],
-body .ligne-course.tw3.tw3[data-ligne-id] .tw3-corps.tw3-corps > [data-wrap-champ="mode_paiement"],
-body .ligne-course.tw3.tw3[data-ligne-id] .tw3-corps.tw3-corps > .bloc-payeur,
-body .ligne-course.tw3.tw3[data-ligne-id] .tw3-corps.tw3-corps > .wrap-pourboire,
-body .ligne-course.tw3.tw3[data-ligne-id] .tw3-corps.tw3-corps > .rendu-monnaie,
-body .ligne-course.tw3.tw3[data-ligne-id] .tw3-corps.tw3-corps > .wrap-recu,
-body .ligne-course.tw3.tw3[data-ligne-id] .tw3-corps.tw3-corps > [data-wrap-champ="numero_dossier"],
-body .ligne-course.tw3.tw3[data-ligne-id] .tw3-corps.tw3-corps > :has(.note-chauffeur),
-body .ligne-course.tw3.tw3[data-ligne-id] .tw3-corps.tw3-corps > .aide-uber{ order:20 !important; }
-body .ligne-course.tw3.tw3[data-ligne-id] .tw3-corps.tw3-corps > .info-completude{ order:30 !important; }
-body .ligne-course.tw3.tw3[data-ligne-id] .tw3-corps.tw3-corps > .tw3-fin{ order:31 !important; }
-/* ⑤ message juste au-dessus de « Clôturer » : en ROUGE tant qu'il manque quelque chose (même calcul qu'avant) */
-body .ligne-course.tw3.tw3[data-ligne-id] .tw3-corps.tw3-corps > .info-completude:not(.ok){ background:#fdecee; color:#b3141b; border:2px solid #c81e2c; font-weight:800; font-size:.95rem; }
-body .ligne-course.tw3.tw3[data-ligne-id] .tw3-corps.tw3-corps > .info-completude:empty{ display:none !important; }
-
-/* ③ « Type de course » repliable : une ligne résumé ; ouvert en grand au toucher ; « ▲ Fermer » ; se referme après un choix */
-body .ligne-course.tw3.tw3[data-ligne-id] .tw3-corps.tw3-corps > [data-wrap-champ="motif_sans_prix"].tw-type{ grid-column:1 / -1; border:2px solid #1f8a4c !important; border-radius:14px !important; background:#fff !important; padding:0 !important; }
-body .ligne-course.tw3.tw3[data-ligne-id] .tw3-corps.tw3-corps > [data-wrap-champ="motif_sans_prix"].tw-type:not(.tw-type-ouvert) > :not(.tw-type-resume){ display:none !important; }
-body .ligne-course.tw3.tw3[data-ligne-id] .tw3-corps.tw3-corps > [data-wrap-champ="motif_sans_prix"].tw-type > .acc-resume,
-body .ligne-course.tw3.tw3[data-ligne-id] .tw3-corps.tw3-corps > [data-wrap-champ="motif_sans_prix"].tw-type > .acc-retour,
-body .ligne-course.tw3.tw3[data-ligne-id] .tw3-corps.tw3-corps > [data-wrap-champ="motif_sans_prix"].tw-type > label{ display:none !important; }
-body .ligne-course.tw3.tw3[data-ligne-id] .tw3-corps.tw3-corps > [data-wrap-champ="motif_sans_prix"].tw-type-ouvert > .grille-motifs{ display:grid !important; padding:4px 10px 8px; }
-body .ligne-course.tw3.tw3[data-ligne-id] .tw3-corps.tw3-corps > [data-wrap-champ="motif_sans_prix"].tw-type-ouvert > .type-secondaire:not([style*="none"]){ display:flex !important; padding:0 10px; }
-body .ligne-course.tw3.tw3[data-ligne-id] .tw3-corps.tw3-corps > [data-wrap-champ="motif_sans_prix"].tw-type-ouvert > .tw-type-fermer{ display:block !important; }
-body .ligne-course.tw3.tw3[data-ligne-id] .tw3-corps.tw3-corps > [data-wrap-champ="motif_sans_prix"].tw-type-ouvert .grille-motifs .puce{ min-height:56px; font-size:1rem; }
-.tw-type-resume{ display:flex !important; align-items:center; gap:8px; width:100%; box-sizing:border-box; min-height:56px; padding:10px 12px; border:none; border-radius:12px; background:#eef8f1; color:#111; font-size:1.05rem; font-weight:900; text-align:left; cursor:pointer; }
-.tw-type-resume .t{ flex:1; min-width:0; overflow-wrap:anywhere; }
-.tw-type-resume .ch{ flex:0 0 auto; color:#1f8a4c; font-size:1.1rem; }
-.tw-type-fermer{ display:none; width:calc(100% - 20px); margin:2px 10px 10px; min-height:52px; border:2px solid #1f8a4c; border-radius:12px; background:#fff; color:#1f6b3f; font-size:1.05rem; font-weight:900; }
-
-/* 🟠 barre orange vide sous un index : les avertissements cachés par l'app restent cachés (v108k les forçait visibles) */
-body .ligne-course.tw3.tw3[data-ligne-id] .tw3-corps.tw3-corps > [data-wrap-champ^="index_depart"][data-wrap-champ] > [style*="display: none"][style][style],
-body .ligne-course.tw3.tw3[data-ligne-id] .tw3-corps.tw3-corps > [data-wrap-champ^="embarquement_"][data-wrap-champ] > [style*="display: none"][style][style],
-body .ligne-course.tw3.tw3[data-ligne-id] .tw3-corps.tw3-corps > [data-wrap-champ^="debarquement_"][data-wrap-champ] > [style*="display: none"][style][style],
-body .ligne-course.tw3.tw3[data-ligne-id] .tw3-corps.tw3-corps > [data-wrap-champ][data-wrap-champ] > .avert-index-doux.avert-index-doux:empty,
-body .ligne-course.tw3.tw3[data-ligne-id] .tw3-corps.tw3-corps > [data-wrap-champ][data-wrap-champ] > .avert-index.avert-index:empty,
-.avert-index-doux:empty, .avert-index:empty{ display:none !important; }
-
-/* ➕ marge du bas (le bouton « + Ajouter une course » n'est plus flottant, voir plus bas) */
-body{ padding-bottom:calc(env(safe-area-inset-bottom,0px) + 40px) !important; }   /* le bouton n'est plus flottant (ex 90 px) */
-#bloc-courses{ padding-bottom:24px !important; }
-
-/* v108l (retours gérant) */
-/* toutes les barres d'alerte / d'aide vides restent cachées */
-body .ligne-course[data-ligne-id] [data-wrap-champ] > [class*="avert"]:empty, body .ligne-course[data-ligne-id] [data-wrap-champ] > [class*="rappel"]:empty,
-body .ligne-course[data-ligne-id] [data-wrap-champ] > [class*="mention"]:empty, body .ligne-course[data-ligne-id] [data-wrap-champ] > [class*="consigne"]:empty,
-body .ligne-course[data-ligne-id] [data-wrap-champ] > [class*="avert"][style*="display: none"]{ display:none !important; }
-/* heure : −5 | Maintenant | +5 sur UNE ligne */
-body .ligne-course.tw3.tw3[data-ligne-id] .tw3-corps.tw3-corps > [data-wrap-champ][data-wrap-champ] > .rangee-heure.rangee-heure.rangee-heure{ display:flex !important; flex-direction:row !important; width:100% !important; box-sizing:border-box; gap:6px; margin:4px 0 8px; }
-body .ligne-course.tw3.tw3[data-ligne-id] .tw3-corps.tw3-corps > [data-wrap-champ][data-wrap-champ] > input:disabled + .rangee-heure.rangee-heure.rangee-heure{ display:none !important; }
-body .ligne-course.tw3.tw3[data-ligne-id] .tw3-corps.tw3-corps > [data-wrap-champ] > .rangee-heure > button, body .ligne-course[data-ligne-id] .rangee-heure > button{ flex:1 1 0 !important; width:auto !important; min-width:0 !important; max-width:none !important; min-height:48px !important; margin:0 !important; padding:6px 4px !important; font-size:1rem !important; }
-/* destination : libellé court comme les autres */
-body .ligne-course.tw3.tw3[data-ligne-id] .tw3-corps.tw3-corps > [data-wrap-champ="debarquement_lieu"]::before{ content:"📍 Adresse de débarquement · Obligatoire" !important; font-weight:700 !important; font-size:inherit !important; color:inherit !important; margin:0 0 2px !important; }
-/* « + Ajouter une course » : plus flottant, bouton normal sous la course en cours (au-dessus des courses clôturées) */
-#tw-ajout-fixe{ position:static !important; left:auto !important; right:auto !important; bottom:auto !important; width:100%; box-shadow:none !important; order:2 !important; }
-</style>
-<script>
-// ================== v108l : titres des 4 blocs + « Type de course » repliable (aucune logique métier) ==================
-(function () {
-  var TITRES = [["tw-sec-emb", "① 🚕 Embarquement"], ["tw-sec-dep", "② 🏁 Débarquement"], ["tw-sec-type", "③ 🏷️ Type de course"], ["tw-sec-pay", "④ 💶 Prix et paiement"]];
-  var DEFAUT = "🚕 Course normale (taximètre)";
-  function choixTexte(w) {
-    var b = w.querySelector(".grille-motifs [data-valeur].choisie, .grille-motifs [data-valeur].active, .grille-motifs [data-valeur][aria-pressed='true']");
-    var t = b ? String(b.textContent || "").replace(/^\s*✔\s*/, "").trim() : "";
-    if (!t) { var s = w.querySelector("select[data-champ]"); if (s && s.value && s.value !== "__ecrire__") t = s.value; }
-    return t || DEFAUT;
-  }
-  function fermer(w) { w.classList.remove("tw-type-ouvert"); majResume(w); }
-  function majResume(w) {
-    var r = w.querySelector(":scope > .tw-type-resume"); if (!r) return;
-    var ouvert = w.classList.contains("tw-type-ouvert");
-    var txt = "Type de course : " + choixTexte(w);
-    var t = r.querySelector(".t"), ch = r.querySelector(".ch");
-    if (t.textContent !== txt) t.textContent = txt;
-    var c2 = ouvert ? "▲" : "▼"; if (ch.textContent !== c2) ch.textContent = c2;
-    r.setAttribute("aria-expanded", ouvert ? "true" : "false");
-  }
-  function installerType(w) {
-    w.classList.add("tw-type");
-    if (!w.querySelector(":scope > .tw-type-resume")) {
-      var r = document.createElement("button"); r.type = "button"; r.className = "tw-type-resume";
-      r.innerHTML = '<span class="t"></span><span class="ch">▼</span>';
-      r.addEventListener("click", function (e) { e.stopPropagation(); w.classList.toggle("tw-type-ouvert"); majResume(w); });
-      w.insertBefore(r, w.firstChild);
-    }
-    if (!w.querySelector(":scope > .tw-type-fermer")) {
-      var f = document.createElement("button"); f.type = "button"; f.className = "tw-type-fermer"; f.textContent = "▲ Fermer";
-      f.addEventListener("click", function (e) { e.stopPropagation(); fermer(w); try { w.scrollIntoView({ block: "nearest", behavior: "smooth" }); } catch (x) {} });
-      w.appendChild(f);
-    } else if (w.lastElementChild && !w.lastElementChild.classList.contains("tw-type-fermer")) w.appendChild(w.querySelector(":scope > .tw-type-fermer"));
-    majResume(w);
-  }
-  function poser() {
-    document.querySelectorAll(".ligne-course.tw3[data-ligne-id]").forEach(function (c) {
-      var corps = c.querySelector(".tw3-corps"); if (!corps) return;
-      TITRES.forEach(function (x) {
-        if (!corps.querySelector(":scope > ." + x[0])) { var h = document.createElement("div"); h.className = "tw-sec " + x[0]; h.textContent = x[1]; corps.appendChild(h); }
-      });
-      var w = corps.querySelector(':scope > [data-wrap-champ="motif_sans_prix"]'); if (w) installerType(w);
-    });
-    // carte qui n'est plus en mode 3 étapes (clôturée, privé, garage) : on retire seulement nos titres
-    document.querySelectorAll(".ligne-course[data-ligne-id]:not(.tw3) .tw-sec").forEach(function (h) { h.remove(); });
-  }
-  // un choix dans le tableau « Type de course » → le bloc se referme tout seul (sauf « Autre », qui ouvre ses sous-choix)
-  document.addEventListener("click", function (e) {
-    var b = e.target && e.target.closest && e.target.closest('[data-wrap-champ="motif_sans_prix"].tw-type .grille-motifs [data-valeur], [data-wrap-champ="motif_sans_prix"].tw-type .type-secondaire [data-valeur]');
-    if (!b) return;
-    var w = b.closest('[data-wrap-champ="motif_sans_prix"]');
-    if (b.classList.contains("bouton-autre") && b.closest(".grille-motifs")) { setTimeout(function () { majResume(w); }, 200); return; }
-    setTimeout(function () { fermer(w); }, 250);
-  }, true);   // capture : les boutons du tableau arrêtent la propagation du clic
-  // « + Ajouter une course » (créé par la v108j collé au bas de l'écran) : remis dans la liste des courses, à sa place normale
-  function placerAjout() { var bf = document.getElementById("tw-ajout-fixe"), bc = document.getElementById("bloc-courses");
-    if (bf && bc && bf.parentNode !== bc) bc.appendChild(bf); }
-  setInterval(placerAjout, 1000); setTimeout(placerAjout, 400);
-  setInterval(poser, 700); setTimeout(poser, 300);
-  window.TWType = { poser: poser };
-})();
-</script>
 </body>
 </html>
