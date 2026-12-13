@@ -11525,7 +11525,7 @@ function cpKmTraceurDerniere(i) {
       if (pts.length >= 2) { cpKmTraceurCourse[l.id] = pts.reduce((s, x, k) => k ? s + akDistM(pts[k - 1], x) / 1000 : 0, 0); cpListeStatuts(); }
     }).catch(() => {});
 }
-const CP_PAIEMENTS = { uber: "Uber", uber_cash: "Uber cash", qr: "QR code", carte: "Carte", cash: "Cash", facture: "Facture", bolt: "Bolt", bolt_cash: "Bolt cash", annulee: "Annulée" };
+const CP_PAIEMENTS = { uber: "Uber en ligne", uber_cash: "💵 CASH Uber", qr: "QR code", carte: "Carte", cash: "Cash", facture: "Facture", bolt: "Bolt en ligne", bolt_cash: "💵 CASH Bolt", annulee: "Annulée" };
 const CP_TYPES = { normale: "Course normale", forfait: "Forfait", uber: "Uber", bolt: "Bolt", navette_aeroport: "Navette aéroport", a_l_heure: "À l'heure", prive: "Privé", garage: "Garage" };
 // Lieu non noté : adresse (courte) de la position GPS enregistrée, sinon « lieu non noté »
 const cpGpsCache = {};
@@ -14715,7 +14715,7 @@ function construireLigneAdmin(ligne, numeroAffiche, ctx) {
   // Ligne 1 : « N° 3 · 22:45 → 23:02 · UBER » ; ligne 2 : « départ → arrivée » ; ligne 3 : petites étiquettes
   const hhmmFA = v => v ? String(v).slice(0, 5) : "--:--";
   const modeCourtFA = estPriveOuGarage(ligne.type_course) ? libellePriveOuGarage(ligne)
-    : ({ cash: "CASH", carte: "CARTE", qr: "QR", facture: "FACTURE", cheque_social: "CHÈQUE", uber: "UBER", uber_cash: "UBER CASH", uber_carte: "UBER CARTE", bolt: "BOLT", bolt_cash: "BOLT CASH", annulee: "ANNULÉE" }[modeAffiche]
+    : ({ cash: "CASH", carte: "CARTE", qr: "QR", facture: "FACTURE", cheque_social: "CHÈQUE", uber: "UBER en ligne", uber_cash: "💵 CASH Uber", uber_carte: "UBER CARTE", bolt: "BOLT en ligne", bolt_cash: "💵 CASH Bolt", annulee: "ANNULÉE" }[modeAffiche]
       || (estUberLigne ? "UBER" : estLigneBoltImp(ligne) ? "BOLT" : (modeAffiche ? String(modeAffiche).toUpperCase() : "")));
   entete.innerHTML = `<div class="resume-ligne-fa">
       <div class="rl1"><span class="rl1-t"><b>N° ${numeroAffiche}</b> · ${hhmmFA(ligne.embarquement_heure)} → ${hhmmFA(ligne.debarquement_heure)}${modeCourtFA ? " · <b>" + esc(modeCourtFA) + "</b>" : ""}</span><span class="chevron-ligne">${ligneOuverte ? "▴" : "▾"}</span></div>
@@ -19123,12 +19123,12 @@ window.twImprimerTrajetsPrives=async function(opts){
         +'<div style="font-size:.85rem">❌ '+c.nb_rouge+' · ⚠️ '+c.nb_orange+'</div></div>'; });
     h+='</div>';
     h+='<div style="overflow-x:auto; margin-bottom:14px;"><table style="width:100%; border-collapse:collapse; background:#fff; color:#111; font-size:.85rem;"><thead><tr style="background:#111; color:#fff;">'
-      +['Chauffeur','Courses','Km roulés','Km en charge','% à vide','Recette caisse','Chiffre total','€/km roulé','€/km en charge','❌','⚠️'].map(function(t){return '<th style="padding:6px; text-align:left; white-space:nowrap">'+t+'</th>';}).join("")+'</tr></thead><tbody>';
+      +['Chauffeur','Courses','Km roulés','Km en charge','% à vide','Recette caisse','💵 CASH Uber/Bolt (hors recette)','Uber/Bolt en ligne','Chiffre total','€/km roulé','€/km en charge','❌','⚠️'].map(function(t){return '<th style="padding:6px; text-align:left; white-space:nowrap">'+t+'</th>';}).join("")+'</tr></thead><tbody>';
     L.forEach(function(c){ var ek=parseFloat(c.eur_km_ca), bas=seuil>0&&isFinite(ek)&&ek<seuil;
       h+='<tr class="cc-ligne" data-ch="'+e(c.chauffeur_id)+'" style="border-bottom:1px solid #e5e5e5; cursor:pointer;">'
         +'<td style="padding:6px; font-weight:800">'+e(c.nom)+'</td><td style="padding:6px">'+n(c.nb_courses)+'</td><td style="padding:6px">'+n(c.km_total)+'</td><td style="padding:6px">'+n(c.km_charge)+'</td>'
         +'<td style="padding:6px; '+((parseFloat(c.pct_vide)||0)>60?'color:#b91c1c; font-weight:800':'')+'">'+n(c.pct_vide)+' %</td>'
-        +'<td style="padding:6px">'+n(c.recette,2)+' €</td><td style="padding:6px">'+n(c.chiffre,2)+' €</td>'
+        +'<td style="padding:6px">'+n(c.recette,2)+' €</td><td style="padding:6px; font-weight:800; color:#1d4f86">'+n(c.uber_bolt_cash,2)+' €</td><td style="padding:6px">'+n(c.uber_bolt_en_ligne,2)+' €</td><td style="padding:6px">'+n(c.chiffre,2)+' €</td>'
         +'<td style="padding:6px; '+(bas?'color:#b91c1c; font-weight:800':'')+'">'+n(c.eur_km_ca,2)+' €'+(bas?' ⚠️':'')+'</td><td style="padding:6px">'+n(c.eur_km_charge,2)+' €</td>'
         +'<td style="padding:6px; font-weight:800; color:#b91c1c">'+c.nb_rouge+'</td><td style="padding:6px; font-weight:800; color:#b45309">'+c.nb_orange+'</td></tr>'; });
     h+='</tbody></table><div style="font-size:.75rem; color:var(--gris); margin-top:4px">Recette caisse = espèces, carte, QR, chèque (sans Uber, Bolt ni factures). Chiffre total = avec Uber, Bolt et factures. €/km comparé au seuil de '+n(seuil,2)+' €/km. Km roulés = sans les trajets privés.</div></div>';

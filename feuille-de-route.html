@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="fr">
 <head>
-<!-- Feuille de route Taxi Wal — v108m · v108l (un seul bouton Ajouter) · v108k (index et adresses comme la v107) · v108j (retours du panel chauffeurs) · v108i (destination en étape, contrôle vitesse) · v108h (course en 3 grandes étapes) · v108g (code couleur des étapes) · v108f (adresses + navigation, index unique, étapes groupées) -->
+<!-- Feuille de route Taxi Wal — v108n · v108m · v108l (un seul bouton Ajouter) · v108k (index et adresses comme la v107) · v108j (retours du panel chauffeurs) · v108i (destination en étape, contrôle vitesse) · v108h (course en 3 grandes étapes) · v108g (code couleur des étapes) · v108f (adresses + navigation, index unique, étapes groupées) -->
 <meta http-equiv="Content-Security-Policy" content="object-src 'none'; base-uri 'self'">
 <script>
 // Messages d'erreur : aucun détail technique affiché à l'écran (le détail reste dans la console)
@@ -942,6 +942,8 @@ function etatCompletude(l, triees, feuille) {
   if (annulationAChoisir(l)) exiger(false, "mode_paiement", "course annulée : frais d'annulation reçus ? (choisir)");
   if (choixAnn === "client") exiger(somme !== null && somme > 0, "sommes_percues", "montant des frais d'annulation (client)");
   if (choixAnn === "uber" && l.mode_paiement !== "uber_cash") exiger(prix !== null && prix > 0, "prix_taximetre", "montant des frais Uber");
+  // v108n : Uber / Bolt en ligne — le prix affiché dans l'app est obligatoire (prix_taximetre, jamais dans la recette)
+  if ((l.mode_paiement === "uber" || l.mode_paiement === "bolt") && !estPriveOuGarage(l.type_course)) exiger(prix !== null && prix > 0, "prix_taximetre", "prix de la course (affiché dans l'app " + (l.mode_paiement === "uber" ? "Uber" : "Bolt") + ")");
   if (l.mode_paiement === "uber_cash" && !estPriveOuGarage(l.type_course)) {
     // Uber payé cash : le montant reçu (Prix taximètre) est obligatoire ; jamais de « sommes perçues »
     exiger(montantUberCash(l) !== null, "prix_taximetre", "montant reçu en cash (Uber)");
@@ -967,7 +969,7 @@ function etatCompletude(l, triees, feuille) {
   const bloquants = idx < 0 ? [] : problemesLigne(t, idx, feuille, { heures: true, suivante: true });
   return { complet: !manque.length && !bloquants.length, manque, bloquants, champs };
 }
-const LIBELLES_MODE_COURT = { cash: "CASH", carte: "CARTE", facture: "FACTURE", qr: "QR", cheque_social: "CHÈQUE", uber: "UBER", uber_cash: "UBER CASH", bolt: "BOLT", bolt_cash: "BOLT CASH", annulee: "ANNULÉE" };
+const LIBELLES_MODE_COURT = { cash: "CASH", carte: "CARTE", facture: "FACTURE", qr: "QR", cheque_social: "CHÈQUE", uber: "UBER en ligne", uber_cash: "💵 CASH Uber", bolt: "BOLT en ligne", bolt_cash: "💵 CASH Bolt", annulee: "ANNULÉE" };
 function lieuCourt(v) {
   const s = String(v || "").replace(/\s*Notes?\s*:.*$/i, "").split(",").map(x => x.trim()).filter(Boolean);
   return s.slice(0, 2).join(", ") || "—";
@@ -990,8 +992,8 @@ function resumeLigneFermee(l, numero) {
     const prixF = frNum(l.prix_taximetre), numF = lirePayeurFacture(l.numero_dossier).numero;
     argent = (prixF !== null && prixF > 0 ? formatEuro(prixF) : "FACTURE") + " · 🧾 " + texteSommesFacture(l) + (numF ? " n° " + numF : "");
   }
-  else if (l.mode_paiement === "uber_cash") argent = (montantUberCash(l) !== null ? formatEuro(montantUberCash(l)) + " " : "") + "UBER CASH";
-  else if (l.mode_paiement === "bolt_cash") argent = (montantUberCash(l) !== null ? formatEuro(montantUberCash(l)) + " " : "") + "BOLT CASH";
+  else if (l.mode_paiement === "uber_cash") argent = (montantUberCash(l) !== null ? formatEuro(montantUberCash(l)) + " " : "") + "💵 CASH Uber (hors recette)";
+  else if (l.mode_paiement === "bolt_cash") argent = (montantUberCash(l) !== null ? formatEuro(montantUberCash(l)) + " " : "") + "💵 CASH Bolt (hors recette)";
   else if (somme !== null && somme > 0) argent = formatEuro(somme) + (mode ? " " + mode : "");
   else if (l.type_course === "uber" || l.mode_paiement === "uber") argent = "UBER";
   else if (estBolt(l)) argent = (montantBoltApp(l) !== null ? formatEuro(montantBoltApp(l)) + " " : "") + "BOLT";
@@ -5344,9 +5346,9 @@ function construireLigneHtml(ligne, numeroAffiche) {
   else if (ligne.course_id && !courseManuelle) badge = ligneTerminee ? " · ✅ course faite — à compléter puis clôturer" : " · attribuée par la centrale";
   // Uber payé cash : badge orange séparé (voir badgeUberCash)
   const badgeUberCash = ligne.mode_paiement === "uber_cash"
-    ? `<span class="badge-uber-cash">🚕💵 UBER CASH ${esc(montantUberCash(ligne) !== null ? formatEuro(montantUberCash(ligne)) : "— montant à écrire")}</span>` : "";
+    ? `<span class="badge-uber-cash">💵 CASH Uber ${esc(montantUberCash(ligne) !== null ? formatEuro(montantUberCash(ligne)) : "— montant à écrire")}</span>` : "";
   const badgeBoltCash = ligne.mode_paiement === "bolt_cash"
-    ? `<span class="badge-bolt-cash">🟢💵 BOLT CASH ${esc(montantUberCash(ligne) !== null ? formatEuro(montantUberCash(ligne)) : "— montant à écrire")}</span>` : "";
+    ? `<span class="badge-bolt-cash">💵 CASH Bolt ${esc(montantUberCash(ligne) !== null ? formatEuro(montantUberCash(ligne)) : "— montant à écrire")}</span>` : "";
   if (ligne.mode_paiement === "uber_cash" || ligne.mode_paiement === "bolt_cash") { /* badge séparé */ }
   else if (ligne.type_course === "uber" || ligne.mode_paiement === "uber") badge += " · 🚕 Uber";
   else if (estBolt(ligne)) badge += " · 🟢 Bolt";
@@ -7555,14 +7557,14 @@ function texteSommesUberImp(l) {
 // 🟢 Bolt à l'impression : même logique qu'Uber
 function chAnnLigneImp(l) { return choixAnnulation(l) === "uber" || choixAnnulation(l) === "client"; }
 function texteSommesBoltImp(l) { return l.mode_paiement === "bolt_cash" ? "Course Bolt payée cash" : "Course Bolt payée en ligne"; }
-function mentionPrixUberImp(l) { return { uber_cash: "Uber · payé cash", uber_carte: "Uber · payé carte" }[l.mode_paiement] || ""; }
+function mentionPrixUberImp(l) { return { uber: "Uber · en ligne", uber_cash: "💵 CASH Uber", uber_carte: "Uber · payé carte", bolt: "Bolt · en ligne", bolt_cash: "💵 CASH Bolt" }[l.mode_paiement] || ""; }
 // Colonne « Sommes perçues » à l'impression : si la ligne a un montant qui compte dans la recette
 // (même règle que recette_feuille), on imprime TOUJOURS le montant en gros, puis le mode / texte en petit.
 function celluleSommesImpression(l, fmt) {
   const estUber = l.mode_paiement === "uber" || l.type_course === "uber";
   const n = (l.sommes_percues === null || l.sommes_percues === undefined || l.sommes_percues === "") ? null : Number(l.sommes_percues);
   const libFacture = esc(texteFacture(l.numero_dossier));
-  const libMode = { cash: "CASH", carte: "CARTE", qr: "QR / VIREMENT", cheque_social: "CHÈQUE", uber_cash: "UBER CASH", bolt: "BOLT", bolt_cash: "BOLT CASH", facture: libFacture, annulee: "ANNULÉE" }[l.mode_paiement]
+  const libMode = { cash: "CASH", carte: "CARTE", qr: "QR / VIREMENT", cheque_social: "CHÈQUE", uber_cash: "💵 CASH Uber", bolt: "BOLT en ligne", bolt_cash: "💵 CASH Bolt", facture: libFacture, annulee: "ANNULÉE" }[l.mode_paiement]
     || (l.mode_paiement && l.mode_paiement !== "uber" ? esc(l.mode_paiement).toUpperCase() : null);
   const petit = (t, rouge) => `<br><span style="font-size:8px; font-weight:bold;${rouge ? " color:#b3141b;" : " letter-spacing:.5px;"}">${t}</span>`;
   const recu = (l.recu_demande && l.mode_paiement !== "facture") ? petit("(reçu)") : "";
@@ -10061,17 +10063,28 @@ window.TWFinCoursePlusTard = function () {
       var co = l.courses || {}, forfaitCentrale = co.mode_tarification === "forfait" && Number(co.prix) > 0;
       p.innerHTML = '<div class="t">💶 Paiement</div>' + (forfaitCentrale ? '<div class="tw3-forfait"></div>' : "")
         + '<div class="tw3-prixzone"><label class="lp"></label><input class="pi" inputmode="decimal" autocomplete="off" placeholder="ex : 18,80"><div class="tw3-est"></div></div>'
-        + '<div class="tw3-modes"></div><label>💶 Somme reçue (€)</label><input class="si" inputmode="decimal" autocomplete="off" placeholder="= prix (rempli tout seul en cash / carte)">'
+        + '<div class="tw3-modes"></div><label>💶 Somme reçue (€)</label><input class="si" inputmode="decimal" autocomplete="off" placeholder="= prix (auto en cash/carte)">'
         + '<button type="button" class="autre" style="margin-top:6px;min-height:48px;border:2px solid #1d4f86;background:#eef4fb;color:#1d4f86;border-radius:12px;padding:8px;font-weight:800;font-size:1rem;width:100%">💬 Le client a payé un autre montant</button>'
         + '<button type="button" class="st" style="margin-top:6px;border:1px dashed #b3141b;background:#fff;color:#b3141b;border-radius:10px;padding:8px;font-weight:700;width:100%">✏️ Écrire un texte au lieu du montant</button>';
       if (!mode && st(c).plat && !st(c).platPose) { st(c).platPose = true; var mp = c.querySelector('.grille-paiement [data-mode="' + st(c).plat + '"]'); if (mp) setTimeout(function () { mp.click(); setTimeout(function () { maj(c, true); }, 700); }, 50); }
       var plateforme = /uber|bolt/.test(mode) || /uber|bolt/.test(val(c, "type_course")) || (!mode && /uber|bolt/.test(st(c).plat || "")), platCash = mode === "uber_cash" || mode === "bolt_cash";
-      p.querySelector(".lp").textContent = forfaitCentrale ? "Prix de la course (€) — forfait fixé par la centrale" : (platCash ? "Montant reçu en cash (€) — " + (mode === "uber_cash" ? "Uber" : "Bolt") : "Prix au taximètre (€) — lis le taximètre");
-      if (plateforme && !platCash) p.querySelector(".tw3-prixzone").style.display = "none";   // Uber / Bolt en ligne : pas de prix taximètre (règles existantes)
+      var nomPl = /uber/.test(mode) || /uber/.test(val(c, "type_course")) || st(c).plat === "uber" ? "Uber" : "Bolt";
+      p.querySelector(".lp").textContent = forfaitCentrale ? "Prix de la course (€) — forfait fixé par la centrale" : (platCash ? "Montant reçu en cash (€) — " + nomPl : (plateforme ? "Prix de la course (€) — affiché dans l'app " + nomPl : "Prix au taximètre (€) — lis le taximètre"));
+      // v108n : Uber / Bolt en ligne → une case « Prix de la course (affiché dans l'app) », pas d'estimation tarif officiel
       p.querySelector(".autre").onclick = function (e) { e.stopPropagation(); var s2 = p.querySelector(".si"); s2.value = ""; s2.focus(); };
       if (forfaitCentrale) p.querySelector(".tw3-forfait").textContent = "📌 Forfait centrale : " + Number(co.prix).toFixed(2).replace(".", ",") + " €" + (co.forfait_motif ? " · " + co.forfait_motif : "");
       var pi = p.querySelector(".pi"); pi.value = prix.replace(".", ",");
       var si = p.querySelector(".si"); si.value = val(c, "sommes_percues").replace(".", ",");
+      // v108n : Uber / Bolt EN LIGNE = payé dans l'app → rien à encaisser
+      if (/^(uber|bolt)/.test(mode)) {
+        ["label:nth-of-type(2)", ".si", ".autre", ".st"].forEach(function (q) { var x = p.querySelector(q); if (x) x.style.display = "none"; });
+        [].slice.call(p.querySelectorAll("label")).forEach(function (lb) { if (/Somme reçue/.test(lb.textContent)) lb.style.display = "none"; });
+        var ok = document.createElement("div"); ok.style.cssText = "margin-top:8px;padding:12px;border-radius:12px;background:#1f8a4c;color:#fff;font-weight:900;font-size:1.05rem";
+        ok.textContent = (mode === "uber" || mode === "bolt") ? "✅ Payé dans l'app " + (mode === "uber" ? "Uber" : "Bolt") + " — rien à encaisser"
+          : "💵 CASH " + (mode === "uber_cash" ? "Uber" : "Bolt") + " : le montant ci-dessus est en liquide dans ta poche, mais HORS recette taxi";
+        if (!(mode === "uber" || mode === "bolt")) ok.style.background = "#1d4f86";
+        p.appendChild(ok);
+      }
       var stb = p.querySelector(".st"), stx = val(c, "sommes_percues") ? "" : (l.sommes_texte || "");
       if (stx) stb.textContent = "✏️ " + stx + " (modifier)";
       stb.onclick = function (e) { e.stopPropagation(); var o = c.querySelector('[data-wrap-champ="sommes_percues"] .st-mod'); if (o) o.click(); };
@@ -10214,13 +10227,13 @@ body.fr-signee-masquee #tw-e1 #bloc-service-repliable{ display:none !important; 
     // ③ caisse compacte, calculée sur les courses de la feuille (pourboires non compris)
     function mt(l) { var s = Number(String(l.sommes_percues == null ? "" : l.sommes_percues).replace(",", ".")), p = Number(String(l.prix_taximetre == null ? "" : l.prix_taximetre).replace(",", "."));
       return (isFinite(s) && s > 0 ? s : (isFinite(p) && p > 0 ? p : 0)); }
-    var sE = 0, sC = 0, sT = 0, sP = 0, sF = 0;
+    var sE = 0, sC = 0, sT = 0, sP = 0, sF = 0, sUC = 0;
     courses.forEach(function (l) { var m = l.mode_paiement || ""; if (["prive", "garage"].indexOf(l.type_course) >= 0 || m === "annulee") return; var x = mt(l);
-      if (m === "cash" || m === "uber_cash" || m === "bolt_cash") sE += x; if (m === "carte" || m === "qr") sC += x;
+      if (m === "cash") sE += x; if (m === "carte" || m === "qr") sC += x; if (m === "uber_cash" || m === "bolt_cash") sUC += x;
       if (["cash", "carte", "qr", "cheque_social"].indexOf(m) >= 0) sT += x; if (m === "uber" || m === "bolt") sP += x; if (m === "facture") sF += x; });
     function fe(x) { return x.toLocaleString("fr-BE", { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + " €"; }
     var esp = fe(sE), carte = fe(sC), tot = fe(sT);
-    var tc = $("tw-caisse"); if (tc) tc.innerHTML = "💵 Espèces à avoir : <b>" + esp + "</b><br>💳 Carte / QR : " + carte + "<br>🧮 Total encaissé (taxi) : <b>" + tot + "</b><br>🚕 Uber / Bolt en ligne : " + fe(sP) + (sF ? "<br>🧾 Factures : " + fe(sF) : "");
+    var tc = $("tw-caisse"); if (tc) tc.innerHTML = "💵 Espèces taxi à avoir : <b>" + esp + "</b><br>💳 Carte / QR : " + carte + "<br>🧮 Total encaissé (taxi) : <b>" + tot + "</b><br>🚕💵 Uber/Bolt cash : " + fe(sUC) + " <small>(liquide en main, hors recette)</small><br>🚕 Uber/Bolt en ligne : " + fe(sP) + (sF ? "<br>🧾 Factures : " + fe(sF) : "");
     entete($("tw-e3"), "💵 " + esp + " · Encaissé taxi " + tot + " · Uber/Bolt " + fe(sP), debutOk && finies > 0 && !ouvertes ? "fait" : "");
     entete($("tw-e4"), "Signer la feuille", debutOk && finies > 0 && !ouvertes ? "encours" : "");
   }
@@ -10407,6 +10420,42 @@ body .ligne-course.tw3 .btn-y-aller:disabled::after{ content:" — écris d'abor
   // 5 : barres d'avertissement vides cachées
   setInterval(function () { document.querySelectorAll(".avert-index-doux, .avert-index").forEach(function (x) { var vide = !String(x.textContent || "").trim(); x.classList.toggle("tw-vide", vide); }); }, 700);
   document.addEventListener("change", function (e) { var t = e.target; if (t && t.dataset && t.dataset.champ === "motif_sans_prix") { var c = t.closest(".ligne-course"); if (c) c._motifOuvert = false; } }, true);
+})();
+</script>
+<style>
+/* ================== v108n ================== */
+body .ligne-course.tw3.tw3[data-ligne-id] .tw3-corps.tw3-corps > [data-wrap-champ="debarquement_lieu"]{ order:7 !important; }
+body .ligne-course.tw3.tw3[data-ligne-id] .tw3-corps.tw3-corps > .editeur-arrets{ order:8 !important; }
+body .ligne-course.tw3.tw3[data-ligne-id] .tw3-corps.tw3-corps > [data-wrap-champ="aller_retour"]{ order:9 !important; }
+body .ligne-course.tw3.tw3[data-ligne-id] .tw3-corps.tw3-corps > [data-wrap-champ="debarquement_index"]{ order:10 !important; }
+body .ligne-course.tw3.tw3[data-ligne-id] .tw3-corps.tw3-corps > [data-wrap-champ="debarquement_heure"]{ order:11 !important; }
+body .ligne-course.tw3.tw3[data-ligne-id] .tw3-corps.tw3-corps > .tw-3{ order:12 !important; }
+body .ligne-course.tw3.tw3[data-ligne-id] .tw3-corps.tw3-corps > [data-wrap-champ="motif_sans_prix"]{ order:13 !important; }
+body .ligne-course.tw3.tw3[data-ligne-id] .tw3-corps.tw3-corps > .bloc-payeur{ order:14 !important; }
+body .ligne-course.tw3.tw3[data-ligne-id] .tw3-corps.tw3-corps > .wrap-pourboire{ order:15 !important; }
+body .ligne-course.tw3.tw3[data-ligne-id] .tw3-corps.tw3-corps > .rendu-monnaie{ order:16 !important; }
+body .ligne-course.tw3.tw3[data-ligne-id] .tw3-corps.tw3-corps > .wrap-recu{ order:17 !important; }
+body .ligne-course.tw3.tw3.tw3-enligne[data-ligne-id] .tw3-corps.tw3-corps > [data-wrap-champ="motif_sans_prix"][data-wrap-champ]{ display:none !important; }
+body .ligne-course.tw3:not(.tw3-uber) .aide-uber{ display:none !important; }
+.tw3-aide-bolt{ order:15; border:1px solid #2ecc71; border-radius:12px; padding:8px 12px; background:#effbf3; font-size:1rem; }
+body .ligne-course.tw3:not(.tw3-bolt) .tw3-aide-bolt{ display:none !important; }
+</style>
+<script>
+(function () {
+  setInterval(function () {
+    document.querySelectorAll(".ligne-course.tw3[data-ligne-id]").forEach(function (c) {
+      var m = (c.querySelector('[data-champ="mode_paiement"]') || {}).value || "", t = (c.querySelector('[data-champ="type_course"]') || {}).value || "";
+      c.classList.toggle("tw3-enligne", m === "uber" || m === "bolt");
+      c.classList.toggle("tw3-uber", /uber/.test(m) || t === "uber");
+      c.classList.toggle("tw3-bolt", /bolt/.test(m) || t === "bolt");
+      var corps = (c.querySelector("[data-wrap-champ]") || {}).parentNode;
+      if (corps && !corps.querySelector(":scope > .tw3-aide-bolt")) {
+        var d = document.createElement("details"); d.className = "tw3-aide-bolt";
+        d.innerHTML = "<summary style=\"font-weight:800;min-height:40px\">❓ Comment remplir une course Bolt</summary><div style=\"margin-top:6px\">🟢 <b>Bolt en ligne</b> : le client a payé dans l'app → rien à encaisser, choisis « Bolt en ligne ».<br>🟢💵 <b>Bolt cash</b> : le client t'a payé en espèces → choisis « Bolt cash » et écris le montant reçu.<br>Index, heures et adresses : comme une course taxi.</div>";
+        corps.appendChild(d);
+      }
+    });
+  }, 700);
 })();
 </script>
 </body>
