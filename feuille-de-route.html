@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="fr">
 <head>
-<!-- Feuille de route Taxi Wal — v108l (un seul bouton Ajouter) · v108k (index et adresses comme la v107) · v108j (retours du panel chauffeurs) · v108i (destination en étape, contrôle vitesse) · v108h (course en 3 grandes étapes) · v108g (code couleur des étapes) · v108f (adresses + navigation, index unique, étapes groupées) -->
+<!-- Feuille de route Taxi Wal — v108m · v108l (un seul bouton Ajouter) · v108k (index et adresses comme la v107) · v108j (retours du panel chauffeurs) · v108i (destination en étape, contrôle vitesse) · v108h (course en 3 grandes étapes) · v108g (code couleur des étapes) · v108f (adresses + navigation, index unique, étapes groupées) -->
 <meta http-equiv="Content-Security-Policy" content="object-src 'none'; base-uri 'self'">
 <script>
 // Messages d'erreur : aucun détail technique affiché à l'écran (le détail reste dans la console)
@@ -10264,6 +10264,8 @@ body{ padding-bottom:90px !important; }
   function poserFixe() { if (document.body) document.body.appendChild(bf); else setTimeout(poserFixe, 100); } poserFixe();
   // v108l : un seul « + Ajouter une course » à l'écran — le bouton fixe se cache quand celui de l'étape ② est visible
   function majFixe() { var b = $("btn-ajouter-ligne"); if (!b || b.style.display === "none") { bf.style.display = "none"; return; }
+    var ouv = false; try { ouv = (lignesActuelles || []).some(function (l) { return l && !l.cloturee && l.type_course !== "relais" && l.type_course !== "relais_fin"; }); } catch (e) {}
+    if (ouv) { bf.style.display = "none"; return; }   // v108m : jamais par-dessus une course en cours
     var r = b.getBoundingClientRect(), vu = r.height > 0 && r.bottom > 0 && r.top < window.innerHeight;
     bf.style.display = vu ? "none" : ""; }
   setInterval(majFixe, 500); window.addEventListener("scroll", majFixe, { passive: true });
@@ -10359,5 +10361,53 @@ body .ligne-course.tw3.tw3[data-ligne-id] .tw3-corps.tw3-corps > [data-wrap-cham
 body .ligne-course.tw3.tw3[data-ligne-id] .tw3-corps.tw3-corps > [data-wrap-champ="debarquement_heure"]{ order:9 !important; }
 body .ligne-course.tw3.tw3[data-ligne-id] .tw3-corps.tw3-corps > [data-wrap-champ="debarquement_lieu"]::before{ content:"📍 Destination (obligatoire) : tape l\2019 adresse, ou touche « Ma position » à la dépose"; display:block; font-weight:900; color:#1f6b3f; margin:6px 0 2px; }
 </style>
+<style>
+/* ================== v108m ================== */
+/* 1 : pas de rouge avant « Clôturer » : champs normaux + « Obligatoire » en petit ; rouge seulement sur ce qui bloque (acc-erreur) */
+body .ligne-course.tw3 .obligatoire:not(.acc-erreur) > input, body .ligne-course.tw3 .obligatoire:not(.acc-erreur) > select, body .ligne-course.tw3 .obligatoire:not(.acc-erreur) > textarea,
+body .ligne-course.tw3 .obligatoire:not(.acc-erreur) > .puces, body .ligne-course.tw3 .obligatoire:not(.acc-erreur) > .grille-motifs, body .ligne-course.tw3 .obligatoire:not(.acc-erreur) > .grille-paiement{ outline:none !important; box-shadow:none !important; }
+body .ligne-course.tw3 .obligatoire:not(.bloc-payeur) > label::after{ font-size:.78rem; font-weight:700; color:#8a5a00; }
+body .ligne-course.tw3 [data-wrap-champ].acc-erreur > input, body .ligne-course.tw3 [data-wrap-champ].acc-erreur > .grille-motifs{ outline:3px solid #c81e2c !important; }
+body .ligne-course.tw3.tw3[data-ligne-id] .tw3-corps.tw3-corps > [data-wrap-champ].acc-erreur{ outline:none !important; }
+/* 3 : ordre strict */
+body .ligne-course.tw3.tw3[data-ligne-id] .tw3-corps.tw3-corps > [data-wrap-champ="type_course"]{ order:2 !important; }
+body .ligne-course.tw3.tw3[data-ligne-id] .tw3-corps.tw3-corps > .tw-3{ order:10 !important; }
+body .ligne-course.tw3.tw3[data-ligne-id] .tw3-corps.tw3-corps > [data-wrap-champ="motif_sans_prix"]{ order:11 !important; }
+body .ligne-course.tw3.tw3[data-ligne-id] .tw3-corps.tw3-corps > .bloc-payeur{ order:12 !important; } body .ligne-course.tw3.tw3[data-ligne-id] .tw3-corps.tw3-corps > .wrap-pourboire{ order:13 !important; } body .ligne-course.tw3.tw3[data-ligne-id] .tw3-corps.tw3-corps > .rendu-monnaie{ order:14 !important; }
+body .ligne-course.tw3.tw3[data-ligne-id] .tw3-corps.tw3-corps > .editeur-arrets{ order:15 !important; } body .ligne-course.tw3.tw3[data-ligne-id] .tw3-corps.tw3-corps > [data-wrap-champ="aller_retour"]{ order:16 !important; } body .ligne-course.tw3.tw3[data-ligne-id] .tw3-corps.tw3-corps > .wrap-recu{ order:17 !important; }
+/* 2 : « Pas de prix ? » replié sur une ligne tant qu'il y a un prix */
+body .ligne-course.tw3:not(.tw3-motif-ouvert) [data-wrap-champ="motif_sans_prix"] > *:not(.tw3-motif-ligne){ display:none !important; }
+body .ligne-course.tw3.tw3-motif-ouvert [data-wrap-champ="motif_sans_prix"] > .tw3-motif-ligne{ display:none !important; }
+.tw3-motif-ligne{ display:flex !important; width:100%; min-height:48px; align-items:center; padding:8px 12px; border:1px solid #1f8a4c; border-radius:12px; background:#eef8f1; font-weight:800; font-size:1rem; color:#1f6b3f; text-align:left; }
+body .ligne-course.tw3.tw3[data-ligne-id] .tw3-corps.tw3-corps > [data-wrap-champ="motif_sans_prix"] > .acc-resume{ display:none !important; }
+/* 5 : pas de barre orange vide */
+.avert-index-doux:empty{ display:none !important; }
+body .ligne-course[data-ligne-id] .tw3-corps.tw3-corps > [data-wrap-champ][data-wrap-champ] > .tw-vide.tw-vide.tw-vide.tw-vide:not(.acc-resume):not(.acc-retour){ display:none !important; }
+/* un seul bouton « Clôturer » (celui du bas de la course) */
+body .ligne-course.tw3.tw3[data-ligne-id] .tw3-corps.tw3-corps > .btn-cloturer-course{ display:none !important; }
+/* 6 : « Déposer le client » grisé → on dit pourquoi */
+body .ligne-course.tw3 .btn-y-aller:disabled::after{ content:" — écris d'abord l'adresse ci-dessus (ou « Ma position »)"; display:block; font-size:.85rem; font-weight:700; }
+</style>
+<script>
+(function () {
+  function lig(c) { try { return (lignesActuelles || []).find(function (x) { return String(x.id) === c.dataset.ligneId; }); } catch (e) { return null; } }
+  setInterval(function () {
+    document.querySelectorAll(".ligne-course.tw3[data-ligne-id]").forEach(function (c) {
+      var w = c.querySelector('[data-wrap-champ="motif_sans_prix"]'); if (!w) return;
+      var sel = w.querySelector("[data-champ]"), motif = sel ? sel.value : "";
+      var pi = c.querySelector('[data-champ="prix_taximetre"]'), pv = pi ? String(pi.value || "").trim().replace(",", ".") : "";
+      var ouvrir = !!c._motifOuvert || (pv !== "" && Number(pv) === 0);
+      c.classList.toggle("tw3-motif-ouvert", ouvrir);
+      var ln = w.querySelector(":scope > .tw3-motif-ligne");
+      if (!ln) { ln = document.createElement("button"); ln.type = "button"; ln.className = "tw3-motif-ligne"; ln.addEventListener("click", function (e) { e.stopPropagation(); c._motifOuvert = true; c.classList.add("tw3-motif-ouvert"); }); w.insertBefore(ln, w.firstChild); }
+      ln.textContent = (motif && motif !== "__ecrire__" ? "✓ Pas de prix : " + motif : "✓ Il y a un prix") + "  ·  toucher pour changer";
+      if (motif && motif !== "__ecrire__") c._motifOuvert = false;
+    });
+  }, 700);
+  // 5 : barres d'avertissement vides cachées
+  setInterval(function () { document.querySelectorAll(".avert-index-doux, .avert-index").forEach(function (x) { var vide = !String(x.textContent || "").trim(); x.classList.toggle("tw-vide", vide); }); }, 700);
+  document.addEventListener("change", function (e) { var t = e.target; if (t && t.dataset && t.dataset.champ === "motif_sans_prix") { var c = t.closest(".ligne-course"); if (c) c._motifOuvert = false; } }, true);
+})();
+</script>
 </body>
 </html>
