@@ -1,8 +1,8 @@
 <!DOCTYPE html>
 <html lang="fr">
 <head>
-<meta name="tw-version" content="taxiwal-v108q">
-<!-- Feuille de route Taxi Wal — v108q (mise à jour forcée de la page) · v108p (carte v107 complète, réordonnée) · v108o (forfait) · v108n · v108m · v108l (un seul bouton Ajouter) · v108k (index et adresses comme la v107) · v108j (retours du panel chauffeurs) · v108i (destination en étape, contrôle vitesse) · v108h (course en 3 grandes étapes) · v108g (code couleur des étapes) · v108f (adresses + navigation, index unique, étapes groupées) -->
+<meta name="tw-version" content="taxiwal-v108s">
+<!-- Feuille de route Taxi Wal — v108r (chaque chose une fois) · v108q (mise à jour forcée de la page) · v108p (carte v107 complète, réordonnée) · v108o (forfait) · v108n · v108m · v108l (un seul bouton Ajouter) · v108k (index et adresses comme la v107) · v108j (retours du panel chauffeurs) · v108i (destination en étape, contrôle vitesse) · v108h (course en 3 grandes étapes) · v108g (code couleur des étapes) · v108f (adresses + navigation, index unique, étapes groupées) -->
 <meta http-equiv="Content-Security-Policy" content="object-src 'none'; base-uri 'self'">
 <script>
 // Messages d'erreur : aucun détail technique affiché à l'écran (le détail reste dans la console)
@@ -9556,7 +9556,7 @@ window.TWFinCoursePlusTard = function () {
   // v108f : l'index de prise en charge remplit aussi « Index départ » (une seule saisie)
   document.addEventListener("change", function (e) {
     var t = e.target; if (!t || !t.dataset || t.dataset.champ !== "embarquement_index") return;
-    return;   // v108k : comme la v107, « Index départ » et « Index d'embarquement » restent deux champs séparés
+    if (t.closest(".ligne-course") && t.closest(".ligne-course").classList.contains("tw-idx-diff")) return;   // v108r : index de départ différent, saisi à la main
     var c = t.closest(".ligne-course[data-ligne-id]"); if (!c) return;
     var d = c.querySelector('[data-champ="index_depart"]');
     if (d && !d.disabled && String(t.value).trim() !== "" && String(d.value).trim() !== String(t.value).trim()) setTimeout(function () { d.value = t.value; d.dispatchEvent(new Event("change", { bubbles: true })); }, 200);
@@ -9728,23 +9728,30 @@ window.TWFinCoursePlusTard = function () {
     return d;
   }
   function majNav(c, l, corps) {
+    // v108r : deux blocs séparés, chacun à sa place (Départ / Destination) ; ✏️ ouvre le champ de saisie d'origine
     var emb = v(c, "embarquement_lieu") || l.embarquement_lieu || "", dep = v(c, "debarquement_lieu") || l.debarquement_lieu || "";
     var aBord = !!(v(c, "embarquement_heure") || l.embarquement_heure);
-    var arrets = []; try { arrets = (typeof normaliserArrets === "function" ? normaliserArrets(l.arrets) : []).filter(function (a) { return a.adresse; }); } catch (e) {}
-    var cle = [emb, dep, aBord, l.embarquement_lat, l.embarquement_lon, l.debarquement_lat, l.debarquement_lon, JSON.stringify(arrets)].join("|");
-    var z = corps.querySelector(":scope > .tw-nav");
-    if (z && z.dataset.cle === cle) return;
-    if (!z) { z = document.createElement("div"); z.className = "tw-nav"; corps.insertBefore(z, corps.firstChild); }
-    z.dataset.cle = cle; z.innerHTML = "";
-    z.appendChild(blocAdresse("📍 Prise en charge", emb, l.embarquement_lat, l.embarquement_lon, aBord ? "passif" : "actif"));
-    arrets.forEach(function (a, i) { z.appendChild(blocAdresse((a.type === "prise" ? "📍 Autre prise en charge " : "🏁 Arrêt ") + (i + 1), a.adresse, null, null, "passif")); });
-    z.appendChild(blocAdresse("🏁 Destination", dep, l.debarquement_lat, l.debarquement_lon, aBord ? "actif" : "passif"));
+    var vieux = corps.querySelector(":scope > .tw-nav:not(.tw-nav-pec):not(.tw-nav-dest)"); if (vieux) vieux.remove();
+    [["pec", "📍 Prise en charge", emb, l.embarquement_lat, l.embarquement_lon, aBord ? "passif" : "actif", "tw-edit-emb"],
+     ["dest", "🏁 Destination", dep, l.debarquement_lat, l.debarquement_lon, aBord ? "actif" : "passif", "tw-edit-deb"]].forEach(function (x) {
+      var cle = [x[2], x[3], x[4], x[5]].join("|");
+      var z = corps.querySelector(":scope > .tw-nav-" + x[0]);
+      if (z && z.dataset.cle === cle) return;
+      if (!z) { z = document.createElement("div"); z.className = "tw-nav tw-nav-" + x[0]; corps.appendChild(z); }
+      z.dataset.cle = cle; z.innerHTML = "";
+      if (!x[2]) { z.style.display = "none"; return; }
+      z.style.display = "";
+      var b = blocAdresse(x[1], x[2], x[3], x[4], x[5]);
+      var ed = document.createElement("button"); ed.type = "button"; ed.textContent = "✏️ Modifier l'adresse";
+      ed.style.cssText = "margin-top:6px;min-height:44px;border:1px solid #cfcfcd;background:#fff;border-radius:10px;font-weight:700;padding:6px 10px";
+      ed.addEventListener("click", function (e) { e.stopPropagation(); c.classList.toggle(x[6]); });
+      b.appendChild(ed); z.appendChild(b);
+    });
   }
   setInterval(function () {
     document.querySelectorAll(".ligne-course[data-ligne-id]").forEach(function (c) {
       var l = ligneDe(c), corps = (c.querySelector("[data-wrap-champ]") || {}).parentNode; if (!corps) return;
-      var z = corps.querySelector(":scope > .tw-nav");
-      if (!l || l.cloturee || l.type_course === "prive" || l.type_course === "garage") { if (z) z.remove(); return; }
+      if (!l || l.cloturee || l.type_course === "prive" || l.type_course === "garage") { corps.querySelectorAll(":scope > .tw-nav").forEach(function (z) { z.remove(); }); return; }
       try { majNav(c, l, corps); } catch (e) { console.warn("[nav]", e); }
     });
   }, 900);
@@ -10615,6 +10622,128 @@ body .ligne-course.tw3.tw3[data-ligne-id] .tw3-corps.tw3-corps > [data-wrap-cham
     var d = document.createElement("div"); d.id = "tw-version"; d.textContent = MOI.replace("taxiwal-", "");
     d.style.cssText = "text-align:center;color:#999;font-size:.75rem;padding:10px 0 100px"; document.body.appendChild(d); }
   poserVersion();
+})();
+</script>
+<style>
+/* ================== v108r : chaque chose UNE fois, à sa place ================== */
+/* page ① */
+#btn-nouvelle-feuille, #tw-mafeuille, #tw-compteurs-t, #tw-apercu{ display:none !important; }   /* « Nouvelle feuille » reste dans ⋯ ; Imprimer : en haut + ⋯ */
+/* carte : fond normal (rouge seulement sur ce qui bloque, à la clôture) */
+.ligne-course.twp.ligne-anomalie{ background:#fff !important; }
+.ligne-course.twp .twp-corps > .info-completude{ display:none !important; }
+/* barres de raccourcis = mêmes boutons que « Mode de paiement » */
+.ligne-course.twp .twp-corps > .barre-raccourcis{ display:none !important; }
+/* adresses : affichées une fois (en grand avec Waze) ; le champ de saisie seulement si vide ou ✏️ */
+.ligne-course.twp.tw-emb-ok:not(.tw-edit-emb) [data-wrap-champ="embarquement_lieu"] > *:not(.btn-y-aller){ display:none !important; }
+.ligne-course.twp.tw-deb-ok:not(.tw-edit-deb) [data-wrap-champ="debarquement_lieu"] > *:not(.btn-y-aller){ display:none !important; }
+/* un seul index au départ (l'autre via ✏️) */
+.ligne-course.twp:not(.tw-idx-diff) .twp-corps > [data-wrap-champ="index_depart"]{ display:none !important; }
+.tw-idx-lien{ align-self:flex-start; border:none; background:none; color:#1d4f86; text-decoration:underline; font-size:.88rem; padding:2px 0; min-height:32px; }
+/* aides seulement pour leur plateforme ; « Pas de prix ? » seulement sans prix ; rendu monnaie seulement en cash */
+.ligne-course.twp:not(.tw-uber) .twp-corps > .aide-uber, .ligne-course.twp:not(.tw-bolt) .twp-corps > .tw3-aide-bolt{ display:none !important; }
+.ligne-course.twp.tw-a-prix .twp-corps > [data-wrap-champ="motif_sans_prix"]{ display:none !important; }
+.ligne-course.twp:not(.tw-cash) .twp-corps > .rendu-monnaie{ display:none !important; }
+.ligne-course.twp .twp-corps > [data-wrap-champ="type_course"]{ order:1 !important; }
+.ligne-course.twp .twp-corps > .tw-nav-pec{ order:3 !important; }
+.ligne-course.twp .twp-corps > [data-wrap-champ="embarquement_lieu"]{ order:4 !important; }
+.ligne-course.twp .twp-corps > .tw-idx-lien{ order:5 !important; }
+.ligne-course.twp .twp-corps > [data-wrap-champ="embarquement_index"]{ order:5 !important; }
+.ligne-course.twp .twp-corps > [data-wrap-champ="index_depart"]{ order:5 !important; }
+.ligne-course.twp .twp-corps > [data-wrap-champ="embarquement_heure"]{ order:6 !important; }
+.ligne-course.twp .twp-corps > .tw-nav-dest{ order:7 !important; }
+.ligne-course.twp .twp-corps > [data-wrap-champ="debarquement_lieu"]{ order:8 !important; }
+.ligne-course.twp .twp-corps > .editeur-arrets{ order:9 !important; }
+.ligne-course.twp .twp-corps > [data-wrap-champ="aller_retour"]{ order:10 !important; }
+.ligne-course.twp .twp-corps > .tw-deposer{ order:11 !important; }
+.ligne-course.twp .twp-corps > [data-wrap-champ="debarquement_index"]{ order:12 !important; }
+.ligne-course.twp .twp-corps > [data-wrap-champ="debarquement_heure"]{ order:13 !important; }
+.ligne-course.twp .twp-corps > [data-wrap-champ="prix_taximetre"]{ order:14 !important; }
+.ligne-course.twp .twp-corps > .twp-tarif{ order:14 !important; }
+.ligne-course.twp .twp-corps > .twp-forfait{ order:15 !important; }
+.ligne-course.twp .twp-corps > [data-wrap-champ="motif_forfait"]{ order:16 !important; }
+.ligne-course.twp .twp-corps > [data-wrap-champ="mode_paiement"]{ order:17 !important; }
+.ligne-course.twp .twp-corps > .twp-plat{ order:17 !important; }
+.ligne-course.twp .twp-corps > .bloc-payeur{ order:18 !important; }
+.ligne-course.twp .twp-corps > [data-wrap-champ="sommes_percues"]{ order:19 !important; }
+.ligne-course.twp .twp-corps > .rendu-monnaie{ order:20 !important; }
+.ligne-course.twp .twp-corps > .wrap-pourboire{ order:21 !important; }
+.ligne-course.twp .twp-corps > [data-wrap-champ="motif_sans_prix"]{ order:22 !important; }
+.ligne-course.twp .twp-corps > .bloc-qr{ order:22 !important; }
+.ligne-course.twp .twp-corps > .wrap-recu{ order:23 !important; }
+.ligne-course.twp .twp-corps > [data-wrap-champ="numero_dossier"]{ order:24 !important; }
+.ligne-course.twp .twp-corps > :has(.note-chauffeur){ order:25 !important; }
+.ligne-course.twp .twp-corps > .aide-uber{ order:26 !important; }
+.ligne-course.twp .twp-corps > .tw3-aide-bolt{ order:26 !important; }
+.ligne-course.twp .twp-corps > .btn-cloturer-course{ order:30 !important; }
+.ligne-course.twp .twp-corps > .btn-supprimer-course{ order:31 !important; }
+.ligne-course.twp .twp-corps > .btn-plein-ecran{ order:32 !important; }
+</style>
+<script>
+(function () {
+  function lig(c) { try { return (lignesActuelles || []).find(function (x) { return String(x.id) === c.dataset.ligneId; }); } catch (e) { return null; } }
+  function v(c, ch) { var i = c.querySelector('[data-champ="' + ch + '"]'); return i ? String(i.value || "").trim() : ""; }
+  setInterval(function () {
+    document.querySelectorAll(".ligne-course.twp[data-ligne-id]").forEach(function (c) {
+      var l = lig(c), corps = c.querySelector(".twp-corps"); if (!l || l.cloturee || !corps) return;
+      var mode = v(c, "mode_paiement"), type = v(c, "type_course"), prix = v(c, "prix_taximetre").replace(",", ".");
+      c.classList.toggle("tw-emb-ok", !!v(c, "embarquement_lieu") && !!corps.querySelector(":scope > .tw-nav-pec") && corps.querySelector(":scope > .tw-nav-pec").style.display !== "none");
+      c.classList.toggle("tw-deb-ok", !!v(c, "debarquement_lieu") && !!corps.querySelector(":scope > .tw-nav-dest") && corps.querySelector(":scope > .tw-nav-dest").style.display !== "none");
+      c.classList.toggle("tw-uber", /uber/.test(mode) || type === "uber");
+      c.classList.toggle("tw-bolt", /bolt/.test(mode) || type === "bolt");
+      c.classList.toggle("tw-cash", mode === "cash");
+      c.classList.toggle("tw-a-prix", prix !== "" && Number(prix) > 0 || type === "forfait" || /^(uber|bolt)/.test(mode));
+      // index : un seul champ « Index au départ » ; l'index de départ différent reste accessible
+      var ie = c.querySelector('[data-wrap-champ="embarquement_index"] > label'); if (ie && !/Index au départ/.test(ie.textContent) && ie.firstChild && ie.firstChild.nodeType === 3) ie.firstChild.textContent = "Index au départ (prise en charge)";
+      var idv = v(c, "index_depart"), iev = v(c, "embarquement_index");
+      if (idv && iev && idv !== iev) c.classList.add("tw-idx-diff");
+      if (!corps.querySelector(":scope > .tw-idx-lien")) { var a = document.createElement("button"); a.type = "button"; a.className = "tw-idx-lien"; a.textContent = "✏️ Index de départ différent (approche) ?";
+        a.addEventListener("click", function (e) { e.stopPropagation(); c.classList.toggle("tw-idx-diff"); }); corps.appendChild(a); }
+      // « Déposer le client » rangé dans la partie Dépose
+      var bd = c.querySelector('[data-wrap-champ="debarquement_lieu"] > .btn-y-aller');
+      if (bd) { bd.classList.add("tw-deposer"); corps.appendChild(bd); }
+      // autres adresses : Waze à côté de chaque arrêt (au lieu d'un 2e affichage)
+      corps.querySelectorAll(".editeur-arrets input[type=text]").forEach(function (i) {
+        var lk = i.parentNode.querySelector(".tw-arret-waze"), val = i.value.trim();
+        if (!val) { if (lk) lk.remove(); return; }
+        if (!lk) { lk = document.createElement("a"); lk.className = "tw-arret-waze"; lk.target = "_blank"; lk.rel = "noopener"; lk.textContent = "🧭 Waze";
+          lk.style.cssText = "flex:0 0 auto;min-height:44px;display:flex;align-items:center;padding:0 10px;border-radius:10px;background:#05c8f7;color:#06283d;font-weight:800;text-decoration:none"; i.parentNode.appendChild(lk); }
+        lk.href = "https://waze.com/ul?q=" + encodeURIComponent(val) + "&navigate=yes";
+      });
+    });
+  }, 800);
+})();
+</script>
+<style>
+/* ================== v108s : audit v107 — rien ne manque, rien en double, ordre de la course ================== */
+/* page : chaque chose une fois */
+#fdr-menu-btn, #fdr-menu, #fdr-nouv-haut, #btn-pause, #tw-caisse{ display:none !important; }   /* ⋯ = doublons (Imprimer, Nouvelle feuille, Déconnexion, Ouvrir en grand) ; ➕ Course = « + Ajouter une course » ; ⏸️ = pilule Pause ; résumé caisse = détail caisse */
+#contenu-service .grille-heures{ display:none !important; }   /* Début / Fin / Interruptions = mêmes valeurs que « Horaires & interruptions » */
+#btn-nouvelle-feuille{ display:block !important; }
+#btn-pause-manuelle{ display:block !important; }
+body.fdr-verrou #btn-pause-manuelle, body.fr-signee-masquee #btn-nouvelle-feuille{ display:none !important; }
+#bloc-courses > h2, #bloc-caisse > h2, #bloc-signature > h2{ display:none !important; }   /* titre déjà dans l'en-tête d'étape */
+.tw-etape:not(.replie) > .tw-eh small{ display:none !important; }   /* résumé seulement quand l'étape est repliée */
+/* carte : doublons */
+.ligne-course.twp [data-wrap-champ="type_course"] .puce-uber-cash, .ligne-course.twp [data-wrap-champ="type_course"] .puce-sur-facture{ display:none !important; }   /* = boutons « Uber cash » / « Facture » du mode de paiement */
+.ligne-course.twp .twp-corps > .twp-forfait{ display:none !important; }   /* = « 💶 Forfait » du type de course */
+.ligne-course.twp .sous-plateforme{ display:none !important; }   /* = « Uber / Bolt en ligne » et « Uber / Bolt cash » du mode de paiement */
+body .ligne-course.twp.twp[data-ligne-id] > .anomalie-ligne{ display:block !important; }   /* alertes ⚠️ de la v107 sous l'en-tête */   /* = « 💶 Forfait » du type de course */
+/* carte : v107 visible */
+.ligne-course.twp .twp-corps > .info-completude{ display:block !important; order:29 !important; }
+body .ligne-course.twp.twp[data-ligne-id] .twp-corps > .aide-uber{ display:block !important; }
+body .ligne-course.twp.twp[data-ligne-id] [data-wrap-champ="debarquement_lieu"] > .tw-inv{ display:inline-block !important; }
+.ligne-course.twp.tw-rm .twp-corps > .rendu-monnaie{ display:block !important; }
+.ligne-course.twp:not(.tw-a-prix) .twp-corps > [data-wrap-champ="motif_sans_prix"]{ display:block !important; }
+.ligne-course.twp .twp-corps > .tw-ed, .ligne-course.twp .twp-corps > .tw-prog{ display:none !important; }
+</style>
+<script>
+(function () {
+  setInterval(function () {
+    document.querySelectorAll(".ligne-course.twp[data-ligne-id]").forEach(function (c) {
+      var i = c.querySelector('[data-champ="mode_paiement"]'), m = i ? String(i.value || "") : "";
+      c.classList.toggle("tw-rm", ["", "cash", "uber_cash", "bolt_cash"].indexOf(m) >= 0);   // rendu monnaie : tant que ce n'est pas carte / en ligne / facture
+    });
+  }, 700);
 })();
 </script>
 </body>
