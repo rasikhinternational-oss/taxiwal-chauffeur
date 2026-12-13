@@ -66,6 +66,8 @@
     }
   }
   function definir(statut, source, extra) {
+    // v108j : pendant une pause (feuille de route), jamais « disponible »
+    if (statut === "disponible" && typeof window.TWEnPause === "function" && window.TWEnPause()) { statut = "occupe"; extra = Object.assign({}, extra || {}, { detail: "pause" }); }
     voulu = { statut: statut, t: Date.now() };
     etat.statut = statut; etat.depuis = new Date().toISOString();
     extra = extra || {};

@@ -19792,5 +19792,51 @@ body.mode-section-admin #tw90-dispo{display:none!important}
   window.TWDateHeure = { ouvrir: ouvrir };
 })();
 </script>
+<script>
+/* v108j — ⏳ Accords à donner : remise / course gratuite demandées par un chauffeur (« Remise autorisée par la centrale », « Gratuite »).
+   La course reste « en attente d'accord » (orange) chez le chauffeur jusqu'à ✅ Accepter / ❌ Refuser ici. Enregistré dans la ligne (note_chauffeur). */
+(function(){try{
+  var MARQ="⏳ ACCORD EN ATTENTE";
+  var b=document.createElement("button"); b.type="button"; b.id="tw-accords-btn";
+  b.style.cssText="position:fixed;left:12px;bottom:12px;z-index:9000;display:none;min-height:52px;padding:10px 16px;border:none;border-radius:14px;background:#d97706;color:#fff;font-weight:900;font-size:1rem;box-shadow:0 6px 20px rgba(0,0,0,.25)";
+  document.body.appendChild(b);
+  var liste=[];
+  function esc(v){return String(v==null?"":v).replace(/[&<>"']/g,function(c){return {"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c];});}
+  async function charger(){
+    try{
+      var r=await supabase.from("lignes_feuille_route").select("id, n_ordre, note_chauffeur, prix_taximetre, sommes_percues, mode_paiement, feuilles_route(date_service, chauffeur_id, profils:chauffeur_id(nom))").ilike("note_chauffeur","%"+MARQ+"%").limit(50);
+      if(r.error){ r=await supabase.from("lignes_feuille_route").select("id, n_ordre, note_chauffeur, prix_taximetre, sommes_percues, mode_paiement, feuilles_route(date_service, chauffeur_id)").ilike("note_chauffeur","%"+MARQ+"%").limit(50); }
+      liste=(r&&r.data)||[];
+    }catch(e){ liste=[]; }
+    b.style.display=liste.length?"":"none"; b.textContent="⏳ "+liste.length+" accord"+(liste.length>1?"s":"")+" à donner";
+  }
+  async function decider(l, ok){
+    var nv=String(l.note_chauffeur||"").split(MARQ).join(ok?"✅ ACCORD CENTRALE":"❌ REFUSÉ PAR LA CENTRALE");
+    var r=await supabase.from("lignes_feuille_route").update({note_chauffeur:nv}).eq("id",l.id);
+    if(r.error){ alert("Erreur : "+r.error.message); return false; }
+    try{ var ch=l.feuilles_route&&l.feuilles_route.chauffeur_id; if(ch) await supabase.from("messages_chauffeur").insert({chauffeur_id:ch, auteur:"admin", texte:(ok?"✅ La centrale accepte":"❌ La centrale refuse")+" la remise / course gratuite de la course n° "+(l.n_ordre||"?")+"."}); }catch(e){}
+    return true;
+  }
+  b.addEventListener("click",function(){
+    var fond=document.createElement("div"); fond.style.cssText="position:fixed;inset:0;z-index:9500;background:rgba(0,0,0,.5);display:flex;align-items:center;justify-content:center;padding:12px";
+    var box=document.createElement("div"); box.style.cssText="background:#fff;color:#111;max-width:560px;width:100%;max-height:85vh;overflow:auto;border-radius:16px;padding:16px";
+    function rendre(){
+      box.innerHTML='<div style="font-weight:900;font-size:1.2rem;margin-bottom:10px">⏳ Accords à donner</div>'+(liste.length?"":"<p>Rien en attente.</p>");
+      liste.forEach(function(l){
+        var fr=l.feuilles_route||{}, nom=(fr.profils&&fr.profils.nom)||"", al=String(l.note_chauffeur||"").split(" · ").filter(function(x){return x.indexOf("⚑")>=0||x.indexOf(MARQ)>=0;}).join(" · ");
+        var d=document.createElement("div"); d.style.cssText="border:2px solid #d97706;border-radius:12px;padding:10px;margin-bottom:8px;background:#fff7e6";
+        d.innerHTML="<b>"+esc(nom)+" · "+esc(fr.date_service||"")+" · course n° "+esc(l.n_ordre)+"</b><div style='margin:4px 0'>"+esc(al)+"</div><div style='font-size:.9rem;color:#555'>Prix "+esc(l.prix_taximetre)+" € · reçu "+esc(l.sommes_percues)+" € · "+esc(l.mode_paiement||"")+"</div>"
+          +'<div style="display:flex;gap:8px;margin-top:8px"><button type="button" class="ok" style="flex:1;min-height:48px;border:none;border-radius:10px;background:#1f8a4c;color:#fff;font-weight:900">✅ Accepter</button><button type="button" class="non" style="flex:1;min-height:48px;border:none;border-radius:10px;background:#b91c1c;color:#fff;font-weight:900">❌ Refuser</button></div>';
+        d.querySelector(".ok").onclick=async function(){ if(await decider(l,true)){ liste=liste.filter(function(x){return x!==l;}); rendre(); charger(); } };
+        d.querySelector(".non").onclick=async function(){ if(await decider(l,false)){ liste=liste.filter(function(x){return x!==l;}); rendre(); charger(); } };
+        box.appendChild(d);
+      });
+      var f=document.createElement("button"); f.type="button"; f.textContent="Fermer"; f.style.cssText="width:100%;min-height:48px;border:none;border-radius:10px;background:#e5e5e5;font-weight:800"; f.onclick=function(){fond.remove();}; box.appendChild(f);
+    }
+    rendre(); fond.appendChild(box); document.body.appendChild(fond);
+  });
+  setTimeout(charger,3000); setInterval(charger,60000);
+}catch(e){ console.warn("[accords]",e); }})();
+</script>
 </body>
 </html>
