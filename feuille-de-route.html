@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="fr">
 <head>
-<!-- Feuille de route Taxi Wal — v108j (retours du panel chauffeurs) · v108i (destination en étape, contrôle vitesse) · v108h (course en 3 grandes étapes) · v108g (code couleur des étapes) · v108f (adresses + navigation, index unique, étapes groupées) -->
+<!-- Feuille de route Taxi Wal — v108k (index et adresses comme la v107) · v108j (retours du panel chauffeurs) · v108i (destination en étape, contrôle vitesse) · v108h (course en 3 grandes étapes) · v108g (code couleur des étapes) · v108f (adresses + navigation, index unique, étapes groupées) -->
 <meta http-equiv="Content-Security-Policy" content="object-src 'none'; base-uri 'self'">
 <script>
 // Messages d'erreur : aucun détail technique affiché à l'écran (le détail reste dans la console)
@@ -9455,7 +9455,7 @@ window.TWFinCoursePlusTard = function () {
       r.className = "acc-resume " + (v && !oblig ? "acc-ok" : "acc-vide");
       r.innerHTML = "";
       var t = document.createElement("span"); t.className = "acc-t";
-      t.textContent = (v && !oblig ? "✅ " : "○ ") + libelle(w).replace(/\s*\(obligatoire\)/i, "") + (v ? " : " + v : (oblig ? "" : " (facultatif)"));
+      t.textContent = (v && !oblig ? "✅ " : "○ ") + libelle(w).replace(/\s*\(obligatoire\)/i, "") + (v ? " : " + v : (oblig ? "" : (["aller_retour", "numero_dossier"].indexOf(w.dataset.wrapChamp) >= 0 ? " (facultatif)" : (w.dataset.wrapChamp === "motif_sans_prix" ? " (si pas de prix)" : ""))));
       var m = document.createElement("span"); m.textContent = "✏️"; m.style.fontSize = ".8rem";
       r.appendChild(t); r.appendChild(m);
       var ret = w.querySelector(":scope > .acc-retour");
@@ -9492,7 +9492,7 @@ window.TWFinCoursePlusTard = function () {
     if (!liste.length) { if (msg) msg.remove(); delete carte.dataset.erreursTexte; return; }
     if (!msg) { msg = document.createElement("div"); msg.className = "tw-avancer"; var nav = corps.querySelector(":scope > .tw-nav"); corps.insertBefore(msg, nav ? nav.nextSibling : corps.firstChild); }
     var noms = visibles.map(function (ch) { var x = carte.querySelector('[data-wrap-champ="' + ch + '"]'); return x ? libelle(x).replace(/\s*[·(]\s*obligatoire\)?/i, "") : ch; });
-    msg.textContent = "⛔ Fais ça pour avancer : " + (avantDepose ? "touche « 🏁 Déposer », puis " : "") + noms.join(", ") + ".";
+    msg.textContent = "⛔ Fais ça pour avancer : " + (avantDepose && !carte.classList.contains("tw3") ? "touche « 🏁 Déposer », puis " : "") + noms.join(", ") + ".";
   }
   // v108g : petite barre de progression en haut de la course (« 4/7 ✅ »)
   function progression(carte, l) {
@@ -9544,6 +9544,7 @@ window.TWFinCoursePlusTard = function () {
   // v108f : l'index de prise en charge remplit aussi « Index départ » (une seule saisie)
   document.addEventListener("change", function (e) {
     var t = e.target; if (!t || !t.dataset || t.dataset.champ !== "embarquement_index") return;
+    return;   // v108k : comme la v107, « Index départ » et « Index d'embarquement » restent deux champs séparés
     var c = t.closest(".ligne-course[data-ligne-id]"); if (!c) return;
     var d = c.querySelector('[data-champ="index_depart"]');
     if (d && !d.disabled && String(t.value).trim() !== "" && String(d.value).trim() !== String(t.value).trim()) setTimeout(function () { d.value = t.value; d.dispatchEvent(new Event("change", { bubbles: true })); }, 200);
@@ -9552,6 +9553,8 @@ window.TWFinCoursePlusTard = function () {
   document.addEventListener("change", function (e) {
     var c = e.target && e.target.closest && e.target.closest(".ligne-course[data-ligne-id]"); if (!c || !e.target.dataset || !e.target.dataset.champ) return;
     c._accForce = null;
+    var v107 = /^(index_depart|embarquement_|debarquement_)/.test(e.target.dataset.champ);   // v108k : index / lieux / heures comme en v107 (pas de fermeture ni de saut)
+    if (v107 && c.classList.contains("tw3")) return;
     setTimeout(function () { try { if (document.activeElement && c.contains(document.activeElement)) document.activeElement.blur(); } catch (x) {} majCarte(c, true); }, 150);
   }, true);   // capture : les grilles de boutons envoient un « change » qui ne remonte pas
   // index : dès 3 chiffres tapés et une petite pause, validé tout seul
@@ -9559,6 +9562,7 @@ window.TWFinCoursePlusTard = function () {
   document.addEventListener("input", function (e) {
     var t = e.target; if (!t || !t.dataset || !/index/.test(t.dataset.champ || "")) return;
     clearTimeout(minut);
+    if (t.closest && t.closest(".ligne-course.tw3")) return;   // v108k : comme la v107
     if (/^\d{3,}([.,]\d)?$/.test(String(t.value).trim())) minut = setTimeout(function () { if (document.activeElement === t) t.blur(); }, 1300);
   }, true);
   document.addEventListener("focusout", function () { setTimeout(function () { toutes(false); }, 300); });
@@ -9942,7 +9946,7 @@ window.TWFinCoursePlusTard = function () {
       i.value = valeur || "";
       function fin(v) { fond.remove(); resolve(v); }
       b.querySelector(".ok").onclick = function () { var v = i.value.trim(); if (v.length < 3) { b.querySelector(".err").textContent = "⛔ Tape l'adresse (ou « Je ne sais pas encore »)."; i.focus(); return; } fin(v); };
-      b.querySelector(".sais").onclick = function () { fin(""); };
+      b.querySelector(".sais").style.display = "none";   // v108k : destination obligatoire
       fond.appendChild(b); document.body.appendChild(fond);
       setTimeout(function () { try { i.focus(); } catch (e) {} }, 80);
     });
@@ -10018,7 +10022,8 @@ window.TWFinCoursePlusTard = function () {
     var hE = (val(c, "embarquement_heure") || "").slice(0, 5), hD = (val(c, "debarquement_heure") || "").slice(0, 5);
     // 1) prise en charge
     var dep0 = val(c, "embarquement_lieu");
-    etape("🚕", "Prise en charge", (dep0 ? dep0 + " · " : "") + (pecOk ? "Index " + val(c, "embarquement_index") + " · " + hE : "Touche ici quand le client monte : heure + GPS + index"),
+    // v108k : index et adresses = champs de la v107 (tels quels) ; plus d'étapes « Prise en charge / Où va / Dépose »
+    if (false) etape("🚕", "Prise en charge", (dep0 ? dep0 + " · " : "") + (pecOk ? "Index " + val(c, "embarquement_index") + " · " + hE : "Touche ici quand le client monte : heure + GPS + index"),
       aErr(CH_PEC) ? "erreur" : (pecOk ? "fait" : "encours"), function () { etapePec(c); });
     if (!pecOk && (typeInconnu || (!l.course_id && !st(c).typeOk && !val(c, "embarquement_index")))) {
       var g = c.querySelector('[data-grille="type_course"]');
@@ -10044,10 +10049,10 @@ window.TWFinCoursePlusTard = function () {
     // 1b) destination
     var dest = val(c, "debarquement_lieu");
     var destOk = !!dest || !!st(c).destInconnue;
-    etape("📍", "Où va le client ?", dest ? dest : (st(c).destInconnue ? "Pas encore connue — sera prise au GPS à la dépose" : (pecOk ? "Touche ici pour écrire l'adresse d'arrivée" : "Adresse d'arrivée")),
+    if (false) etape("📍", "Où va le client ?", dest ? dest : (st(c).destInconnue ? "Pas encore connue — sera prise au GPS à la dépose" : (pecOk ? "Touche ici pour écrire l'adresse d'arrivée" : "Adresse d'arrivée")),
       dest ? "fait" : (pecOk && !destOk ? "encours" : ""), function () { etapeDest(c); });
     // 2) dépose (visible dès le début, en gris)
-    etape("🏁", "Dépose — Index de dépose", depOk ? (dest ? dest + " · " : "") + "Index " + val(c, "debarquement_index") + " · " + hD : (pecOk ? "Touche ici quand le client descend : heure + GPS + index" : "Après la prise en charge"),
+    if (false) etape("🏁", "Dépose — Index de dépose", depOk ? (dest ? dest + " · " : "") + "Index " + val(c, "debarquement_index") + " · " + hD : (pecOk ? "Touche ici quand le client descend : heure + GPS + index" : "Après la prise en charge"),
       aErr(CH_DEP) ? "erreur" : (depOk ? "fait" : (pecOk && destOk ? "encours" : "")), function () { if (!pecOk) { etapePec(c); return; } etapeDep(c); });
     // 3) paiement
     var libMode = ""; var gm = c.querySelector('.grille-paiement [data-mode="' + mode + '"]'); if (gm) libMode = gm.textContent.replace(/^✔\s*/, "");
@@ -10321,5 +10326,34 @@ body{ padding-bottom:90px !important; }
   }, true);
 })();
 </script>
+<style>
+/* ================== v108k : INDEX et ADRESSES exactement comme la v107 (champs ouverts, dans l'ordre v107) ================== */
+body .ligne-course.tw3.tw3[data-ligne-id] .tw3-corps.tw3-corps > [data-wrap-champ="index_depart"], body .ligne-course.tw3.tw3[data-ligne-id] .tw3-corps.tw3-corps > [data-wrap-champ="embarquement_index"],
+body .ligne-course.tw3.tw3[data-ligne-id] .tw3-corps.tw3-corps > [data-wrap-champ="embarquement_lieu"], body .ligne-course.tw3.tw3[data-ligne-id] .tw3-corps.tw3-corps > [data-wrap-champ="embarquement_heure"],
+body .ligne-course.tw3.tw3[data-ligne-id] .tw3-corps.tw3-corps > [data-wrap-champ="debarquement_index"], body .ligne-course.tw3.tw3[data-ligne-id] .tw3-corps.tw3-corps > [data-wrap-champ="debarquement_lieu"],
+body .ligne-course.tw3.tw3[data-ligne-id] .tw3-corps.tw3-corps > [data-wrap-champ="debarquement_heure"]{ display:block !important; order:3 !important; border:none !important; background:none !important; padding:0 !important; box-shadow:none !important; }
+body .ligne-course.tw3.tw3[data-ligne-id] .tw3-corps.tw3-corps > [data-wrap-champ="index_depart"] > *:not(.acc-resume):not(.acc-retour), body .ligne-course.tw3.tw3[data-ligne-id] .tw3-corps.tw3-corps > [data-wrap-champ="embarquement_index"] > *:not(.acc-resume):not(.acc-retour),
+body .ligne-course.tw3.tw3[data-ligne-id] .tw3-corps.tw3-corps > [data-wrap-champ="embarquement_lieu"] > *:not(.acc-resume):not(.acc-retour), body .ligne-course.tw3.tw3[data-ligne-id] .tw3-corps.tw3-corps > [data-wrap-champ="embarquement_heure"] > *:not(.acc-resume):not(.acc-retour),
+body .ligne-course.tw3.tw3[data-ligne-id] .tw3-corps.tw3-corps > [data-wrap-champ="debarquement_index"] > *:not(.acc-resume):not(.acc-retour), body .ligne-course.tw3.tw3[data-ligne-id] .tw3-corps.tw3-corps > [data-wrap-champ="debarquement_lieu"] > *:not(.acc-resume):not(.acc-retour),
+body .ligne-course.tw3.tw3[data-ligne-id] .tw3-corps.tw3-corps > [data-wrap-champ="debarquement_heure"] > *:not(.acc-resume):not(.acc-retour){ display:revert !important; }
+body .ligne-course.tw3.tw3[data-ligne-id] .tw3-corps.tw3-corps > [data-wrap-champ^="index_depart"] > .acc-resume, body .ligne-course.tw3.tw3[data-ligne-id] .tw3-corps.tw3-corps > [data-wrap-champ^="embarquement_"] > .acc-resume, body .ligne-course.tw3.tw3[data-ligne-id] .tw3-corps.tw3-corps > [data-wrap-champ^="debarquement_"] > .acc-resume,
+body .ligne-course.tw3.tw3[data-ligne-id] .tw3-corps.tw3-corps > [data-wrap-champ^="index_depart"] > .acc-retour, body .ligne-course.tw3.tw3[data-ligne-id] .tw3-corps.tw3-corps > [data-wrap-champ^="embarquement_"] > .acc-retour, body .ligne-course.tw3.tw3[data-ligne-id] .tw3-corps.tw3-corps > [data-wrap-champ^="debarquement_"] > .acc-retour{ display:none !important; }
+body .ligne-course.tw3.tw3[data-ligne-id] .tw3-corps.tw3-corps > [data-wrap-champ^="embarquement_"] input, body .ligne-course.tw3.tw3[data-ligne-id] .tw3-corps.tw3-corps > [data-wrap-champ^="debarquement_"] input, body .ligne-course.tw3.tw3[data-ligne-id] .tw3-corps.tw3-corps > [data-wrap-champ="index_depart"] input{ font-size:1rem !important; min-height:0 !important; }
+body .ligne-course.tw3.tw3[data-ligne-id] .tw3-corps.tw3-corps > [data-wrap-champ].acc-erreur{ outline:3px solid #c81e2c !important; outline-offset:2px; border-radius:10px; }
+body .ligne-course.tw3.tw3[data-ligne-id] .tw3-corps.tw3-corps > .tw-3{ order:10 !important; }
+body .ligne-course.tw3.tw3[data-ligne-id] .tw3-corps.tw3-corps > [data-wrap-champ="type_course"]{ order:11 !important; }
+body .ligne-course.tw3.tw3[data-ligne-id] .tw3-corps.tw3-corps > .tw3-corr-btn{ display:none !important; }
+</style>
+<style>
+/* v108k : ordre strict Départ (lieu, index, heure) → Destination → Dépose (index, heure) → Paiement */
+body .ligne-course.tw3.tw3[data-ligne-id] .tw3-corps.tw3-corps > [data-wrap-champ="embarquement_lieu"]{ order:3 !important; }
+body .ligne-course.tw3.tw3[data-ligne-id] .tw3-corps.tw3-corps > [data-wrap-champ="index_depart"]{ order:4 !important; }
+body .ligne-course.tw3.tw3[data-ligne-id] .tw3-corps.tw3-corps > [data-wrap-champ="embarquement_index"]{ order:5 !important; }
+body .ligne-course.tw3.tw3[data-ligne-id] .tw3-corps.tw3-corps > [data-wrap-champ="embarquement_heure"]{ order:6 !important; }
+body .ligne-course.tw3.tw3[data-ligne-id] .tw3-corps.tw3-corps > [data-wrap-champ="debarquement_lieu"]{ order:7 !important; }
+body .ligne-course.tw3.tw3[data-ligne-id] .tw3-corps.tw3-corps > [data-wrap-champ="debarquement_index"]{ order:8 !important; }
+body .ligne-course.tw3.tw3[data-ligne-id] .tw3-corps.tw3-corps > [data-wrap-champ="debarquement_heure"]{ order:9 !important; }
+body .ligne-course.tw3.tw3[data-ligne-id] .tw3-corps.tw3-corps > [data-wrap-champ="debarquement_lieu"]::before{ content:"📍 Destination (obligatoire) : tape l\2019 adresse, ou touche « Ma position » à la dépose"; display:block; font-weight:900; color:#1f6b3f; margin:6px 0 2px; }
+</style>
 </body>
 </html>
