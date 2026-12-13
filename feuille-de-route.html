@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="fr">
 <head>
-<!-- Feuille de route Taxi Wal — v108 (motifs en gros boutons) -->
+<!-- Feuille de route Taxi Wal — v108f (adresses + navigation, index unique, étapes groupées) -->
 <meta http-equiv="Content-Security-Policy" content="object-src 'none'; base-uri 'self'">
 <script>
 // Messages d'erreur : aucun détail technique affiché à l'écran (le détail reste dans la console)
@@ -961,7 +961,8 @@ function etatCompletude(l, triees, feuille) {
   if (!estPriveOuGarage(l.type_course) && !motifSansPaiement) exiger(rempli(l.mode_paiement) || enLigneTout, "mode_paiement", "mode de paiement");
   if (ligneEnFacture(l)) exiger(!!lirePayeurFacture(l.numero_dossier).payeur, "payeur", "facture : pour qui ?");
   if (l.type_course === "garage") exiger(!!l.motif_garage, "type_course", "motif du garage");
-  const t = triees || trierLignesChrono(lignesActuelles || [], feuille);
+  // v108e : contrôles sur la version la plus récente de la course (motif choisi juste avant la clôture)
+  const t = (triees || trierLignesChrono(lignesActuelles || [], feuille)).map(x => (x && l && x.id === l.id) ? l : x);
   const idx = t.findIndex(x => x.id === l.id);
   const bloquants = idx < 0 ? [] : problemesLigne(t, idx, feuille, { heures: true, suivante: true });
   return { complet: !manque.length && !bloquants.length, manque, bloquants, champs };
@@ -1240,6 +1241,8 @@ function uberPaiementAConfirmer(l) {
   return !uberAppConfirme(l.id);
 }
 async function tenterClotureAuto(id) {
+  // v108f : le système ne clôture JAMAIS une course tout seul — seul le bouton « ✅ Clôturer la course » le fait
+  return;
   if (!lignesAClotureAuto.has(id) || !feuilleActuelle || feuilleActuelle.verrouillee) return;
   const ligne = (lignesActuelles || []).find(x => String(x.id) === id);
   if (!ligne || ligne.cloturee) { lignesAClotureAuto.delete(id); return; }
@@ -3786,6 +3789,7 @@ const APRES_DECONNEXION_COMPTE_ADMIN = () => { location.href = "chauffeur.html";
     const idUrl = new URLSearchParams(location.search).get("feuille");
     if (f0 && f0.id && !f0.verrouillee && (!idUrl || idUrl === f0.id) && (f0.date_service === dateLocaleISO() || !f0.heure_fin)) prechargerLignes(f0.id);
   } catch (e) {}
+  if (!supabase) { const ch = document.getElementById("sous-titre"); if (ch) ch.textContent = ""; return; }   // v108e : bibliothèque absente → message en haut, pas d'erreur
   const { data: { user } } = await supabase.auth.getUser();
   if (!user) { document.getElementById("erreur").textContent = "Connecte-toi d'abord depuis l'app chauffeur."; return; }
   // Compte ADMIN : jamais de feuille créée ni de données chauffeur chargées
@@ -6369,7 +6373,7 @@ function construireLigneHtml(ligne, numeroAffiche) {
   if (!ligneVerrouillee) {
     const btnCloturer = document.createElement("button");
     btnCloturer.className = "btn-cloturer-course";
-    btnCloturer.textContent = "🔒 Clôturer cette course";
+    btnCloturer.textContent = "✅ Clôturer la course";
     // v93 : avant de clôturer, on aide à compléter le paiement (jamais bloquant : « Plus tard » / Annuler = on continue)
     const attendreLigne = async (test) => { for (let i = 0; i < 25 && !test(); i++) await new Promise(r => setTimeout(r, 200)); };
     const ecrireChampCarte = async (champ, valeur) => {
@@ -6381,6 +6385,7 @@ function construireLigneHtml(ligne, numeroAffiche) {
       await attendreLigne(() => ligne[champ] != null && (voulu !== null ? frNum(ligne[champ]) === voulu : String(ligne[champ]) === String(valeur)));
     };
     const completerPaiementAvantCloture = async () => {
+      if (!ligne.debarquement_heure) return;   // v108f : pas de question paiement avant la dépose
       try {
         if ((paiementEnLigneLigne(ligne) || {}).tout) return;
         let pb = paiementIncompletDoux(ligne);
@@ -6424,8 +6429,13 @@ function construireLigneHtml(ligne, numeroAffiche) {
       const manquesBloquants = manques.filter(x => !/\(app retenu\)/.test(x));
       if (manquesBloquants.length) {
         // v108c : impossible de clôturer une course incomplète (prix ou motif, argent ou motif…)
-        alert("⛔ Avant de clôturer, il manque : " + manquesBloquants.join(", ") + ".");
-        try { const c = document.querySelector('.ligne-course[data-ligne-id="' + ligne.id + '"]'); const m0 = [...st.champs][0]; if (c && m0) { c._accForce = m0; window.TWPasAPas && TWPasAPas.maj(true); } } catch (e) {}
+        // v108f : rien n'est clôturé ; les parties fautives passent en ROUGE (et le restent jusqu'à correction),
+        // le premier champ en erreur s'ouvre et un message dit quoi faire
+        try {
+          const c = document.querySelector('.ligne-course[data-ligne-id="' + ligne.id + '"]');
+          if (c) { c.dataset.erreurs = [...st.champs].join(","); c.dataset.erreursTexte = manquesBloquants.join(" · "); c._accForce = null; window.TWPasAPas && TWPasAPas.maj(true, true); }
+        } catch (e) {}
+        afficherToast("⛔ Course pas clôturée : fais ce qui est en rouge");
         return;
       }
       if (aVerifier.length) message += "⚠️ Index à vérifier :\n• " + aVerifier.join("\n• ") + "\n\n";
@@ -7246,7 +7256,7 @@ document.getElementById("btn-ajouter-ligne").addEventListener("click", async () 
       const champs = { id: TWHL.uuid(), feuille_route_id: feuilleActuelle.id, n_ordre: n, index_depart: kd,
         type_course: "prive", embarquement_index: kd, embarquement_heure: hd, embarquement_lieu: "🔒 Trajet privé",
         debarquement_index: kf, debarquement_heure: hf, debarquement_lieu: "🔒 " + motif, note_chauffeur: "Trajet privé : " + motif,
-        cloturee: complet };
+        cloturee: false };   // v108f : jamais clôturé automatiquement (le chauffeur touche « Clôturer »)
       const local = Object.assign({ created_at: new Date().toISOString(), courses: null }, champs);
       const { data, error } = await TWHL.ecrire({ table: "lignes_feuille_route", op: "upsert", payload: champs,
         select: "*", optimiste: local, local: local, label: "Trajet privé n° " + n });
@@ -9248,7 +9258,7 @@ window.TWFinCoursePlusTard = function () {
     return (recu - pb < prix - 0.5) ? { prix: prix, recu: recu - pb } : null;
   }
   function sansArgent(l) {
-    if (!l || l.cloturee || l.mode_paiement === "annulee") return false;
+    if (!l || l.cloturee || l.mode_paiement === "annulee" || !l.debarquement_heure) return false;   // v108f : rien avant la dépose
     if (typeof etatCompletude !== "function") return false;
     try { return etatCompletude(l, null, feuilleActuelle).champs.has("sommes_percues"); } catch (e) { return false; }
   }
@@ -9261,6 +9271,10 @@ window.TWFinCoursePlusTard = function () {
   }
 
   // ---- enregistrement (même file hors ligne que le reste de l'app) ----
+  // v108e : la course en mémoire de la liste (lignesActuelles) peut être un autre objet que celui de la carte → les deux sont mis à jour
+  function jumelle(l, maj) {
+    try { (lignesActuelles || []).forEach(function (x) { if (x && x !== l && String(x.id) === String(l.id)) Object.assign(x, maj); }); } catch (e) {}
+  }
   async function ajouterAlerte(l, texte) {
     var ancien = note(l).trim();
     if (ancien.indexOf(texte) >= 0) return true;
@@ -9268,7 +9282,7 @@ window.TWFinCoursePlusTard = function () {
     var r = await TWHL.ecrire({ op: "rpc", fn: "maj_note_billet_ligne", args: { p_ligne: l.id, p_champ: "note_chauffeur", p_valeur: v },
       table: "lignes_feuille_route", match: { id: l.id }, local: { note_chauffeur: v }, label: "Motif" });
     if (r && r.error) { alert("Erreur : " + r.error.message); return false; }
-    l.note_chauffeur = v;
+    l.note_chauffeur = v; jumelle(l, { note_chauffeur: v });
     var carte = document.querySelector('.ligne-course[data-ligne-id="' + l.id + '"] .note-chauffeur'); if (carte) carte.value = v;
     return true;
   }
@@ -9276,7 +9290,7 @@ window.TWFinCoursePlusTard = function () {
     var r = await TWHL.ecrire({ table: "lignes_feuille_route", op: "update", match: { id: l.id }, payload: maj,
       optimiste: Object.assign({}, l, maj), label: "Motif" });
     if (r && r.error) { alert("Erreur : " + r.error.message); return false; }
-    Object.assign(l, maj);
+    Object.assign(l, maj); jumelle(l, maj);
     var carte = document.querySelector('.ligne-course[data-ligne-id="' + l.id + '"]');
     if (carte) Object.keys(maj).forEach(function (c) { var i = carte.querySelector('[data-champ="' + c + '"]'); if (i) i.value = maj[c] == null ? "" : maj[c]; });
     return true;
@@ -9407,14 +9421,24 @@ window.TWFinCoursePlusTard = function () {
     if (wm) { var pv = ip ? String(ip.value || "").trim().replace(",", ".") : ""; prix0 = pv !== "" && Number(pv) === 0;
       var im = wm.querySelector("[data-champ]"); wm.classList.toggle("acc-cache", !(prix0 || (im && im.value))); }
     if (prix0 && wm && !(wm.querySelector("[data-champ]") || {}).value && !carte._accForce) carte._accForce = "motif_sans_prix";
-    var wraps = [].slice.call(carte.querySelectorAll("[data-wrap-champ]")).filter(function (w) { return w.style.display !== "none" && w.offsetParent !== null || w.classList.contains("acc-ferme"); })
-      .filter(function (w) { return w.style.display !== "none" && !w.classList.contains("acc-cache"); });
+    // v108f : un seul index à la prise en charge (« Index départ » = même chiffre, rempli tout seul)
+    var wid = carte.querySelector('[data-wrap-champ="index_depart"]'), wei = carte.querySelector('[data-wrap-champ="embarquement_index"]');
+    if (wid && wei) wid.classList.add("acc-cache");
+    // v108f : la dépose (index d'arrivée…) et le paiement n'arrivent qu'après « 🏁 Déposer »
+    var dh = carte.querySelector('[data-champ="debarquement_heure"]'), avantDepose = !!(dh && !String(dh.value || "").trim() && !l.debarquement_heure);
+    ["debarquement_index", "debarquement_heure", "prix_taximetre", "sommes_percues", "mode_paiement"].forEach(function (ch) {
+      var x = carte.querySelector('[data-wrap-champ="' + ch + '"]'); if (x) x.classList.toggle("acc-avant-depose", avantDepose); });
+    var wraps = [].slice.call(carte.querySelectorAll("[data-wrap-champ]")).filter(function (w) { return w.style.display !== "none"; })
+      .filter(function (w) { return w.style.display !== "none" && !w.classList.contains("acc-cache") && !w.classList.contains("acc-avant-depose"); });
+    if (avantDepose) manque = new Set(Array.from(manque).filter(function (c) { return ["debarquement_index", "debarquement_heure", "debarquement_lieu", "prix_taximetre", "sommes_percues", "mode_paiement", "motif_sans_prix"].indexOf(c) < 0; }));
+    if (wid && wei && manque.has("index_depart") && !manque.has("embarquement_index")) manque.delete("index_depart");
     var actif = document.activeElement, ouvert = null;
     // bloc où le chauffeur est en train d'écrire : reste ouvert
     wraps.forEach(function (w) { if (!ouvert && actif && w.contains(actif) && actif.matches("input,textarea,select")) ouvert = w; });
     if (!ouvert && carte._accForce) ouvert = wraps.find(function (w) { return w.dataset.wrapChamp === carte._accForce; }) || null;
     // v108c : le mode de paiement avant les sommes perçues (en cash, les sommes se remplissent toutes seules)
     if (!ouvert && manque.has("mode_paiement") && !manque.has("prix_taximetre")) ouvert = wraps.find(function (w) { return w.dataset.wrapChamp === "mode_paiement"; }) || null;
+    if (!ouvert && carte.dataset.erreurs) { var errs = carte.dataset.erreurs.split(","); ouvert = wraps.find(function (w) { return errs.indexOf(w.dataset.wrapChamp) >= 0 && manque.has(w.dataset.wrapChamp); }) || null; }
     if (!ouvert) ouvert = wraps.find(function (w) { return manque.has(w.dataset.wrapChamp) && !texteValeur(w); }) || wraps.find(function (w) { return manque.has(w.dataset.wrapChamp); }) || null;
     var precedent = null;
     wraps.forEach(function (w) {
@@ -9436,12 +9460,54 @@ window.TWFinCoursePlusTard = function () {
       } else if (ret) ret.style.display = "none";
       if (!estOuvert) precedent = w; else if (!precedent) precedent = null;
     });
+    grouper(carte, wraps, ouvert, manque);
+    marquerErreurs(carte, wraps, manque, avantDepose);
     if (ouvert && focus) {
       var inp = ouvert.querySelector("input[data-champ]:not([type=checkbox]):not([type=hidden])");
       if (inp && !inp.disabled && inp.offsetParent !== null && document.activeElement !== inp) setTimeout(function () { try { inp.focus(); } catch (e) {} }, 120);
       try { ouvert.scrollIntoView({ block: "center", behavior: "smooth" }); } catch (e) {}
     }
     majMotif(carte, l);
+  }
+  // v108f : erreurs à la clôture — en rouge tant que pas corrigé, message « Fais ça pour avancer »
+  function marquerErreurs(carte, wraps, manque, avantDepose) {
+    var liste = (carte.dataset.erreurs || "").split(",").filter(Boolean);
+    var toutManque; try { toutManque = etatCompletude(ligneDe(carte), null, feuilleActuelle).champs; } catch (e) { toutManque = manque; }
+    liste = liste.filter(function (ch) { return toutManque.has(ch); });
+    var visibles = liste.filter(function (ch) { var x = carte.querySelector('[data-wrap-champ="' + ch + '"]'); return x && !x.classList.contains("acc-cache") && x.style.display !== "none"; });
+    carte.dataset.erreurs = liste.join(",");
+    carte.querySelectorAll("[data-wrap-champ]").forEach(function (w) { w.classList.toggle("acc-erreur", liste.indexOf(w.dataset.wrapChamp) >= 0); });
+    carte.querySelectorAll(".acc-groupe").forEach(function (g) { g.classList.toggle("acc-erreur", !!g.nextElementSibling && liste.some(function (ch) { var x = carte.querySelector('[data-wrap-champ="' + ch + '"]'); return x && x.classList.contains("acc-dans-groupe"); })); });
+    var ed = carte.querySelector(".tw-ed"); if (ed) ed.classList.toggle("acc-erreur-btn", liste.length > 0 && avantDepose);
+    var corps = (carte.querySelector("[data-wrap-champ]") || {}).parentNode; if (!corps) return;
+    var msg = corps.querySelector(":scope > .tw-avancer");
+    if (!liste.length) { if (msg) msg.remove(); delete carte.dataset.erreursTexte; return; }
+    if (!msg) { msg = document.createElement("div"); msg.className = "tw-avancer"; var nav = corps.querySelector(":scope > .tw-nav"); corps.insertBefore(msg, nav ? nav.nextSibling : corps.firstChild); }
+    var noms = visibles.map(function (ch) { var x = carte.querySelector('[data-wrap-champ="' + ch + '"]'); return x ? libelle(x).replace(/\s*[·(]\s*obligatoire\)?/i, "") : ch; });
+    msg.textContent = "⛔ Fais ça pour avancer : " + (avantDepose ? "touche « 🏁 Déposer », puis " : "") + noms.join(", ") + ".";
+  }
+  // v108f : une ligne résumée par étape terminée (« ✓ Prise en charge : 052 · Dour · 09:25 ✏️ »)
+  var ETAPES_GRP = [["pec", "Prise en charge", ["index_depart", "embarquement_index", "embarquement_lieu", "embarquement_heure"]],
+    ["dep", "Dépose", ["debarquement_index", "debarquement_lieu", "debarquement_heure"]],
+    ["pay", "Paiement", ["type_course", "prix_taximetre", "mode_paiement", "sommes_percues", "motif_forfait", "motif_sans_prix"]]];
+  function court(ch, v) { if (/lieu/.test(ch)) return String(v).split(",").map(function (s) { return s.replace(/^\s*\d{4}\s+/, "").trim(); }).filter(Boolean).slice(-1)[0] || v; return v; }
+  function grouper(carte, wraps, ouvert, manque) {
+    ETAPES_GRP.forEach(function (g) {
+      var ws = wraps.filter(function (w) { return g[2].indexOf(w.dataset.wrapChamp) >= 0; });
+      var ligne = carte.querySelector('.acc-groupe[data-g="' + g[0] + '"]');
+      var fini = ws.length && ws.every(function (w) { return w !== ouvert && !manque.has(w.dataset.wrapChamp); }) && ws.some(function (w) { return texteValeur(w); });
+      var deplie = carte._grpOuvert === g[0];
+      if (!fini) { if (ligne) ligne.remove(); ws.forEach(function (w) { w.classList.remove("acc-dans-groupe"); }); return; }
+      if (!ligne) {
+        ligne = document.createElement("button"); ligne.type = "button"; ligne.className = "acc-resume acc-ok acc-groupe"; ligne.dataset.g = g[0];
+        ligne.addEventListener("click", function (e) { e.stopPropagation(); carte._grpOuvert = carte._grpOuvert === g[0] ? null : g[0]; majCarte(carte); });
+        ws[0].parentNode.insertBefore(ligne, ws[0]);
+      } else if (ligne.nextElementSibling !== ws[0] && ws[0].previousElementSibling !== ligne) ws[0].parentNode.insertBefore(ligne, ws[0]);
+      var vals = []; var vus = {}; ws.forEach(function (w) { var x = texteValeur(w); if (!x) return; var cx = court(w.dataset.wrapChamp, x), k = isFinite(Number(String(cx).replace(",", "."))) ? String(Number(String(cx).replace(",", "."))) : cx; if (!vus[k]) { vus[k] = 1; vals.push(cx); } });
+      ligne.innerHTML = '<span class="acc-t"></span><span style="font-size:.8rem">' + (deplie ? "▴" : "✏️") + "</span>";
+      ligne.firstChild.textContent = "✓ " + g[1] + " : " + vals.join(" · ");
+      ws.forEach(function (w) { w.classList.toggle("acc-dans-groupe", !deplie); });
+    });
   }
   // ligne « Motif » toujours visible ; ne s'ouvre en grand que s'il y a un problème
   // v108c : ligne « Motif » seulement quand un motif a été choisi (jamais de fenêtre ici : elle ne s'ouvre qu'à la clôture)
@@ -9454,7 +9520,14 @@ window.TWFinCoursePlusTard = function () {
     z.innerHTML = ""; var t = document.createElement("span"); t.className = "acc-t";
     t.textContent = "✓ Motif : " + alertes.map(function (x) { return x.replace(/^\s*⚑\s*/, ""); }).join(" · "); z.appendChild(t);
   }
-  function toutes(focus) { document.querySelectorAll(".ligne-course[data-ligne-id]").forEach(function (c) { try { majCarte(c, focus); } catch (e) { console.warn("[pas à pas]", e); } }); }
+  function toutes(focus, defiler) { if (defiler) { document.querySelectorAll(".ligne-course[data-ligne-id]").forEach(function (c) { if (c.dataset.erreurs) { try { majCarte(c, true); var e = c.querySelector(".tw-avancer") || c; e.scrollIntoView({ block: "center", behavior: "smooth" }); } catch (x) {} } }); return; } document.querySelectorAll(".ligne-course[data-ligne-id]").forEach(function (c) { try { majCarte(c, focus); } catch (e) { console.warn("[pas à pas]", e); } }); }
+  // v108f : l'index de prise en charge remplit aussi « Index départ » (une seule saisie)
+  document.addEventListener("change", function (e) {
+    var t = e.target; if (!t || !t.dataset || t.dataset.champ !== "embarquement_index") return;
+    var c = t.closest(".ligne-course[data-ligne-id]"); if (!c) return;
+    var d = c.querySelector('[data-champ="index_depart"]');
+    if (d && !d.disabled && String(t.value).trim() !== "" && String(d.value).trim() !== String(t.value).trim()) setTimeout(function () { d.value = t.value; d.dispatchEvent(new Event("change", { bubbles: true })); }, 200);
+  }, true);
   // un toucher / une valeur validée → le bloc se referme et le suivant s'ouvre
   document.addEventListener("change", function (e) {
     var c = e.target && e.target.closest && e.target.closest(".ligne-course[data-ligne-id]"); if (!c || !e.target.dataset || !e.target.dataset.champ) return;
@@ -9490,7 +9563,25 @@ window.TWFinCoursePlusTard = function () {
 #fdr-menu button{ display:block; width:100%; text-align:left; padding:13px 12px; border:none; background:none; font-size:1rem; font-weight:700; border-radius:10px; }
 #fdr-menu button:active{ background:#f0f0ee; }
 /* course : motif sans prix seulement si prix = 0 ; boutons Embarquer / Déposer */
-.ligne-course [data-wrap-champ].acc-cache{ display:none !important; }
+.ligne-course [data-wrap-champ].acc-cache, .ligne-course [data-wrap-champ].acc-avant-depose, .ligne-course [data-wrap-champ].acc-dans-groupe{ display:none !important; }
+.acc-groupe{ grid-column:1 / -1; display:flex !important; font-weight:700; }
+.ligne-course [data-wrap-champ].acc-erreur.acc-ouvert{ border-color:#c81e2c !important; background:#fff5f5 !important; }
+.ligne-course [data-wrap-champ].acc-erreur > .acc-resume, .acc-groupe.acc-erreur{ border:2px solid #c81e2c !important; background:#fdecee !important; color:#8a1010 !important; }
+.tw-ed.acc-erreur-btn{ outline:4px solid #c81e2c; outline-offset:2px; }
+.tw-avancer{ grid-column:1 / -1; margin:0 0 10px; padding:12px; border-radius:12px; background:#c81e2c; color:#fff; font-weight:900; font-size:1.05rem; line-height:1.3; }
+/* v108f : adresses en grand + navigation */
+.tw-nav{ grid-column:1 / -1; margin:0 0 10px; }
+.tw-nav-a{ border:2px solid #d6d6d2; border-radius:14px; padding:10px 12px; margin-bottom:8px; background:#fff; }
+.tw-nav-a.actif{ border-color:#1f8a4c; background:#eef8f1; }
+.tw-nav-a.passif{ opacity:.75; }
+.tw-nav-t{ font-size:.8rem; font-weight:800; color:#555; text-transform:uppercase; letter-spacing:.02em; }
+.tw-nav-adr{ font-size:1.2rem; font-weight:900; line-height:1.25; margin:2px 0 8px; overflow-wrap:anywhere; color:#111; }
+.tw-nav-a.passif .tw-nav-adr{ font-size:1rem; }
+.tw-nav-a.passif .tw-nav-b a{ padding:7px 4px; font-size:.9rem; }
+@media (max-width:360px){ .tw-nav-b a{ font-size:.85rem !important; padding:10px 2px; } .tw-nav-b{ gap:4px; } .tw-nav-a{ padding:8px; } }
+.tw-nav-b{ display:flex; gap:6px; flex-wrap:wrap; }
+.tw-nav-b a{ flex:1 1 0; min-width:0; white-space:nowrap; text-align:center; text-decoration:none; padding:11px 6px; border-radius:12px; font-weight:900; font-size:1rem; color:#fff; background:#1d4f86; }
+.tw-nav-b a.waze{ background:#05c8f7; color:#06283d; } .tw-nav-b a.gmaps{ background:#1a73e8; } .tw-nav-b a.apple{ background:#111; }
 .tw-ed{ grid-column:1 / -1; display:block; width:100%; min-height:60px; margin:2px 0 8px; border:none; border-radius:14px; font-size:1.2rem; font-weight:900; color:#fff; }
 .tw-ed.emb{ background:#1d4f86; } .tw-ed.dep{ background:#1f8a4c; }
 /* assistant début de service */
@@ -9574,6 +9665,49 @@ window.TWFinCoursePlusTard = function () {
       if (wm) { var p = num(v(c, "prix_taximetre")); wm.classList.toggle("acc-cache", !(p === 0 || v(c, "motif_sans_prix"))); }
     });
   }
+  // v108f : adresses de prise en charge / destination en GRAND + Waze / Maps / Plans (simples liens : marchent hors ligne)
+  var IOS = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+  function liens(adr, lat, lon) {
+    var co = (lat != null && lon != null && lat !== "" && lon !== "") ? (Number(lat) + "," + Number(lon)) : null;
+    var q = encodeURIComponent(adr || "");
+    return { waze: co ? "https://waze.com/ul?ll=" + co + "&navigate=yes" : "https://waze.com/ul?q=" + q + "&navigate=yes",
+      gmaps: "https://www.google.com/maps/dir/?api=1&destination=" + (co ? encodeURIComponent(co) : q),
+      apple: "maps://?daddr=" + (co ? encodeURIComponent(co) : q) };
+  }
+  function blocAdresse(titre, adr, lat, lon, classe) {
+    var d = document.createElement("div"); d.className = "tw-nav-a " + classe;
+    var t = document.createElement("div"); t.className = "tw-nav-t"; t.textContent = titre; d.appendChild(t);
+    var a = document.createElement("div"); a.className = "tw-nav-adr"; a.textContent = adr || "— pas encore d'adresse —"; d.appendChild(a);
+    if (adr && !/^📍 GPS/.test(adr) || (lat != null && lon != null)) {
+      var L = liens(adr && !/^📍 GPS/.test(adr) ? adr : "", lat, lon), b = document.createElement("div"); b.className = "tw-nav-b";
+      [["waze", "🧭 Waze"], ["gmaps", "🗺️ Maps"]].concat(IOS ? [["apple", "Plans"]] : []).forEach(function (x) {
+        var k = document.createElement("a"); k.className = x[0]; k.href = L[x[0]]; k.textContent = x[1]; k.target = "_blank"; k.rel = "noopener";
+        k.addEventListener("click", function (e) { e.stopPropagation(); }); b.appendChild(k); });
+      d.appendChild(b);
+    }
+    return d;
+  }
+  function majNav(c, l, corps) {
+    var emb = v(c, "embarquement_lieu") || l.embarquement_lieu || "", dep = v(c, "debarquement_lieu") || l.debarquement_lieu || "";
+    var aBord = !!(v(c, "embarquement_heure") || l.embarquement_heure);
+    var arrets = []; try { arrets = (typeof normaliserArrets === "function" ? normaliserArrets(l.arrets) : []).filter(function (a) { return a.adresse; }); } catch (e) {}
+    var cle = [emb, dep, aBord, l.embarquement_lat, l.embarquement_lon, l.debarquement_lat, l.debarquement_lon, JSON.stringify(arrets)].join("|");
+    var z = corps.querySelector(":scope > .tw-nav");
+    if (z && z.dataset.cle === cle) return;
+    if (!z) { z = document.createElement("div"); z.className = "tw-nav"; corps.insertBefore(z, corps.firstChild); }
+    z.dataset.cle = cle; z.innerHTML = "";
+    z.appendChild(blocAdresse("📍 Prise en charge", emb, l.embarquement_lat, l.embarquement_lon, aBord ? "passif" : "actif"));
+    arrets.forEach(function (a, i) { z.appendChild(blocAdresse((a.type === "prise" ? "📍 Autre prise en charge " : "🏁 Arrêt ") + (i + 1), a.adresse, null, null, "passif")); });
+    z.appendChild(blocAdresse("🏁 Destination", dep, l.debarquement_lat, l.debarquement_lon, aBord ? "actif" : "passif"));
+  }
+  setInterval(function () {
+    document.querySelectorAll(".ligne-course[data-ligne-id]").forEach(function (c) {
+      var l = ligneDe(c), corps = (c.querySelector("[data-wrap-champ]") || {}).parentNode; if (!corps) return;
+      var z = corps.querySelector(":scope > .tw-nav");
+      if (!l || l.cloturee || l.type_course === "prive" || l.type_course === "garage") { if (z) z.remove(); return; }
+      try { majNav(c, l, corps); } catch (e) { console.warn("[nav]", e); }
+    });
+  }, 900);
   setInterval(majCartes, 900);
   // sommes perçues = prix par défaut en cash
   document.addEventListener("change", function (e) {
