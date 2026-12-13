@@ -7,8 +7,8 @@
 // n'est utilisée que s'il n'y a pas de réseau. Une mise à jour sur GitHub arrive donc tout de suite.
 // Les données (Supabase) ne passent JAMAIS par ce cache : c'est la page qui les gère.
 // Changer VERSION à chaque modification de ce fichier (les anciennes copies sont effacées).
-const VERSION = "taxiwal-v108p";
-const ATTENTE_RESEAU_PAGE_MS = 900; // v73 : page / script : au-delà de 0,9 s, la copie du téléphone est affichée (mise à jour en arrière-plan)
+const VERSION = "taxiwal-v108q";
+const ATTENTE_RESEAU_PAGE_MS = 10000; // v108q : laisser le temps au réseau mobile de livrer la nouvelle version // v73 : page / script : au-delà de 0,9 s, la copie du téléphone est affichée (mise à jour en arrière-plan)
 const CACHE_PAGES = VERSION + "-pages";
 const CACHE_FICHIERS = VERSION + "-fichiers";
 const SUPABASE_JS = "https://unpkg.com/@supabase/supabase-js@2.45.4/dist/umd/supabase.js";
@@ -72,6 +72,8 @@ self.addEventListener("fetch", (event) => {
   // Supabase (données, connexion, temps réel) : jamais touché par le service worker
   if (url.hostname.endsWith(".supabase.co") || url.hostname.endsWith(".supabase.in")) return;
 
+  // v108q : vérification de version demandée par la page → toujours le réseau (jamais la copie)
+  if (url.searchParams.has("twfresh")) return;
   const memeSite = url.origin === self.location.origin;
   const estPage = memeSite && (req.mode === "navigate" || url.pathname.endsWith(".html") || url.pathname.endsWith("/"));
   // Scripts et manifest du site : comme les pages (réseau d'abord) pour que les mises à jour arrivent tout de suite
@@ -94,6 +96,8 @@ self.addEventListener("fetch", (event) => {
       // on affiche la copie sans attendre (la nouvelle version sera là à la prochaine ouverture)
       if (estPage || estCode) {
         const enCache = await caches.match(cle) || await caches.match(req, { ignoreSearch: true });
+        // v108q : RÉSEAU D'ABORD pour de vrai — la copie n'est utilisée que hors ligne (ou si le réseau ne répond pas du tout en 10 s)
+        if (enCache && self.navigator && self.navigator.onLine === false) return enCache;
         if (enCache) {
           let minuterie;
           const delai = new Promise((r) => { minuterie = setTimeout(() => r(null), ATTENTE_RESEAU_PAGE_MS); });

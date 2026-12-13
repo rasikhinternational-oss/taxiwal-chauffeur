@@ -1,7 +1,8 @@
 <!DOCTYPE html>
 <html lang="fr">
 <head>
-<!-- Feuille de route Taxi Wal — v108p (carte v107 complète, réordonnée) · v108o (forfait) · v108n · v108m · v108l (un seul bouton Ajouter) · v108k (index et adresses comme la v107) · v108j (retours du panel chauffeurs) · v108i (destination en étape, contrôle vitesse) · v108h (course en 3 grandes étapes) · v108g (code couleur des étapes) · v108f (adresses + navigation, index unique, étapes groupées) -->
+<meta name="tw-version" content="taxiwal-v108q">
+<!-- Feuille de route Taxi Wal — v108q (mise à jour forcée de la page) · v108p (carte v107 complète, réordonnée) · v108o (forfait) · v108n · v108m · v108l (un seul bouton Ajouter) · v108k (index et adresses comme la v107) · v108j (retours du panel chauffeurs) · v108i (destination en étape, contrôle vitesse) · v108h (course en 3 grandes étapes) · v108g (code couleur des étapes) · v108f (adresses + navigation, index unique, étapes groupées) -->
 <meta http-equiv="Content-Security-Policy" content="object-src 'none'; base-uri 'self'">
 <script>
 // Messages d'erreur : aucun détail technique affiché à l'écran (le détail reste dans la console)
@@ -10531,6 +10532,10 @@ body .ligne-course.tw3.tw3[data-ligne-id] .tw3-corps.tw3-corps > [data-wrap-cham
 .ligne-course.twp .twp-corps > .btn-cloturer-course{ order:31; }
 .ligne-course.twp .twp-corps > .btn-supprimer-course{ order:32; }
 .ligne-course.twp .twp-corps > .btn-plein-ecran{ order:33; }
+/* v108q : l'ordre ne s'appliquait pas (le corps de la carte n'était pas en flex) */
+.ligne-course.twp .twp-corps:not([style*="display: none"]):not([style*="display:none"]){ display:flex !important; flex-direction:column; gap:6px; }
+.ligne-course.twp .twp-corps > .tw-ed{ display:none !important; }
+.ligne-course.twp .twp-corps > .twp-forfait{ order:11; }
 /* pas de rouge avant « Clôturer » ; rouge seulement sur ce qui bloque */
 .ligne-course.twp .obligatoire:not(.acc-erreur) > input, .ligne-course.twp .obligatoire:not(.acc-erreur) > select, .ligne-course.twp .obligatoire:not(.acc-erreur) > textarea,
 .ligne-course.twp .obligatoire:not(.acc-erreur) > .puces, .ligne-course.twp .obligatoire:not(.acc-erreur) > .grille-motifs, .ligne-course.twp .obligatoire:not(.acc-erreur) > .grille-paiement{ outline:none !important; box-shadow:none !important; }
@@ -10579,6 +10584,37 @@ body .ligne-course.tw3.tw3[data-ligne-id] .tw3-corps.tw3-corps > [data-wrap-cham
         corps.appendChild(d); }
     });
   }, 800);
+})();
+</script>
+<script>
+// v108q : un téléphone qui affiche une ANCIENNE copie (réseau lent → copie du service worker) se met à jour tout seul
+(function () {
+  var MOI = (document.querySelector('meta[name="tw-version"]') || {}).content || "";
+  var fait = false;
+  function libre() { var a = document.activeElement; return !(a && /INPUT|TEXTAREA|SELECT/.test(a.tagName)) && !document.querySelector(".tw-ds, .tw3-dlg, .tw-aide-dlg, .modale-confirmer-dans-page"); }
+  function recharger() { if (fait) return; if (!libre()) { setTimeout(recharger, 3000); return; } fait = true; location.reload(); }
+  function verifier() {
+    if (navigator.onLine === false) return;
+    fetch(location.pathname + "?twfresh=" + Date.now(), { cache: "no-store", credentials: "same-origin" }).then(function (r) { return r.ok ? r.text() : ""; }).then(function (t) {
+      var m = t && t.match(/name="tw-version" content="([^"]+)"/);
+      if (m && m[1] && m[1] !== MOI) { try { navigator.serviceWorker && navigator.serviceWorker.getRegistration().then(function (g) { if (g) g.update(); }); } catch (e) {} recharger(); }
+    }).catch(function () {});
+  }
+  setTimeout(verifier, 4000); setInterval(verifier, 10 * 60 * 1000);
+  window.addEventListener("online", function () { setTimeout(verifier, 2000); });
+  document.addEventListener("visibilitychange", function () { if (!document.hidden) setTimeout(verifier, 1500); });
+  // nouveau service worker installé → il prend la main → la page se recharge (quand le chauffeur ne tape rien)
+  if (navigator.serviceWorker) {
+    var avait = !!navigator.serviceWorker.controller;
+    navigator.serviceWorker.addEventListener("controllerchange", function () { if (avait) recharger(); avait = true; });
+    function maj() { try { navigator.serviceWorker.getRegistration().then(function (g) { if (g) g.update(); }); } catch (e) {} }
+    setTimeout(maj, 2000); document.addEventListener("visibilitychange", function () { if (!document.hidden) maj(); });
+  }
+  // numéro de version, discret, en bas de page
+  function poserVersion() { if (!document.body) return setTimeout(poserVersion, 300);
+    var d = document.createElement("div"); d.id = "tw-version"; d.textContent = MOI.replace("taxiwal-", "");
+    d.style.cssText = "text-align:center;color:#999;font-size:.75rem;padding:10px 0 100px"; document.body.appendChild(d); }
+  poserVersion();
 })();
 </script>
 </body>
