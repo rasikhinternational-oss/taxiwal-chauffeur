@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="fr">
 <head>
-<!-- Feuille de route Taxi Wal — v108f (adresses + navigation, index unique, étapes groupées) -->
+<!-- Feuille de route Taxi Wal — v108g (code couleur des étapes) · v108f (adresses + navigation, index unique, étapes groupées) -->
 <meta http-equiv="Content-Security-Policy" content="object-src 'none'; base-uri 'self'">
 <script>
 // Messages d'erreur : aucun détail technique affiché à l'écran (le détail reste dans la console)
@@ -9382,8 +9382,14 @@ window.TWFinCoursePlusTard = function () {
 .ligne-course [data-wrap-champ].acc-ferme > .acc-resume{ display:flex !important; }
 .acc-resume{ align-items:center; gap:8px; width:100%; box-sizing:border-box; min-height:40px; padding:7px 10px; margin:0; border:1px solid #d6d6d2; border-radius:10px; background:#f7f7f4; color:#111; font-size:.9rem; text-align:left; cursor:pointer; }
 .acc-resume .acc-t{ flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-.acc-resume.acc-ok{ border-color:#bfe0cb; background:#eef8f1; }
-.acc-resume.acc-vide{ color:#666; border-style:dashed; }
+.acc-resume.acc-ok{ border-color:#1f8a4c; background:#1f8a4c; color:#fff; font-weight:700; }
+.acc-resume.acc-ok span{ color:#fff; }
+.acc-resume.acc-vide{ color:#777; background:#f0f0ee; border:1px solid #dcdcd8; }
+.ligne-course [data-wrap-champ].acc-ouvert{ border-width:3px !important; }
+.tw-prog{ grid-column:1 / -1; display:flex; align-items:center; gap:8px; margin:0 0 8px; font-weight:900; font-size:.95rem; color:#1f6b3f; }
+.tw-prog .bar{ flex:1; height:10px; border-radius:6px; background:#e3e3e0; overflow:hidden; }
+.tw-prog .bar i{ display:block; height:100%; background:#1f8a4c; border-radius:6px; transition:width .25s; }
+.tw-ds-afaire{ display:flex; width:100%; box-sizing:border-box; margin:0 0 6px; padding:8px 10px; border:1px solid #dcdcd8; background:#f0f0ee; color:#777; border-radius:10px; font-size:.9rem; }
 .ligne-course [data-wrap-champ].acc-ouvert{ grid-column:1 / -1; padding:10px; border:2px solid #1f8a4c; border-radius:14px; background:#fff; }
 .ligne-course [data-wrap-champ].acc-ouvert > label{ font-size:1.05rem; font-weight:800; }
 .ligne-course [data-wrap-champ].acc-ouvert input:not([type=checkbox]){ font-size:1.35rem; min-height:52px; }
@@ -9448,7 +9454,7 @@ window.TWFinCoursePlusTard = function () {
       r.className = "acc-resume " + (v && !oblig ? "acc-ok" : "acc-vide");
       r.innerHTML = "";
       var t = document.createElement("span"); t.className = "acc-t";
-      t.textContent = (v && !oblig ? "✓ " : "○ ") + libelle(w).replace(/\s*\(obligatoire\)/i, "") + (v ? " : " + v : (oblig ? "" : " (facultatif)"));
+      t.textContent = (v && !oblig ? "✅ " : "○ ") + libelle(w).replace(/\s*\(obligatoire\)/i, "") + (v ? " : " + v : (oblig ? "" : " (facultatif)"));
       var m = document.createElement("span"); m.textContent = "✏️"; m.style.fontSize = ".8rem";
       r.appendChild(t); r.appendChild(m);
       var ret = w.querySelector(":scope > .acc-retour");
@@ -9462,6 +9468,7 @@ window.TWFinCoursePlusTard = function () {
     });
     grouper(carte, wraps, ouvert, manque);
     marquerErreurs(carte, wraps, manque, avantDepose);
+    progression(carte, l);
     if (ouvert && focus) {
       var inp = ouvert.querySelector("input[data-champ]:not([type=checkbox]):not([type=hidden])");
       if (inp && !inp.disabled && inp.offsetParent !== null && document.activeElement !== inp) setTimeout(function () { try { inp.focus(); } catch (e) {} }, 120);
@@ -9486,6 +9493,18 @@ window.TWFinCoursePlusTard = function () {
     var noms = visibles.map(function (ch) { var x = carte.querySelector('[data-wrap-champ="' + ch + '"]'); return x ? libelle(x).replace(/\s*[·(]\s*obligatoire\)?/i, "") : ch; });
     msg.textContent = "⛔ Fais ça pour avancer : " + (avantDepose ? "touche « 🏁 Déposer », puis " : "") + noms.join(", ") + ".";
   }
+  // v108g : petite barre de progression en haut de la course (« 4/7 ✅ »)
+  function progression(carte, l) {
+    var tout; try { tout = etatCompletude(l, null, feuilleActuelle).champs; } catch (e) { tout = new Set(); }
+    var ws = [].slice.call(carte.querySelectorAll("[data-wrap-champ]")).filter(function (w) { return w.style.display !== "none" && !w.classList.contains("acc-cache"); })
+      .filter(function (w) { return tout.has(w.dataset.wrapChamp) || (texteValeur(w) && ["aller_retour", "numero_dossier"].indexOf(w.dataset.wrapChamp) < 0); });
+    var n = ws.length, ok = ws.filter(function (w) { return texteValeur(w) && !tout.has(w.dataset.wrapChamp); }).length;
+    var corps = (carte.querySelector("[data-wrap-champ]") || {}).parentNode; if (!corps || !n) return;
+    var p = corps.querySelector(":scope > .tw-prog");
+    if (!p) { p = document.createElement("div"); p.className = "tw-prog"; p.innerHTML = '<div class="bar"><i></i></div><span></span>'; corps.insertBefore(p, corps.firstChild); }
+    p.querySelector("i").style.width = Math.round(100 * ok / n) + "%";
+    p.querySelector("span").textContent = ok + "/" + n + " ✅";
+  }
   // v108f : une ligne résumée par étape terminée (« ✓ Prise en charge : 052 · Dour · 09:25 ✏️ »)
   var ETAPES_GRP = [["pec", "Prise en charge", ["index_depart", "embarquement_index", "embarquement_lieu", "embarquement_heure"]],
     ["dep", "Dépose", ["debarquement_index", "debarquement_lieu", "debarquement_heure"]],
@@ -9505,7 +9524,7 @@ window.TWFinCoursePlusTard = function () {
       } else if (ligne.nextElementSibling !== ws[0] && ws[0].previousElementSibling !== ligne) ws[0].parentNode.insertBefore(ligne, ws[0]);
       var vals = []; var vus = {}; ws.forEach(function (w) { var x = texteValeur(w); if (!x) return; var cx = court(w.dataset.wrapChamp, x), k = isFinite(Number(String(cx).replace(",", "."))) ? String(Number(String(cx).replace(",", "."))) : cx; if (!vus[k]) { vus[k] = 1; vals.push(cx); } });
       ligne.innerHTML = '<span class="acc-t"></span><span style="font-size:.8rem">' + (deplie ? "▴" : "✏️") + "</span>";
-      ligne.firstChild.textContent = "✓ " + g[1] + " : " + vals.join(" · ");
+      ligne.firstChild.textContent = "✅ " + g[1] + " : " + vals.join(" · ");
       ws.forEach(function (w) { w.classList.toggle("acc-dans-groupe", !deplie); });
     });
   }
@@ -9532,7 +9551,7 @@ window.TWFinCoursePlusTard = function () {
   document.addEventListener("change", function (e) {
     var c = e.target && e.target.closest && e.target.closest(".ligne-course[data-ligne-id]"); if (!c || !e.target.dataset || !e.target.dataset.champ) return;
     c._accForce = null;
-    setTimeout(function () { try { if (document.activeElement && c.contains(document.activeElement)) document.activeElement.blur(); } catch (x) {} majCarte(c, true); }, 450);
+    setTimeout(function () { try { if (document.activeElement && c.contains(document.activeElement)) document.activeElement.blur(); } catch (x) {} majCarte(c, true); }, 150);
   }, true);   // capture : les grilles de boutons envoient un « change » qui ne remonte pas
   // index : dès 3 chiffres tapés et une petite pause, validé tout seul
   var minut = null;
@@ -9586,7 +9605,7 @@ window.TWFinCoursePlusTard = function () {
 .tw-ed.emb{ background:#1d4f86; } .tw-ed.dep{ background:#1f8a4c; }
 /* assistant début de service */
 .tw-ds-err{ color:#c81e2c; font-weight:800; min-height:1.3em; margin-top:6px; }
-.tw-ds-fait{ display:flex; justify-content:space-between; gap:8px; width:100%; box-sizing:border-box; margin:0 0 6px; padding:8px 10px; border:1px solid #bfe0cb; background:#eef8f1; border-radius:10px; font-size:.9rem; text-align:left; }
+.tw-ds-fait{ display:flex; justify-content:space-between; gap:8px; width:100%; box-sizing:border-box; margin:0 0 6px; padding:8px 10px; border:1px solid #1f8a4c; background:#1f8a4c; color:#fff; font-weight:700; border-radius:10px; font-size:.9rem; text-align:left; }
 </style>
 <script>
 // ================== v108c ==================
@@ -9749,9 +9768,13 @@ window.TWFinCoursePlusTard = function () {
         b.innerHTML = "";
         var h = document.createElement("div"); h.style.cssText = "font-weight:900;font-size:1.15rem;margin-bottom:8px;"; h.textContent = "🚦 Début de service · " + (i + 1) + "/" + liste.length; b.appendChild(h);
         liste.forEach(function (e) { if (e === cur || vals[e[0]] === null) return;
-          var x = document.createElement("button"); x.type = "button"; x.className = "tw-ds-fait"; x.innerHTML = "<span></span><span>✏️</span>"; x.firstChild.textContent = "✓ " + e[1] + " : " + vals[e[0]];
+          var x = document.createElement("button"); x.type = "button"; x.className = "tw-ds-fait"; x.innerHTML = "<span></span><span>✏️</span>"; x.firstChild.textContent = "✅ " + e[1] + " : " + vals[e[0]];
           x.onclick = function () { force = e; rendre(); }; b.appendChild(x); });
-        var lab = document.createElement("div"); lab.style.cssText = "font-weight:800;font-size:1.1rem;margin-top:6px;"; lab.textContent = cur[1]; b.appendChild(lab);
+        var faits = liste.filter(function (e) { return vals[e[0]] !== null && e !== cur; }).length;
+        var pr = document.createElement("div"); pr.className = "tw-prog"; pr.innerHTML = '<div class="bar"><i></i></div><span></span>';
+        pr.querySelector("i").style.width = Math.round(100 * faits / liste.length) + "%"; pr.querySelector("span").textContent = faits + "/" + liste.length + " ✅";
+        b.insertBefore(pr, h.nextSibling);
+        var lab = document.createElement("div"); lab.style.cssText = "font-weight:800;font-size:1.1rem;margin-top:6px;padding:10px;border:3px solid #1f8a4c;border-radius:12px 12px 0 0;border-bottom:none;"; lab.textContent = cur[1]; b.appendChild(lab);
         var inp = document.createElement("input"); inp.type = "text"; inp.inputMode = cur[3] === "heure" ? "numeric" : "decimal"; inp.autocomplete = "off";
         inp.style.cssText = "width:100%;box-sizing:border-box;margin-top:6px;padding:12px;font-size:1.5rem;border:2px solid #1f8a4c;border-radius:12px;";
         var defaut = vals[cur[0]];
@@ -9774,6 +9797,8 @@ window.TWFinCoursePlusTard = function () {
           vals[cur[0]] = val; force = null; rendre();
         }
         ok.onclick = valider;
+        liste.forEach(function (e) { if (e === cur || vals[e[0]] !== null) return;
+          var y = document.createElement("div"); y.className = "tw-ds-afaire"; y.textContent = "○ " + e[1]; b.appendChild(y); });
         inp.addEventListener("keydown", function (e) { if (e.key === "Enter") { e.preventDefault(); valider(); } });
         setTimeout(function () { try { inp.focus(); inp.select(); } catch (e) {} }, 100);
       }
