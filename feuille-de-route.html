@@ -237,7 +237,66 @@
     if (fix.accuracy > 100) avertir(`⚠️ Position approximative (± ${Math.round(fix.accuracy)} m). Vérifie l'adresse avant de valider.`);
     return { texte: r.texte, cp: r.cp, lat: fix.lat, lon: fix.lon, accuracy: fix.accuracy };
   }
-  window.TWGeo = { MONS, BBOX, trier, estEtrangerExplicite, coords, coordsCourse, lienNav, avecPays, positionPrecise, adresseDepuisPosition, choisirInverse, maPosition, memoriser, memoriserPoint, adresseConnueProche, distanceM, avertir, _vus: vus };
+  // v117 : plusieurs adresses proches AVEC numéro, distance réelle au point GPS, triées (Photon + Nominatim)
+  // Politique Nominatim : 1 requête / seconde max, identification par le Referer du site (navigateur) + email de contact.
+  let dernierNominatim = 0;
+  async function attendreNominatim() { const w = dernierNominatim + 1100 - Date.now(); if (w > 0) await new Promise(r => setTimeout(r, w)); dernierNominatim = Date.now(); }
+  async function adressesProches(lat, lon, max) {
+    const cands = [];
+    const ajouter = (p, la, lo, src) => {
+      if (!p.street || la == null) return;
+      const texte = formater(p); if (!texte) return;
+      const dist = distanceM(lat, lon, la, lo);
+      if (dist > 300) return;
+      cands.push({ texte, cp: p.postcode || "", dist, avecNumero: !!p.housenumber, src });
+    };
+    try {
+      const r = await fetchOrig(`https://photon.komoot.io/reverse?lang=fr&limit=15&radius=0.15&lat=${lat}&lon=${lon}`);
+      const d = await r.json();
+      (d.features || []).forEach(f => { const c = f.geometry && f.geometry.coordinates; if (c) ajouter(f.properties || {}, c[1], c[0], "photon"); });
+    } catch (e) { console.warn("photon reverse", e); }
+    for (const z of [18, 17]) {
+      try {
+        await attendreNominatim();
+        const r = await fetchOrig(`https://nominatim.openstreetmap.org/reverse?format=jsonv2&zoom=${z}&addressdetails=1&lat=${lat}&lon=${lon}&accept-language=fr&email=contact%40taxiwal.com`);
+        const d = await r.json(), a = d && d.address;
+        if (a && d.lat != null) ajouter({ street: a.road || a.pedestrian || a.footway, housenumber: a.house_number, postcode: a.postcode, city: a.city || a.town || a.village || a.municipality, countrycode: a.country_code, country: a.country }, Number(d.lat), Number(d.lon), "nominatim");
+        if (a && a.house_number) break;
+      } catch (e) { console.warn("nominatim reverse", e); break; }
+    }
+    const vu = new Set();
+    return cands.sort((x, y) => (y.avecNumero - x.avecNumero) || (x.dist - y.dist))
+      .filter(c => { const k = norm(c.texte); if (vu.has(k)) return false; vu.add(k); return true; })
+      .sort((x, y) => x.dist - y.dist).sort((x, y) => (y.avecNumero - x.avecNumero))
+      .slice(0, max || 3);
+  }
+  // Fenêtre : 3 adresses les plus proches en grand + « aucune, je tape ». Renvoie le texte choisi ou null.
+  function choisirAdresseProche(liste, accuracy) {
+    return new Promise(resolve => {
+      const fond = document.createElement("div");
+      fond.id = "fenetre-adresses-proches";
+      fond.style.cssText = "position:fixed;inset:0;z-index:100001;background:rgba(0,0,0,.5);display:flex;align-items:flex-end;justify-content:center;padding:8px;";
+      const boite = document.createElement("div");
+      boite.style.cssText = "background:#fff;width:100%;max-width:520px;border-radius:16px;padding:14px;font:18px/1.3 -apple-system,Arial,sans-serif;color:#111;";
+      boite.innerHTML = '<div style="font-weight:800;font-size:20px;margin-bottom:4px;">📍 Où es-tu ?</div><div style="font-size:15px;color:#55605a;margin-bottom:10px;">Touche la bonne adresse (précision GPS ± ' + Math.round(accuracy || 0) + ' m)</div>';
+      const fin = v => { fond.remove(); resolve(v); };
+      liste.forEach(c => {
+        const b = document.createElement("button"); b.type = "button";
+        b.style.cssText = "display:block;width:100%;text-align:left;margin:0 0 8px;padding:16px 14px;min-height:60px;border-radius:12px;border:2px solid #1f8a4c;background:#eef8f1;font-size:19px;font-weight:700;color:#111;";
+        b.textContent = c.texte + " — " + Math.round(c.dist) + " m";
+        b.addEventListener("click", ev => { ev.stopPropagation(); fin(c.texte); });
+        boite.appendChild(b);
+      });
+      const n = document.createElement("button"); n.type = "button";
+      n.style.cssText = "display:block;width:100%;padding:14px;min-height:54px;border-radius:12px;border:1px solid #c7c7c5;background:#fff;font-size:18px;color:#333;";
+      n.textContent = "✏️ Aucune, je tape l'adresse";
+      n.addEventListener("click", ev => { ev.stopPropagation(); fin(null); });
+      boite.appendChild(n);
+      fond.addEventListener("click", ev => { if (ev.target === fond) fin(null); });
+      fond.appendChild(boite); document.body.appendChild(fond);
+    });
+  }
+  window.TWGeo = { MONS, BBOX, trier, estEtrangerExplicite, coords, coordsCourse, lienNav, avecPays, positionPrecise, adresseDepuisPosition, choisirInverse, maPosition, adressesProches, choisirAdresseProche, memoriser, memoriserPoint, adresseConnueProche, distanceM, avertir, _vus: vus };
 })();
 </script>
 <script>
@@ -921,9 +980,9 @@ function feuilleSansTaximetre(f) {
   return plaqueSansTaximetre(p);
 }
 function etatCompletude(l, triees, feuille) {
-  const manque = [], champs = new Set();
+  const manque = [], champs = new Set(), paires = [];
   const enLigneTout = !!(paiementEnLigneLigne(l) || {}).tout;
-  const exiger = (ok, champ, libelle, autres) => { if (ok) return; manque.push(libelle); champs.add(champ); (autres || []).forEach(c => champs.add(c)); };
+  const exiger = (ok, champ, libelle, autres) => { if (ok) return; manque.push(libelle); paires.push([champ, libelle]); champs.add(champ); (autres || []).forEach(c => champs.add(c)); };
   const annulee = ligneSansDeplacement(l);
   const prix = frNum(l.prix_taximetre), somme = frNum(l.sommes_percues);
   const rempli = v => v !== null && v !== undefined && String(v).trim() !== "";
@@ -960,10 +1019,12 @@ function etatCompletude(l, triees, feuille) {
   if (!estPriveOuGarage(l.type_course) && !motifSansPaiement) exiger(rempli(l.mode_paiement) || enLigneTout, "mode_paiement", "mode de paiement");
   if (ligneEnFacture(l)) exiger(!!lirePayeurFacture(l.numero_dossier).payeur, "payeur", "facture : pour qui ?");
   if (l.type_course === "garage") exiger(!!l.motif_garage, "type_course", "motif du garage");
+  // v114 : Assurance → N° de commande / dossier obligatoire
+  if (l.type_course === "Assurances") exiger(!!lirePayeurFacture(l.numero_dossier).numero, "payeur", "N° de commande / dossier (assurance)");
   const t = triees || trierLignesChrono(lignesActuelles || [], feuille);
   const idx = t.findIndex(x => x.id === l.id);
   const bloquants = idx < 0 ? [] : problemesLigne(t, idx, feuille, { heures: true, suivante: true });
-  return { complet: !manque.length && !bloquants.length, manque, bloquants, champs };
+  return { complet: !manque.length && !bloquants.length, manque, bloquants, champs, paires };
 }
 const LIBELLES_MODE_COURT = { cash: "CASH", carte: "CARTE", facture: "FACTURE", qr: "QR", cheque_social: "CHÈQUE", uber: "UBER", uber_cash: "UBER CASH", bolt: "BOLT", bolt_cash: "BOLT CASH", annulee: "ANNULÉE" };
 function lieuCourt(v) {
@@ -1050,12 +1111,57 @@ function saisieDansCarte(el) {
   const a = document.activeElement;
   return !!(el && a && el.contains(a) && ["INPUT", "SELECT", "TEXTAREA"].includes(a.tagName));
 }
+// v116 : case obligatoire vide → bloqué, case en rouge, l'écran va dessus, message + aide concrète
+const AIDES_OBLIGATOIRES = {
+  index_depart: "lis le compteur (index) du taximètre au départ et écris le nombre.",
+  embarquement_index: "écris l'index du taximètre quand le client monte.",
+  embarquement_lieu: "touche la case et tape l'adresse où le client monte, ou touche « 📍 Ma position ».",
+  embarquement_heure: "touche la case et mets l'heure où le client est monté.",
+  debarquement_index: "écris l'index du taximètre quand le client descend.",
+  debarquement_lieu: "touche la case et tape l'adresse où le client descend, ou touche « 📍 Ma position ».",
+  debarquement_heure: "touche la case et mets l'heure où le client est descendu.",
+  prix_taximetre: "écris le prix affiché sur le taximètre (ou le montant reçu / affiché dans l'app). Pas de prix ? touche « Pas de prix ? » et choisis le motif.",
+  motif_sans_prix: "touche « Pas de prix ? » et choisis le motif.",
+  sommes_percues: "écris l'argent reçu du client (en forfait : le montant du forfait).",
+  mode_paiement: "touche comment le client a payé : 💵 Cash, 💳 Carte ou 📱 Bancontact/QR.",
+  motif_forfait: "touche le motif du forfait (gare, client habitué, prix convenu…).",
+  payeur: "touche pour qui est la facture (ex. Taxi Vert, l'assurance) et écris le N° de commande / dossier si c'est une assurance.",
+  type_course: "touche le motif du garage (réparation, entretien, contrôle…)."
+};
+function bloquerSiObligatoire(ligne, el) {
+  let st; try { st = etatCompletude(ligne, null, feuilleActuelle); } catch (e) { return false; }
+  const paires = (st.paires || []).slice();
+  if (ligne.mode_paiement === "uber_cash" && montantUberCash(ligne) === null && !paires.some(x => x[0] === "prix_taximetre")) paires.push(["prix_taximetre", "montant reçu en cash (Uber)"]);
+  if (ligne.mode_paiement === "bolt_cash" && montantUberCash(ligne) === null && !paires.some(x => x[0] === "prix_taximetre")) paires.push(["prix_taximetre", "montant reçu en cash (Bolt)"]);
+  if (!paires.length) return false;
+  const [champ, libelle] = paires[0];
+  el = el || document.querySelector(`.ligne-course[data-ligne-id="${ligne.id}"]`);
+  let cible = null;
+  if (el) {
+    el.querySelectorAll(".champ-obligatoire-rouge").forEach(x => x.classList.remove("champ-obligatoire-rouge"));
+    if (champ === "payeur") cible = el.querySelector(".bloc-payeur") || [...el.querySelectorAll("div")].find(d => /pour qui/i.test(d.textContent || "") && d.offsetParent && d.children.length > 1);
+    if (!cible) cible = el.querySelector(`[data-wrap-champ="${champ}"]`);
+    if (cible && !cible.offsetParent) { const lien = el.querySelector(".lien-pas-de-prix"); if (champ === "motif_sans_prix" && lien) lien.click(); }
+    if (cible) {
+      cible.classList.add("champ-obligatoire-rouge");
+      try { cible.scrollIntoView({ block: "center", behavior: "smooth" }); } catch (_) {}
+      const inp = cible.querySelector("input:not([type=checkbox]):not([type=hidden])"); if (inp && inp.offsetParent) setTimeout(() => { try { inp.focus({ preventScroll: true }); } catch (_) {} }, 400);
+      setTimeout(() => cible.classList.remove("champ-obligatoire-rouge"), 15000);
+    }
+  }
+  const nom = libelle.charAt(0).toUpperCase() + libelle.slice(1);
+  const msg = "⛔ Obligatoire : " + nom + ".\nComment la remplir : " + (AIDES_OBLIGATOIRES[champ] || "remplis cette case.");
+  try { afficherToast(msg.replace("\n", " ")); } catch (_) {}
+  alert(msg);
+  return true;
+}
 async function cloturerLigneEnBase(ligne, manques) {
   // Course incomplète : clôturée quand même, signalée à la centrale qui vérifiera
   const payload = { cloturee: true };
   if (ligne.type_course === "uber" && !ligne.mode_paiement) payload.mode_paiement = "uber";
   if (ligne.type_course === "bolt" && !ligne.mode_paiement) payload.mode_paiement = "bolt";
-  if (manques && manques.length) {
+  // v116 : plus d'alerte admin « À vérifier, il manque… » : le chauffeur est bloqué avant (bloquerSiObligatoire)
+  if (false && manques && manques.length) {
     payload.signalee_erreur = true;
     payload.signalee_erreur_motif = ((ligne.signalee_erreur && ligne.signalee_erreur_motif) ? ligne.signalee_erreur_motif + " — " : "") + "À vérifier, il manque : " + manques.join(", ");
   }
@@ -1657,6 +1763,15 @@ window.onerror = function(msg, url, line, col, err) {
 
   .btn-position.btn-position-fort{ background:#178a46 !important; color:#fff !important; font-size:1.05rem; font-weight:900; padding:14px !important; border:none !important; }
   .rappel-destination{ margin-top:6px; font-size:.82rem; color:#6b4a00; background:#fff4d6; border-radius:8px; padding:6px 10px; }
+
+/* v115 : pleine largeur gardée ; plus grand pour le chauffeur */
+.ligne-course input[type=text], .ligne-course input[type=number], .ligne-course input[type=time], .ligne-course input:not([type]), .ligne-course input[type=tel], .ligne-course textarea, .ligne-course select{ min-height:52px !important; font-size:18px !important; }
+.ligne-course .puce, .ligne-course .grille-paiement button, .ligne-course .grille-type button, .ligne-course .grille-motifs button{ font-size:17px !important; }
+.ligne-course label, .ligne-course .label, .ligne-course [data-wrap-champ] > label{ font-size:17px !important; }
+.ligne-course .lien-pas-de-prix{ font-size:17px !important; }
+
+.champ-obligatoire-rouge{ outline:3px solid #d32f2f !important; background:#fdecee !important; border-radius:10px; }
+.champ-obligatoire-rouge input{ border-color:#d32f2f !important; }
 </style>
 <style id="tw-mobile-safe">
 /* Confort mobile (iPhone + Android) : pas de défilement de côté, pas de zoom au toucher, champs lisibles */
@@ -2838,24 +2953,34 @@ function creerBoutonPosition(input) {
     if (!navigator.geolocation) { alert("La localisation n'est pas disponible sur ce téléphone."); return; }
     b.disabled = true; b.textContent = "📍 Recherche de ta position…";
     const finir = () => { b.disabled = false; b.textContent = "📍 Ma position actuelle"; };
-    // v97 : plus rapide (8 s max, précision 80 m suffit) et ne bloque JAMAIS le chauffeur :
-    // sans réseau ou sans adresse trouvée → adresse déjà connue la plus proche, sinon la position GPS (à compléter).
-    let fix = null;
-    TWGeo.positionPrecise({ maxMs: 8000, cible: 80 }).then(async (f) => {
-      fix = f;
-      let r = null;
-      try { if (navigator.onLine !== false) r = await Promise.race([TWGeo.adresseDepuisPosition(f.lat, f.lon), new Promise(ok => setTimeout(() => ok(null), 6000))]); } catch (e) { r = null; }
-      if (r && r.texte) { TWGeo.memoriserPoint(r.texte, f.lat, f.lon); return { texte: r.texte }; }
-      // adresse déjà utilisée sur ce téléphone à moins de 150 m ?
-      let proche = null; try { proche = TWGeo.adresseConnueProche(f.lat, f.lon, 150); } catch (e) {}
-      if (proche) return { texte: proche, approx: true };
-      return { texte: "📍 GPS " + f.lat.toFixed(5) + ", " + f.lon.toFixed(5) + " (adresse à compléter)", gps: true };
-    }).then((r) => {
-      input.value = r.texte;
-      input.dispatchEvent(new Event("change"));
+    // v117 : GPS précis (haute précision, pas de cache, suivi jusqu'à 8 s, meilleure précision gardée, arrêt dès ≤ 30 m),
+    // puis les 3 adresses les plus proches (avec numéro, distance réelle) à toucher. Les vraies coordonnées GPS sont toujours enregistrées.
+    TWGeo.positionPrecise({ maxMs: 8000, cible: 30, surMaj: (acc) => { b.textContent = "📍 Localisation… ± " + Math.round(acc) + " m"; } }).then(async (f) => {
+      b.textContent = "📍 Recherche des adresses… (± " + Math.round(f.accuracy) + " m)";
+      let liste = [];
+      try { if (navigator.onLine !== false) liste = await Promise.race([TWGeo.adressesProches(f.lat, f.lon, 3), new Promise(ok => setTimeout(() => ok([]), 9000))]); } catch (e) { liste = []; }
       finir();
-      if (r.gps) TWGeo.avertir("📴 Pas d'adresse trouvée (réseau ?). La position GPS est notée : tu peux compléter l'adresse plus tard.");
-      else if (r.approx) TWGeo.avertir("📍 Adresse proche déjà connue mise : vérifie-la.");
+      const gpsSeul = "📍 GPS " + f.lat.toFixed(5) + ", " + f.lon.toFixed(5) + " (adresse à compléter)";
+      if (!liste.length) {
+        let proche = null; try { proche = TWGeo.adresseConnueProche(f.lat, f.lon, 150); } catch (e) {}
+        if (proche) liste = [{ texte: proche, dist: 0 }];
+      }
+      const choix = liste.length ? await TWGeo.choisirAdresseProche(liste, f.accuracy) : null;
+      if (choix) {
+        TWGeo.memoriserPoint(choix, f.lat, f.lon);   // coordonnées = vraie position GPS
+        input.value = choix; input.dispatchEvent(new Event("change"));
+        return;
+      }
+      if (!liste.length) {
+        TWGeo.memoriserPoint(gpsSeul, f.lat, f.lon);
+        input.value = gpsSeul; input.dispatchEvent(new Event("change"));
+        TWGeo.avertir("📴 Pas d'adresse trouvée (réseau ?). La position GPS est notée : tu peux compléter l'adresse plus tard.");
+        return;
+      }
+      // « Aucune, je tape » : l'adresse tapée gardera les vraies coordonnées GPS
+      const garderGps = () => { const v = input.value.trim(); if (v) TWGeo.memoriserPoint(v, f.lat, f.lon); };
+      input.addEventListener("change", garderGps, { once: true });
+      try { input.focus(); input.select(); } catch (e) {}
     }, (err) => {
       finir();
       alert(err && err.code === 1
@@ -6330,6 +6455,7 @@ function construireLigneHtml(ligne, numeroAffiche) {
     };
     btnCloturer.addEventListener("click", async () => {
       await completerPaiementAvantCloture();
+      if (bloquerSiObligatoire(ligne, div)) return;   // v116 : bloqué tant qu'une case obligatoire est vide
       // Même règle que la clôture automatique : prix OU motif « pas de prix », sommes OU motif/texte
       const st = etatCompletude(ligne, null, feuilleActuelle);
       // Jamais bloquant : ce qui manque est signalé, la course est clôturée quand même et la centrale corrigera
@@ -6450,6 +6576,7 @@ function construireLigneHtml(ligne, numeroAffiche) {
     try { majBlocAnnulation(); } catch (_) {}
     blocQr.style.display = (mode === "qr" && !estPrive && !(payeEnLigne && payeEnLigne.tout)) ? "" : "none";
     if (div._majUberCash) div._majUberCash();
+    if (div._v114) try { div._v114(); } catch (e) { console.warn(e); }
   }
 
   // ---- Puces : motifs et modes de paiement affichés directement (rangée qui défile horizontalement) ----
@@ -6584,10 +6711,11 @@ function construireLigneHtml(ligne, numeroAffiche) {
     zone.className = "grille-paiement";
     const BOUTONS = [
       // v97 : ordre = les plus utilisés d'abord (carte, cash, Uber, facture, QR…)
-      { cle: "carte", texte: "💳 Carte" }, { cle: "cash", texte: "💵 Cash" }, { cle: "facture", texte: "🧾 Facture" },
+      // v114 : Cash, Carte, Bancontact/QR en premier ; les autres modes restent accessibles
+      { cle: "cash", texte: "💵 Cash" }, { cle: "carte", texte: "💳 Carte" }, { cle: "qr", texte: "📱 Bancontact / QR" },
+      { cle: "facture", texte: "🧾 Facture" },
       { cle: "uber", texte: "🚕 Uber (app)" }, { cle: "uber_cash", texte: "🚕💵 Uber cash" },
       { cle: "bolt", texte: "🟢 Bolt en ligne" }, { cle: "bolt_cash", texte: "🟢💵 Bolt cash" },
-      { cle: "qr", texte: "📱 Bancontact / QR" },
       { cle: "facture_assurance", texte: "🛡️ Facture assurance" }, { cle: "cheque_social", texte: "🎫 Chèque social" }, { cle: "annulee", texte: "❌ Annulée / absent" },
       { cle: "autre", texte: "✏️ Autre…" }
     ];
@@ -6674,8 +6802,21 @@ function construireLigneHtml(ligne, numeroAffiche) {
     const CLES = BOUTONS.map(b => b.cle);
     // Valeur touchée en attente (ex. confirmation « trajet privé » dans la page) : le rafraîchissement ne doit pas l'écraser
     let enAttente = null;
+    // v12 : « Course normale » enlève aussi Uber / Bolt / Facture (mode de paiement remis à vide, le chauffeur choisit ensuite Cash/Carte)
+    function viderModePlateforme() {
+      const selM = inputsParChamp["mode_paiement"];
+      if (!selM || !["uber", "uber_cash", "bolt", "bolt_cash", "facture"].includes(String(ligne.mode_paiement || ""))) return;
+      const debut = Date.now();
+      (function attendre() {   // deux écritures, jamais en même temps : d'abord le type, puis le mode
+        if (ligne.type_course === "normale") { selM.value = ""; selM.dispatchEvent(new Event("change")); rafraichirPuces(); return; }
+        if (Date.now() - debut < 20000) setTimeout(attendre, 120);
+      })();
+    }
     function choisir(v) {
+      if (champ === "type_course" && v === "normale") viderModePlateforme();
       enAttente = v;
+      // v12 : valeur d'un bouton absente du menu caché (ex. « Assurances », « Taxi vert ») → ajoutée, sinon elle était enregistrée vide
+      if (v && v !== "__ecrire__" && ![...select.options].some(o => o.value === v)) { const o = document.createElement("option"); o.value = v; o.textContent = v; select.appendChild(o); }
       if (v === "__ecrire__") { select.value = "__ecrire__"; select.dispatchEvent(new Event("change")); rafraichirPuces(); return; }
       if ((ligne[champ] != null ? String(ligne[champ]) : "") === v) { select.value = v; rafraichirPuces(); return; }
       select.value = v;
@@ -6921,6 +7062,104 @@ function construireLigneHtml(ligne, numeroAffiche) {
     // Ordre voulu : « Prix taximètre » d'abord, juste au-dessus du tableau de paiement (raccourcis), puis l'aide Uber/Bolt
     // v7 : bloc « ⚡ Raccourcis paiement » supprimé (doublon de « Mode de paiement ») ; l'aide Uber reste
     wrapsParChamp["prix_taximetre"].insertAdjacentElement("afterend", aide);
+    div._aideUber = aide;
+  })();
+  // ---- v114 : le TYPE de course décide des cases visibles (les cases masquées existent toujours) ----
+  (function typeDecideCases() {
+    const W = wrapsParChamp, I = inputsParChamp;
+    let pasDePrixOuvert = false;
+    const lienPdp = document.createElement("button");
+    lienPdp.type = "button"; lienPdp.className = "lien-pas-de-prix";
+    lienPdp.textContent = "Pas de prix ?";
+    lienPdp.style.cssText = "background:none;border:none;color:#55605a;text-decoration:underline;font-size:1rem;padding:6px 0;margin:0 0 6px;cursor:pointer;";
+    lienPdp.addEventListener("click", ev => { ev.stopPropagation(); pasDePrixOuvert = !pasDePrixOuvert; appliquerVisibilitePaiement(); });
+    W["motif_sans_prix"].insertAdjacentElement("beforebegin", lienPdp);
+    const labMsp = W["motif_sans_prix"].querySelector("label"); if (labMsp) labMsp.textContent = "Pas de prix : choisis le motif";
+    // Forfait : Montant → Motif → Mode de paiement (on déplace seulement la case motif)
+    const ordreForfait = () => { if (W["sommes_percues"].nextElementSibling !== W["motif_forfait"]) W["sommes_percues"].insertAdjacentElement("afterend", W["motif_forfait"]); };
+    // Assurance : bouton « Prix inconnu (facturé plus tard) »
+    const btnInconnu = document.createElement("button");
+    btnInconnu.type = "button"; btnInconnu.className = "puce btn-prix-inconnu";
+    btnInconnu.textContent = "❔ Prix inconnu (facturé plus tard)";
+    btnInconnu.addEventListener("click", ev => {
+      ev.stopPropagation(); if (ligneVerrouillee) return;
+      const inp = I["prix_taximetre"]; inp.value = ""; inp.dispatchEvent(new Event("change"));
+      afficherToast("🛡️ Prix inconnu : l'assurance sera facturée plus tard");
+    });
+    W["prix_taximetre"].appendChild(btnInconnu);
+    let autoModeFait = false;
+    div._categorieV114 = function () {
+      const t = I["type_course"].value || ligne.type_course || "", m = I["mode_paiement"].value || ligne.mode_paiement || "";
+      if (estPriveOuGarage(t)) return "prive";
+      if (/^uber/.test(m) || /^bolt/.test(m) || t === "uber" || t === "bolt") return "plateforme";
+      if (t === "Assurances") return "assurance";
+      if (t === "forfait") return "forfait";
+      if (m === "facture" || t === "Taxi vert" || I["motif_sans_prix"].value === "Contrat / sur facture") return "facture";
+      return "normale";
+    };
+    div._v114 = function () {
+      const cat = div._categorieV114();
+      const m = I["mode_paiement"].value || "";
+      const montre = (w, v) => { if (w) w.style.display = v ? "" : "none"; };
+      const motifChoisi = !!(I["motif_sans_prix"].value && I["motif_sans_prix"].value !== "Contrat / sur facture");
+      const labPrix = W["prix_taximetre"].querySelector("label");
+      const labSom = W["sommes_percues"].querySelector("label");
+      if (labSom && !labSom.dataset.orig) labSom.dataset.orig = labSom.textContent;
+      if (labSom) labSom.textContent = cat === "forfait" ? "Montant du forfait (€)" : labSom.dataset.orig;
+      btnInconnu.style.display = (cat === "assurance" && !ligneVerrouillee) ? "" : "none";
+      lienPdp.style.display = "none";
+      if (cat === "normale") {
+        montre(W["motif_forfait"], false);
+        lienPdp.style.display = (ligneVerrouillee || motifChoisi) ? "none" : "";
+        montre(W["motif_sans_prix"], pasDePrixOuvert || motifChoisi);
+      } else if (cat === "forfait") {
+        ordreForfait();
+        montre(W["prix_taximetre"], false); montre(W["motif_sans_prix"], false);
+        montre(W["sommes_percues"], true); montre(W["motif_forfait"], true); montre(W["mode_paiement"], true);
+      } else if (cat === "facture") {
+        montre(W["prix_taximetre"], true); montre(W["sommes_percues"], false); montre(W["motif_forfait"], false);
+        montre(W["motif_sans_prix"], false); montre(W["mode_paiement"], m !== "facture" && I["motif_sans_prix"].value !== "Contrat / sur facture");
+        if (labPrix) labPrix.textContent = "Prix taximètre (€) — facultatif si inconnu";
+        blocPayeur.style.display = ""; mentionSommesFacture.style.display = "none";
+        if (I["type_course"].value === "Taxi vert" && !m && !ligneVerrouillee && !autoModeFait) {
+          autoModeFait = true; const b = W["mode_paiement"].querySelector('.grille-paiement [data-mode="facture"]'); if (b) b.click();
+        }
+      } else if (cat === "assurance") {
+        montre(W["prix_taximetre"], true); montre(W["sommes_percues"], false); montre(W["motif_forfait"], false);
+        montre(W["motif_sans_prix"], false); montre(W["mode_paiement"], false);
+        if (labPrix) labPrix.textContent = "Prix (€) — facultatif";
+        blocPayeur.style.display = ""; mentionSommesFacture.style.display = "none";
+        // N° de commande / dossier d'abord, puis l'assurance (payeur), puis le prix
+        if (blocPayeur.nextElementSibling !== W["prix_taximetre"] && blocPayeur.parentNode) blocPayeur.insertAdjacentElement("afterend", W["prix_taximetre"]);
+        if (m !== "facture" && !ligneVerrouillee && !autoModeFait) {
+          autoModeFait = true; const b = W["mode_paiement"].querySelector('.grille-paiement [data-mode="facture_assurance"]'); if (b) b.click();
+        }
+      } else if (cat === "plateforme") {
+        montre(W["prix_taximetre"], true); montre(W["sommes_percues"], false); montre(W["motif_forfait"], false);
+        montre(W["motif_sans_prix"], false); montre(W["mode_paiement"], false); blocPayeur.style.display = "none";
+        const cash = /_cash$/.test(m) || (!m && false);
+        if (labPrix) labPrix.textContent = cash ? "💵 Montant reçu en cash" : "📱 Prix affiché dans l'app";
+      } else if (cat === "prive") {
+        ["prix_taximetre", "sommes_percues", "motif_forfait", "motif_sans_prix", "mode_paiement"].forEach(c => montre(W[c], false));
+        blocPayeur.style.display = "none";
+      }
+      // Rendu monnaie seulement en Cash
+      if (m !== "cash" || cat === "plateforme" || cat === "prive") blocMonnaie.style.display = "none";
+      // Aide Uber seulement pour Uber, aide Bolt seulement pour Bolt
+      const aide = div._aideUber;
+      if (aide) {
+        const plat = /^uber/.test(m) || (I["type_course"].value === "uber") ? "Uber" : (/^bolt/.test(m) || I["type_course"].value === "bolt") ? "Bolt" : "";
+        aide.style.display = plat ? "" : "none";
+        if (plat && aide.dataset.plat !== plat) {
+          aide.dataset.plat = plat;
+          aide.innerHTML = `<summary>❓ Comment remplir une course ${plat}</summary>
+      <div>📱 Payé dans l'app ${plat} : écris le prix affiché dans l'app.</div>
+      <div>💵 Payé en cash : choisis « ${plat} cash » et écris le montant reçu.</div>
+      <div>ℹ️ Une course ${plat} ne compte pas dans la recette.</div>`;
+        }
+      }
+    };
+    div._v114();
   })();
   requestAnimationFrame(() => pucesARafraichir.forEach(f => f()));
   chargerPayeursRecents();
@@ -7011,6 +7250,8 @@ if ("serviceWorker" in navigator) {
 }
 
 document.getElementById("btn-ajouter-ligne").addEventListener("click", async () => {
+  // v116 : la course précédente encore ouverte doit être complète avant d'en ajouter une autre
+  { const ouv = lignesActuelles.filter(l => !l.cloturee && !ligneVide(l) && !estLigneRelais(l)).pop(); if (ouv && bloquerSiObligatoire(ouv)) return; }
   await terminerPauseSiEnCours("nouvelle course");
   const prochainNumero = lignesActuelles.length > 0
     ? Math.max(...lignesActuelles.map(l => l.n_ordre || 0)) + 1 : 1;
@@ -7164,6 +7405,8 @@ function rafraichirPanneauSignature() {
   majEtatBoutonSignature(m);
 }
 document.getElementById("btn-signer").addEventListener("click", () => {
+  // v116 : une course ouverte avec une case obligatoire vide bloque la signature (case en rouge + aide)
+  for (const l of (lignesActuelles || [])) { if (!l.cloturee && !ligneVide(l) && !estLigneRelais(l) && bloquerSiObligatoire(l)) return; }
   const etape = document.getElementById("etape-signature");
   document.getElementById("chk-fin-journee").checked = false;
   etape.style.display = "block";
@@ -9061,5 +9304,12 @@ body > header, main, #app, .conteneur, .page{ max-width:none !important; padding
   window.TWReglementVitesse = { fenetre, verifierOuverture, acceptation };
 })();
 </script>
+<style>/* v12 : état choisi visible (Course normale / Facture) */
+.grille-type .puce[data-valeur="normale"]:not(.choisie){ background:#fff !important; color:#1f8a4c !important; border:3px solid #1f8a4c !important; }
+.grille-type .puce[data-valeur="normale"].choisie{ border:4px solid #0d4d28 !important; box-shadow:0 0 0 3px rgba(0,0,0,.3) !important; }
+.grille-type .puce.puce-type-facture:not(.choisie){ background:#fff3e0 !important; color:#a85a00 !important; border:2px solid #f08a00 !important; }
+.grille-type .puce.puce-type-facture.choisie{ border:4px solid #7a3a00 !important; box-shadow:0 0 0 3px rgba(0,0,0,.3) !important; }
+.grille-type .puce.choisie{ border-width:4px !important; }
+</style>
 </body>
 </html>

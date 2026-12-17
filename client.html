@@ -232,7 +232,69 @@
     if (fix.accuracy > 100) avertir(`⚠️ Position approximative (± ${Math.round(fix.accuracy)} m). Vérifie l'adresse avant de valider.`);
     return { texte: r.texte, cp: r.cp, lat: fix.lat, lon: fix.lon, accuracy: fix.accuracy };
   }
-  window.TWGeo = { MONS, BBOX, trier, estEtrangerExplicite, coords, coordsCourse, lienNav, avecPays, positionPrecise, adresseDepuisPosition, choisirInverse, maPosition, memoriser, memoriserPoint, distanceM, avertir, _vus: vus };
+  // v117 : plusieurs adresses proches AVEC numéro, distance réelle au point GPS, triées (Photon + Nominatim)
+  // Politique Nominatim : 1 requête / seconde max, identification par le Referer du site (navigateur) + email de contact.
+  let dernierNominatim = 0;
+  async function attendreNominatim() { const w = dernierNominatim + 1100 - Date.now(); if (w > 0) await new Promise(r => setTimeout(r, w)); dernierNominatim = Date.now(); }
+  async function adressesProches(lat, lon, max) {
+    const cands = [];
+    const ajouter = (p, la, lo, src) => {
+      if (!p.street || la == null) return;
+      const texte = formater(p); if (!texte) return;
+      const dist = distanceM(lat, lon, la, lo);
+      if (dist > 300) return;
+      cands.push({ texte, cp: p.postcode || "", dist, avecNumero: !!p.housenumber, src });
+    };
+    try {
+      const r = await fetchOrig(`https://photon.komoot.io/reverse?lang=fr&limit=15&radius=0.15&lat=${lat}&lon=${lon}`);
+      const d = await r.json();
+      (d.features || []).forEach(f => { const c = f.geometry && f.geometry.coordinates; if (c) ajouter(f.properties || {}, c[1], c[0], "photon"); });
+    } catch (e) { console.warn("photon reverse", e); }
+    for (const z of [18, 17]) {
+      try {
+        await attendreNominatim();
+        const r = await fetchOrig(`https://nominatim.openstreetmap.org/reverse?format=jsonv2&zoom=${z}&addressdetails=1&lat=${lat}&lon=${lon}&accept-language=fr&email=contact%40taxiwal.com`);
+        const d = await r.json(), a = d && d.address;
+        if (a && d.lat != null) ajouter({ street: a.road || a.pedestrian || a.footway, housenumber: a.house_number, postcode: a.postcode, city: a.city || a.town || a.village || a.municipality, countrycode: a.country_code, country: a.country }, Number(d.lat), Number(d.lon), "nominatim");
+        if (a && a.house_number) break;
+      } catch (e) { console.warn("nominatim reverse", e); break; }
+    }
+    const vu = new Set();
+    return cands.sort((x, y) => (y.avecNumero - x.avecNumero) || (x.dist - y.dist))
+      .filter(c => { const k = norm(c.texte); if (vu.has(k)) return false; vu.add(k); return true; })
+      .sort((x, y) => x.dist - y.dist).sort((x, y) => (y.avecNumero - x.avecNumero))
+      .slice(0, max || 3);
+  }
+  const TXT = () => ({ fr: { titre: "📍 Où êtes-vous ?", sous: "Touchez la bonne adresse (précision GPS ± {m} m)", aucune: "✏️ Aucune, je tape l'adresse" },
+    nl: { titre: "📍 Waar bent u?", sous: "Tik op het juiste adres (GPS-nauwkeurigheid ± {m} m)", aucune: "✏️ Geen, ik typ het adres" },
+    en: { titre: "📍 Where are you?", sous: "Tap the right address (GPS accuracy ± {m} m)", aucune: "✏️ None, I'll type the address" } })[String(document.documentElement.lang || "fr").slice(0, 2)] || { titre: "📍 Où êtes-vous ?", sous: "Touchez la bonne adresse (précision GPS ± {m} m)", aucune: "✏️ Aucune, je tape l'adresse" };
+  // Fenêtre : 3 adresses les plus proches en grand + « aucune, je tape ». Renvoie le texte choisi ou null.
+  function choisirAdresseProche(liste, accuracy) {
+    return new Promise(resolve => {
+      const fond = document.createElement("div");
+      fond.id = "fenetre-adresses-proches";
+      fond.style.cssText = "position:fixed;inset:0;z-index:100001;background:rgba(0,0,0,.5);display:flex;align-items:flex-end;justify-content:center;padding:8px;";
+      const boite = document.createElement("div");
+      boite.style.cssText = "background:#fff;width:100%;max-width:520px;border-radius:16px;padding:14px;font:18px/1.3 -apple-system,Arial,sans-serif;color:#111;";
+      boite.innerHTML = '<div style="font-weight:800;font-size:20px;margin-bottom:4px;">' + TXT().titre + '</div><div style="font-size:15px;color:#55605a;margin-bottom:10px;">' + TXT().sous.replace("{m}", Math.round(accuracy || 0)) + '</div>';
+      const fin = v => { fond.remove(); resolve(v); };
+      liste.forEach(c => {
+        const b = document.createElement("button"); b.type = "button";
+        b.style.cssText = "display:block;width:100%;text-align:left;margin:0 0 8px;padding:16px 14px;min-height:60px;border-radius:12px;border:2px solid #1f8a4c;background:#eef8f1;font-size:19px;font-weight:700;color:#111;";
+        b.textContent = c.texte + " — " + Math.round(c.dist) + " m";
+        b.addEventListener("click", ev => { ev.stopPropagation(); fin(c.texte); });
+        boite.appendChild(b);
+      });
+      const n = document.createElement("button"); n.type = "button";
+      n.style.cssText = "display:block;width:100%;padding:14px;min-height:54px;border-radius:12px;border:1px solid #c7c7c5;background:#fff;font-size:18px;color:#333;";
+      n.textContent = TXT().aucune;
+      n.addEventListener("click", ev => { ev.stopPropagation(); fin(null); });
+      boite.appendChild(n);
+      fond.addEventListener("click", ev => { if (ev.target === fond) fin(null); });
+      fond.appendChild(boite); document.body.appendChild(fond);
+    });
+  }
+  window.TWGeo = { MONS, BBOX, trier, estEtrangerExplicite, coords, coordsCourse, lienNav, avecPays, positionPrecise, adresseDepuisPosition, choisirInverse, maPosition, adressesProches, choisirAdresseProche, memoriser, memoriserPoint, distanceM, avertir, _vus: vus };
 })();
 </script>
 <meta charset="UTF-8">
@@ -6092,6 +6154,17 @@ async function adresseDepuisPosition(lat, lon) {   // helper partagé (TWGeo) : 
   if (r) TWGeo.memoriserPoint(r.texte, lat, lon);
   return r ? { texte: r.texte, cp: r.cp } : null;
 }
+// v118 : 3 adresses les plus proches (avec numéro, distance réelle) à toucher ; renvoie {texte, cp} ou null (« aucune »)
+async function twChoisirAdresseProche(fix) {
+  let liste = [];
+  try { liste = await Promise.race([TWGeo.adressesProches(fix.lat, fix.lon, 3), new Promise(ok => setTimeout(() => ok([]), 9000))]); } catch (e) { liste = []; }
+  if (!liste.length) { const r = await adresseDepuisPosition(fix.lat, fix.lon); return r ? Object.assign({ seul: true }, r) : null; }
+  const choix = await TWGeo.choisirAdresseProche(liste, fix.accuracy);
+  if (!choix) return { aucune: true };
+  TWGeo.memoriserPoint(choix, fix.lat, fix.lon);   // vraies coordonnées GPS
+  const c = liste.find(x => x.texte === choix);
+  return { texte: choix, cp: (c && c.cp) || "" };
+}
 // Coordonnées GPS réelles associées au texte rempli (utilisées par le calcul du prix et la carte)
 window.__twPosGps = window.__twPosGps || {};
 function twMemoriserPositionGps(texte, fix) { window.__twPosGps[String(texte).trim()] = { lat: fix.lat, lon: fix.lon, cp: fix.cp || "" }; }
@@ -6208,7 +6281,7 @@ function attacherSuggestionsAdresse(input, conteneur) {
       const fin = () => { b.disabled = false; b.textContent = t(cleLibelle); };
       let fix;
       try {
-        fix = await obtenirPositionPrecise({ maxMs: 15000, cible: 50, surMaj: (acc) => { b.textContent = t("geo.encours").replace("{m}", Math.round(acc)); } });
+        fix = await obtenirPositionPrecise({ maxMs: 8000, cible: 30, surMaj: (acc) => { b.textContent = t("geo.encours").replace("{m}", Math.round(acc)); } });
       } catch (err) {
         fin();
         const ios = /iPhone|iPad|iPod/i.test(navigator.userAgent || "") || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
@@ -6225,8 +6298,12 @@ function attacherSuggestionsAdresse(input, conteneur) {
         if (!utiliser) { fin(); try { champ.focus(); } catch (e) {} return; }
       }
       try {
-        const lib = await adresseDepuisPosition(fix.lat, fix.lon);
-        if (lib) {
+        const lib = await twChoisirAdresseProche(fix);
+        if (lib && lib.aucune) {
+          // « Aucune, je tape » : l'adresse tapée garde les vraies coordonnées GPS
+          champ.addEventListener("change", () => { const v = champ.value.trim(); if (v) { twMemoriserPositionGps(v, { lat: fix.lat, lon: fix.lon }); TWGeo.memoriserPoint(v, fix.lat, fix.lon); } }, { once: true });
+          try { champ.focus(); } catch (e) {}
+        } else if (lib) {
           remplir(lib.texte, { lat: fix.lat, lon: fix.lon, cp: lib.cp });
           if (note && acc > 80) note.textContent = t("geo.verifier").replace("{m}", Math.round(acc));
         } else twAlert(t("geo.introuvable"));
@@ -9534,9 +9611,10 @@ var CP_MERCEDES_CONFIG = {
     if (!navigator.geolocation || typeof obtenirPositionPrecise !== "function") { twAlert(t("geo.indispo")); return; }
     var lib = btn.textContent; btn.disabled = true; btn.textContent = t("geo.recherche");
     try {
-      var fix = await obtenirPositionPrecise({ maxMs: 15000, cible: 50 });
-      var a = await adresseDepuisPosition(fix.lat != null ? fix.lat : fix.latitude, fix.lon != null ? fix.lon : (fix.lng != null ? fix.lng : fix.longitude));
-      if (a && a.texte && $(champ)) $(champ).value = a.texte;
+      var fix = await obtenirPositionPrecise({ maxMs: 8000, cible: 30, surMaj: function (acc) { btn.textContent = t("geo.encours").replace("{m}", Math.round(acc)); } });
+      var a = await twChoisirAdresseProche(fix);
+      if (a && a.texte && $(champ)) { $(champ).value = a.texte; twMemoriserPositionGps(a.texte, { lat: fix.lat, lon: fix.lon, cp: a.cp }); }
+      else if (a && a.aucune && $(champ)) { var ch = $(champ); ch.addEventListener("change", function () { var v = ch.value.trim(); if (v) { twMemoriserPositionGps(v, { lat: fix.lat, lon: fix.lon }); TWGeo.memoriserPoint(v, fix.lat, fix.lon); } }, { once: true }); try { ch.focus(); } catch (e) {} }
     } catch (x) { twAlert(t("geo.position")); }
     btn.disabled = false; btn.textContent = lib;
   }
