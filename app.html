@@ -6154,16 +6154,30 @@ async function adresseDepuisPosition(lat, lon) {   // helper partagé (TWGeo) : 
   if (r) TWGeo.memoriserPoint(r.texte, lat, lon);
   return r ? { texte: r.texte, cp: r.cp } : null;
 }
-// v118 : 3 adresses les plus proches (avec numéro, distance réelle) à toucher ; renvoie {texte, cp} ou null (« aucune »)
+// v119 : l'adresse la plus proche AVEC numéro, écrite directement (pas de fenêtre de choix) ; renvoie {texte, cp} ou null
 async function twChoisirAdresseProche(fix) {
   let liste = [];
-  try { liste = await Promise.race([TWGeo.adressesProches(fix.lat, fix.lon, 3), new Promise(ok => setTimeout(() => ok([]), 9000))]); } catch (e) { liste = []; }
-  if (!liste.length) { const r = await adresseDepuisPosition(fix.lat, fix.lon); return r ? Object.assign({ seul: true }, r) : null; }
-  const choix = await TWGeo.choisirAdresseProche(liste, fix.accuracy);
-  if (!choix) return { aucune: true };
-  TWGeo.memoriserPoint(choix, fix.lat, fix.lon);   // vraies coordonnées GPS
-  const c = liste.find(x => x.texte === choix);
-  return { texte: choix, cp: (c && c.cp) || "" };
+  try { liste = await Promise.race([TWGeo.adressesProches(fix.lat, fix.lon, 1), new Promise(ok => setTimeout(() => ok([]), 9000))]); } catch (e) { liste = []; }
+  if (liste[0]) { TWGeo.memoriserPoint(liste[0].texte, fix.lat, fix.lon); return { texte: liste[0].texte, cp: liste[0].cp || "" }; }
+  try { const r = await adresseDepuisPosition(fix.lat, fix.lon); return r || null; } catch (e) { return null; }
+}
+// Sans réseau : coordonnées GPS écrites, puis remplacées par l'adresse dès le retour du réseau
+function twAdresseAuRetourReseau(champ, fix) {
+  const gps = "📍 GPS " + fix.lat.toFixed(5) + ", " + fix.lon.toFixed(5);
+  champ.value = gps; twMemoriserPositionGps(gps, fix);
+  try { champ.dispatchEvent(new Event("change", { bubbles: true })); } catch (e) {}
+  let n = 0, minut = null;
+  const essai = async () => {
+    if (champ.value !== gps || ++n > 20) { window.removeEventListener("online", essai); clearInterval(minut); return; }
+    if (navigator.onLine === false) return;
+    const r = await twChoisirAdresseProche(fix);
+    if (r && champ.value === gps) {
+      champ.value = r.texte; twMemoriserPositionGps(r.texte, { lat: fix.lat, lon: fix.lon, cp: r.cp });
+      try { champ.dispatchEvent(new Event("change", { bubbles: true })); } catch (e) {}
+      window.removeEventListener("online", essai); clearInterval(minut);
+    }
+  };
+  window.addEventListener("online", essai); minut = setInterval(essai, 30000);
 }
 // Coordonnées GPS réelles associées au texte rempli (utilisées par le calcul du prix et la carte)
 window.__twPosGps = window.__twPosGps || {};
@@ -6299,11 +6313,8 @@ function attacherSuggestionsAdresse(input, conteneur) {
       }
       try {
         const lib = await twChoisirAdresseProche(fix);
-        if (lib && lib.aucune) {
-          // « Aucune, je tape » : l'adresse tapée garde les vraies coordonnées GPS
-          champ.addEventListener("change", () => { const v = champ.value.trim(); if (v) { twMemoriserPositionGps(v, { lat: fix.lat, lon: fix.lon }); TWGeo.memoriserPoint(v, fix.lat, fix.lon); } }, { once: true });
-          try { champ.focus(); } catch (e) {}
-        } else if (lib) {
+        if (!lib && navigator.onLine === false) twAdresseAuRetourReseau(champ, fix);
+        else if (lib) {
           remplir(lib.texte, { lat: fix.lat, lon: fix.lon, cp: lib.cp });
           if (note && acc > 80) note.textContent = t("geo.verifier").replace("{m}", Math.round(acc));
         } else twAlert(t("geo.introuvable"));
@@ -9614,7 +9625,7 @@ var CP_MERCEDES_CONFIG = {
       var fix = await obtenirPositionPrecise({ maxMs: 8000, cible: 30, surMaj: function (acc) { btn.textContent = t("geo.encours").replace("{m}", Math.round(acc)); } });
       var a = await twChoisirAdresseProche(fix);
       if (a && a.texte && $(champ)) { $(champ).value = a.texte; twMemoriserPositionGps(a.texte, { lat: fix.lat, lon: fix.lon, cp: a.cp }); }
-      else if (a && a.aucune && $(champ)) { var ch = $(champ); ch.addEventListener("change", function () { var v = ch.value.trim(); if (v) { twMemoriserPositionGps(v, { lat: fix.lat, lon: fix.lon }); TWGeo.memoriserPoint(v, fix.lat, fix.lon); } }, { once: true }); try { ch.focus(); } catch (e) {} }
+      else if (!a && navigator.onLine === false && $(champ)) twAdresseAuRetourReseau($(champ), fix);
     } catch (x) { twAlert(t("geo.position")); }
     btn.disabled = false; btn.textContent = lib;
   }

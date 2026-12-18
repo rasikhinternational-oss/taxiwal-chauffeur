@@ -500,11 +500,13 @@ function frNum(v) {
   return isNaN(n) ? null : n;
 }
 function frIdx(v) { return (typeof formatIndex === "function") ? formatIndex(v) : String(v ?? ""); }
+// v120 : « après minuit » seulement si le service commence le soir (≥ 18:00) ET la course est avant 10:00 ; sinon heure simple
+function apresMinuit(m, debut) { return debut !== null && debut !== undefined && debut >= 18 * 60 && m !== null && m < 10 * 60; }
 function frCleLigne(l, feuille) {
   // Course faite sans heure d'embarquement : classée à son heure de débarquement (même règle que la base)
   const m = frMinutes(l.embarquement_heure) ?? frMinutes(l.debarquement_heure);
   const debut = frMinutes(feuille && feuille.heure_debut);
-  if (m !== null) return [0, m + (debut !== null && m < debut - 120 ? 1440 : 0)];
+  if (m !== null) return [0, m + (apresMinuit(m, debut) ? 1440 : 0)];
   const ds = feuille && feuille.date_service;
   const base = ds ? new Date(ds + "T00:00:00").getTime() : 0;
   const dh = l.courses && l.courses.date_heure;
@@ -710,7 +712,7 @@ function heurePlusTotQuePrecedente(lignes, ligne, feuille) {
   });
   if (!prec) return false;
   const debut = frMinutes(feuille && feuille.heure_debut);
-  const ajuste = x => x + (debut !== null && x < debut - 120 ? 1440 : 0);
+  const ajuste = x => x + (apresMinuit(x, debut) ? 1440 : 0);
   return ajuste(m) < ajuste(frMinutes(prec.embarquement_heure));
 }
 // Problèmes d'une ligne (triees = lignes déjà dans l'ordre chronologique).
@@ -2953,34 +2955,28 @@ function creerBoutonPosition(input) {
     if (!navigator.geolocation) { alert("La localisation n'est pas disponible sur ce téléphone."); return; }
     b.disabled = true; b.textContent = "📍 Recherche de ta position…";
     const finir = () => { b.disabled = false; b.textContent = "📍 Ma position actuelle"; };
-    // v117 : GPS précis (haute précision, pas de cache, suivi jusqu'à 8 s, meilleure précision gardée, arrêt dès ≤ 30 m),
-    // puis les 3 adresses les plus proches (avec numéro, distance réelle) à toucher. Les vraies coordonnées GPS sont toujours enregistrées.
+    // v119 : GPS précis (≤ 30 m / 8 s), puis l'adresse la plus proche AVEC numéro écrite DIRECTEMENT dans le champ
+    // (le chauffeur peut corriger à la main). Vraies coordonnées GPS enregistrées. Sans réseau : coordonnées gardées,
+    // remplacées automatiquement par l'adresse dès le retour du réseau.
     TWGeo.positionPrecise({ maxMs: 8000, cible: 30, surMaj: (acc) => { b.textContent = "📍 Localisation… ± " + Math.round(acc) + " m"; } }).then(async (f) => {
-      b.textContent = "📍 Recherche des adresses… (± " + Math.round(f.accuracy) + " m)";
-      let liste = [];
-      try { if (navigator.onLine !== false) liste = await Promise.race([TWGeo.adressesProches(f.lat, f.lon, 3), new Promise(ok => setTimeout(() => ok([]), 9000))]); } catch (e) { liste = []; }
+      b.textContent = "📍 Recherche de l'adresse…";
+      const chercher = async () => { try { const l = await Promise.race([TWGeo.adressesProches(f.lat, f.lon, 1), new Promise(ok => setTimeout(() => ok([]), 9000))]); return (l && l[0]) ? l[0].texte : null; } catch (e) { return null; } };
+      const ecrire = (texte) => { TWGeo.memoriserPoint(texte, f.lat, f.lon); input.value = texte; input.dispatchEvent(new Event("change")); };
+      let texte = navigator.onLine !== false ? await chercher() : null;
       finir();
+      if (texte) { ecrire(texte); return; }
       const gpsSeul = "📍 GPS " + f.lat.toFixed(5) + ", " + f.lon.toFixed(5) + " (adresse à compléter)";
-      if (!liste.length) {
-        let proche = null; try { proche = TWGeo.adresseConnueProche(f.lat, f.lon, 150); } catch (e) {}
-        if (proche) liste = [{ texte: proche, dist: 0 }];
-      }
-      const choix = liste.length ? await TWGeo.choisirAdresseProche(liste, f.accuracy) : null;
-      if (choix) {
-        TWGeo.memoriserPoint(choix, f.lat, f.lon);   // coordonnées = vraie position GPS
-        input.value = choix; input.dispatchEvent(new Event("change"));
-        return;
-      }
-      if (!liste.length) {
-        TWGeo.memoriserPoint(gpsSeul, f.lat, f.lon);
-        input.value = gpsSeul; input.dispatchEvent(new Event("change"));
-        TWGeo.avertir("📴 Pas d'adresse trouvée (réseau ?). La position GPS est notée : tu peux compléter l'adresse plus tard.");
-        return;
-      }
-      // « Aucune, je tape » : l'adresse tapée gardera les vraies coordonnées GPS
-      const garderGps = () => { const v = input.value.trim(); if (v) TWGeo.memoriserPoint(v, f.lat, f.lon); };
-      input.addEventListener("change", garderGps, { once: true });
-      try { input.focus(); input.select(); } catch (e) {}
+      ecrire(gpsSeul);
+      TWGeo.avertir("📴 Pas d'adresse trouvée (réseau ?). La position GPS est notée : l'adresse sera mise toute seule au retour du réseau.");
+      let essais = 0;
+      const reessayer = async () => {
+        if (input.value !== gpsSeul || ++essais > 20) { window.removeEventListener("online", reessayer); clearInterval(minut); return; }
+        if (navigator.onLine === false) return;
+        const t2 = await chercher();
+        if (t2 && input.value === gpsSeul) { ecrire(t2); window.removeEventListener("online", reessayer); clearInterval(minut); }
+      };
+      window.addEventListener("online", reessayer);
+      const minut = setInterval(reessayer, 30000);
     }, (err) => {
       finir();
       alert(err && err.code === 1
@@ -4825,6 +4821,22 @@ function remplirEntete() {
   champ.insertAdjacentElement("afterend", creerBoutonMaintenant(champ));
 });
 
+// v120 : l'heure de début de service ne peut pas être après la 1re course (sauf service de nuit : début ≥ 18:00, course avant 10:00)
+function premiereCourseAvantDebut(hDebut) {
+  const d = frMinutes(hDebut); if (d === null) return null;
+  let min = null, txt = null;
+  (lignesActuelles || []).forEach(l => { if (estLigneRelais(l)) return; const m = frMinutes(l.embarquement_heure); if (m === null || apresMinuit(m, d)) return; if (min === null || m < min) { min = m; txt = String(l.embarquement_heure).slice(0, 5); } });
+  return (min !== null && min < d) ? txt : null;
+}
+function bloquerDebutApresCourse(hDebut) {
+  const t = premiereCourseAvantDebut(hDebut); if (!t) return false;
+  alert("⛔ L'heure de début de service (" + String(normaliserHeure(hDebut) || hDebut).slice(0, 5) + ") est après ta 1re course (" + t + "). Corrige l'heure de début.");
+  const c = document.getElementById("heure-debut"); try { c.scrollIntoView({ block: "center" }); c.focus(); } catch (_) {}
+  return true;
+}
+document.getElementById("heure-debut").addEventListener("change", (e) => {
+  if (bloquerDebutApresCourse(e.target.value)) { e.stopImmediatePropagation(); e.target.value = feuilleActuelle && feuilleActuelle.heure_debut ? String(feuilleActuelle.heure_debut).slice(0, 5) : ""; }
+});
 Object.keys(champsEntete).forEach(idHtml => {
   document.getElementById(idHtml).addEventListener("change", async (e) => {
     const champBdd = champsEntete[idHtml];
@@ -7407,6 +7419,7 @@ function rafraichirPanneauSignature() {
 document.getElementById("btn-signer").addEventListener("click", () => {
   // v116 : une course ouverte avec une case obligatoire vide bloque la signature (case en rouge + aide)
   for (const l of (lignesActuelles || [])) { if (!l.cloturee && !ligneVide(l) && !estLigneRelais(l) && bloquerSiObligatoire(l)) return; }
+  if (feuilleActuelle && bloquerDebutApresCourse(feuilleActuelle.heure_debut)) return;   // v120
   const etape = document.getElementById("etape-signature");
   document.getElementById("chk-fin-journee").checked = false;
   etape.style.display = "block";
