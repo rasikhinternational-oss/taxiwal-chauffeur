@@ -1133,6 +1133,11 @@ const AIDES_OBLIGATOIRES = {
 function bloquerSiObligatoire(ligne, el) {
   let st; try { st = etatCompletude(ligne, null, feuilleActuelle); } catch (e) { return false; }
   const paires = (st.paires || []).slice();
+  if (!paires.length) {   // v121 : toutes les cases sont remplies → contrôles stricts (index, heures, adresses)
+    const pbs = problemesStricts(ligne);
+    if (pbs.length) { alerteProbleme(ligne, pbs[0], el); return true; }
+    return false;
+  }
   if (ligne.mode_paiement === "uber_cash" && montantUberCash(ligne) === null && !paires.some(x => x[0] === "prix_taximetre")) paires.push(["prix_taximetre", "montant reçu en cash (Uber)"]);
   if (ligne.mode_paiement === "bolt_cash" && montantUberCash(ligne) === null && !paires.some(x => x[0] === "prix_taximetre")) paires.push(["prix_taximetre", "montant reçu en cash (Bolt)"]);
   if (!paires.length) return false;
@@ -1154,9 +1159,256 @@ function bloquerSiObligatoire(ligne, el) {
   const nom = libelle.charAt(0).toUpperCase() + libelle.slice(1);
   const msg = "⛔ Obligatoire : " + nom + ".\nComment la remplir : " + (AIDES_OBLIGATOIRES[champ] || "remplis cette case.");
   try { afficherToast(msg.replace("\n", " ")); } catch (_) {}
+  sonAlerte();
   alert(msg);
   return true;
 }
+// ---- v121 (changement 22) : contrôle strict + SON ----
+let twAudioCtx = null;
+function sonAlerte() {
+  try { if (navigator.vibrate) navigator.vibrate([200, 100, 200]); } catch (_) {}
+  try {
+    const AC = window.AudioContext || window.webkitAudioContext; if (!AC) return;
+    twAudioCtx = twAudioCtx || new AC();
+    if (twAudioCtx.state === "suspended") twAudioCtx.resume();
+    [0, 0.22].forEach(t0 => {
+      const o = twAudioCtx.createOscillator(), g = twAudioCtx.createGain(), t = twAudioCtx.currentTime + t0;
+      o.type = "square"; o.frequency.value = 880; o.connect(g); g.connect(twAudioCtx.destination);
+      g.gain.setValueAtTime(0.25, t); g.gain.exponentialRampToValueAtTime(0.001, t + 0.18);
+      o.start(t); o.stop(t + 0.2);
+    });
+  } catch (_) {}
+}
+// Met une case (élément) en rouge, y va, son + vibration, message « ⛔ Problème : … — Pour corriger : … »
+function signalerProbleme(cible, probleme, correction) {
+  if (cible) {
+    document.querySelectorAll(".champ-obligatoire-rouge").forEach(x => x.classList.remove("champ-obligatoire-rouge"));
+    cible.classList.add("champ-obligatoire-rouge");
+    try { cible.scrollIntoView({ block: "center", behavior: "smooth" }); } catch (_) {}
+    setTimeout(() => cible.classList.remove("champ-obligatoire-rouge"), 15000);
+  }
+  const msg = "⛔ Problème : " + probleme + " — Pour corriger : " + correction;
+  try { afficherToast(msg); } catch (_) {}
+  sonAlerte();
+  alert(msg);
+}
+function alerteProbleme(ligne, pb, el) {
+  el = el || document.querySelector(`.ligne-course[data-ligne-id="${ligne.id}"]`);
+  signalerProbleme(el ? (el.querySelector(`[data-wrap-champ="${pb.champ}"]`) || el) : null, pb.probleme, pb.correction);
+}
+const CORRIGER_INDEX = "lis le compteur (index) et tape le bon chiffre.";
+const CORRIGER_HEURE = "touche la case heure et mets la bonne heure.";
+// Problèmes d'index / heures / adresse d'une course (réutilise problemesLigne) → [{champ, probleme, correction}]
+function problemesStricts(ligne) {
+  const out = [];
+  const t = trierLignesChrono(lignesActuelles || [], feuilleActuelle);
+  const idx = t.findIndex(x => x.id === ligne.id);
+  const l = idx >= 0 ? t[idx] : ligne;
+  // index d'embarquement ≥ index de débarquement de la course précédente
+  let prec = null;
+  for (let j = idx - 1; j >= 0; j--) { if (!estLigneRelais(t[j]) && frNum(t[j].debarquement_index) !== null) { prec = t[j]; break; } }
+  const emb = frNum(l.embarquement_index), deb = frNum(l.debarquement_index);
+  if (prec && emb !== null && ecartIndex(prec.debarquement_index, emb) < 0)
+    out.push({ champ: "embarquement_index", probleme: `L'index d'embarquement (${frIdx(emb)}) est plus petit que l'index de fin de la course précédente (${frIdx(prec.debarquement_index)})`, correction: CORRIGER_INDEX });
+  (idx >= 0 ? problemesLigne(t, idx, feuilleActuelle, {}) : []).forEach(x => {
+    const champ = /^Index de départ/.test(x) ? "index_depart" : /^Index d'embarquement/.test(x) ? "embarquement_index" : /^Index de débarquement/.test(x) ? "debarquement_index" : /^Heure de débarquement/.test(x) ? "debarquement_heure" : /^Heure d'embarquement/.test(x) ? "embarquement_heure" : "embarquement_index";
+    out.push({ champ, probleme: x.replace(/\.$/, ""), correction: /^Heure/.test(x) ? CORRIGER_HEURE : CORRIGER_INDEX });
+  });
+  // heures de la course entre début et fin de service
+  const f = feuilleActuelle || {}, d = frMinutes(f.heure_debut), fin = frMinutes(f.heure_fin);
+  const aj = m => m === null ? null : m + (apresMinuit(m, d) ? 1440 : 0);
+  const finA = fin === null ? null : aj(fin) + ((d !== null && fin < d && !apresMinuit(fin, d)) ? 1440 : 0);
+  [["embarquement_heure", "d'embarquement"], ["debarquement_heure", "de débarquement"]].forEach(([c, nom]) => {
+    const m = aj(frMinutes(l[c])); if (m === null) return;
+    if (d !== null && m < d) out.push({ champ: c, probleme: `L'heure ${nom} (${frHHMM(l[c])}) est avant le début du service (${frHHMM(f.heure_debut)})`, correction: CORRIGER_HEURE + " Si le début de service est faux, corrige l'heure de début." });
+    else if (finA !== null && m > finA) out.push({ champ: c, probleme: `L'heure ${nom} (${frHHMM(l[c])}) est après la fin du service (${frHHMM(f.heure_fin)})`, correction: CORRIGER_HEURE });
+  });
+  // adresse « 📍 GPS … » refusée si le réseau est là (hors ligne : acceptée, complétée au retour du réseau)
+  if (navigator.onLine !== false) [["embarquement_lieu", "départ"], ["debarquement_lieu", "arrivée"]].forEach(([c, nom]) => {
+    if (/^📍 GPS /.test(String(l[c] || ""))) out.push({ champ: c, probleme: `Le lieu de ${nom} n'est pas une vraie adresse (position GPS seulement)`, correction: "touche de nouveau « 📍 Ma position » ou tape l'adresse (rue, numéro, ville)." });
+  });
+  // v122 : adresse trop vague (juste un nom de ville) refusée
+  [["embarquement_lieu", "départ"], ["debarquement_lieu", "arrivée"]].forEach(([c, nom]) => {
+    if (adresseTropVague(l[c])) out.push({ champ: c, probleme: `Le lieu de ${nom} « ${String(l[c]).trim()} » est trop vague (juste un nom de ville)`, correction: "tape la rue et le numéro (ex. « Rue de Nimy 23, 7000 Mons ») ou touche « 📍 Ma position »." });
+  });
+  const vu = new Set();
+  return out.filter(x => { const k = x.champ + x.probleme; if (vu.has(k)) return false; vu.add(k); return true; });
+}
+// ---- v122 (changement 24) : cohérence distance ↔ index ----
+function adresseTropVague(v) {
+  const t = String(v || "").trim(); if (!t || /^📍 GPS /.test(t)) return false;
+  if (/\d/.test(t) || t.includes(",")) return false;
+  if (/gare|a[ée]roport|airport|h[ôo]pital|\bchu\b|clinique|h[ôo]tel|centre|place|rue|avenue|chauss[ée]e|boulevard|route|chemin|parking|zoning|école|ecole|mairie|maison|résidence|residence/i.test(t)) return false;
+  return t.split(/\s+/).length <= 3;
+}
+function kmIndex(a, b) {   // km parcourus entre deux index (compteur 3 chiffres : 999 → 000 géré)
+  const x = frNum(a), y = frNum(b); if (x === null || y === null) return null;
+  if (x >= 0 && y >= 0 && x < 1000 && y < 1000) return ((y - x) % 1000 + 1000) % 1000;
+  return y - x;
+}
+function nomLieu(v) {
+  const parts = String(v || "").split(",").map(x => x.trim()).filter(Boolean);
+  const der = parts.length > 1 ? parts[parts.length - 1] : parts[0] || "";
+  return der.replace(/^\d{4}\s*/, "") || String(v || "").trim();
+}
+async function coordsLieu(ligne, pref) {
+  const la = ligne[pref + "_lat"], lo = ligne[pref + "_lon"];
+  if (la != null && lo != null) return { lat: +la, lon: +lo };
+  const t = String(ligne[pref + "_lieu"] || "").trim();
+  const g = t.match(/^📍 GPS (-?\d+\.\d+), (-?\d+\.\d+)/); if (g) return { lat: +g[1], lon: +g[2] };
+  if (!t || navigator.onLine === false) return null;
+  try { const c = await Promise.race([TWGeo.coords(t), new Promise(ok => setTimeout(() => ok(null), 6000))]); return c && c.lat != null ? { lat: +c.lat, lon: +c.lon } : null; } catch (e) { return null; }
+}
+// v122 (précision patron) : km minimum = trace GPS du téléphone (trajets_gps), sinon distance entre adresses × 1,2
+function dateDeHeure(h) {
+  const f = feuilleActuelle || {}, m = frMinutes(h); if (m === null || !f.date_service) return null;
+  const d = new Date(f.date_service + "T00:00:00"); d.setMinutes(m);
+  const debut = frMinutes(f.heure_debut); if (apresMinuit(m, debut)) d.setDate(d.getDate() + 1);
+  return d;
+}
+const cacheTrace = new Map();
+async function kmTraceGps(du, au) {
+  if (!du || !au || au <= du || navigator.onLine === false || typeof uidFeuille === "undefined" || !uidFeuille) return null;
+  const cle = du.getTime() + "-" + Math.floor(au.getTime() / 60000);
+  if (cacheTrace.has(cle)) return cacheTrace.get(cle);
+  try {
+    const { data } = await supabase.from("trajets_gps").select("latitude, longitude, precision_m, enregistre_le").eq("chauffeur_id", uidFeuille)
+      .gte("enregistre_le", du.toISOString()).lte("enregistre_le", au.toISOString()).order("enregistre_le", { ascending: true }).limit(5000);
+    const pts = (data || []).filter(p => p.latitude != null && (p.precision_m == null || p.precision_m <= 60));
+    if (pts.length < 2) { cacheTrace.set(cle, null); return null; }
+    let km = 0, der = pts[0];
+    for (let i = 1; i < pts.length; i++) { const d = TWGeo.distanceM(der.latitude, der.longitude, pts[i].latitude, pts[i].longitude); if (d >= 30) { km += d; der = pts[i]; } }
+    km = km / 1000; cacheTrace.set(cle, km); return km;
+  } catch (e) { return null; }
+}
+// Segment « approche » (dernière dépose → prise en charge) ou « course » (embarquement → débarquement)
+async function kmMinimumSegment(prec, l, segment) {
+  const a = segment === "approche" ? [prec, "debarquement"] : [l, "embarquement"], b = segment === "approche" ? [l, "embarquement"] : [l, "debarquement"];
+  const du = segment === "approche" ? (prec.depose_auto_at ? new Date(prec.depose_auto_at) : dateDeHeure(prec.debarquement_heure)) : dateDeHeure(l.embarquement_heure);
+  const au = segment === "approche" ? (dateDeHeure(l.embarquement_heure) || new Date()) : (dateDeHeure(l.debarquement_heure) || new Date());
+  const trace = await kmTraceGps(du, au);
+  if (trace !== null && trace > 0.5) return { km: trace, source: "gps" };
+  const ca = await coordsLieu(a[0], a[1]), cb = await coordsLieu(b[0], b[1]);
+  if (!ca || !cb) return null;
+  return { km: TWGeo.distanceM(ca.lat, ca.lon, cb.lat, cb.lon) / 1000 * 1.2, source: "adresses" };
+}
+function precedenteDepose(ligne) {
+  const t = trierLignesChrono(lignesActuelles || [], feuilleActuelle);
+  const idx = t.findIndex(x => x.id === ligne.id);
+  for (let j = idx - 1; j >= 0; j--) { if (!estLigneRelais(t[j]) && frNum(t[j].debarquement_index) !== null) return t[j]; }
+  return null;
+}
+function ajouterIndex(i, km) { const x = frNum(i); if (x === null) return null; const r = x + Math.round(km); return x < 1000 ? r % 1000 : r; }
+// Renvoie { pb } (incohérent), { attente: true } (pas de coordonnées hors ligne) ou null (OK)
+async function problemeDistance(ligne) {
+  const l = (lignesActuelles || []).find(x => x.id === ligne.id) || ligne;
+  const prec = precedenteDepose(l);
+  let attente = false;
+  if (prec && frNum(l.embarquement_index) !== null) {
+    const m = await kmMinimumSegment(prec, l, "approche");
+    if (!m) attente = true;
+    else if (m.km - 1 > 0 && kmIndex(prec.debarquement_index, l.embarquement_index) < m.km - 1)
+      return { pb: { kmAttendus: Math.round(m.km), kmDeclares: Math.round(kmIndex(prec.debarquement_index, l.embarquement_index)), champ: "embarquement_index", probleme: `Non : depuis ta dernière dépose (${nomLieu(prec.debarquement_lieu)}, ${frIdx(prec.debarquement_index)}) tu as roulé environ ${Math.round(m.km)} km`, correction: "Tape les km exacts du tableau de bord." } };
+  }
+  if (frNum(l.embarquement_index) !== null && frNum(l.debarquement_index) !== null && !ligneSansDeplacement(l)) {
+    const m = await kmMinimumSegment(null, l, "course");
+    if (!m) attente = true;
+    else if (m.km - 1 > 0 && kmIndex(l.embarquement_index, l.debarquement_index) < m.km - 1)
+      return { pb: { kmAttendus: Math.round(m.km), kmDeclares: Math.round(kmIndex(l.embarquement_index, l.debarquement_index)), champ: "debarquement_index", probleme: `Non : pendant la course (${nomLieu(l.embarquement_lieu)} → ${nomLieu(l.debarquement_lieu)}, embarquement ${frIdx(l.embarquement_index)}) tu as roulé environ ${Math.round(m.km)} km`, correction: "Tape les km exacts du tableau de bord." } };
+  }
+  return attente ? { attente: true } : null;
+}
+// Index estimé affiché dans la case vide (« ≈ 982 estimé, vérifie le compteur ») dès que l'adresse est connue
+async function estimerIndex(ligne, carte) {
+  const l = (lignesActuelles || []).find(x => x.id === ligne.id) || ligne;
+  if (!carte || l.cloturee) return;
+  const poser = (champ, val) => {
+    const w = carte.querySelector(`[data-wrap-champ="${champ}"]`), inp = w && w.querySelector("input[data-champ]");
+    if (!inp || String(inp.value).trim() !== "" || val === null) return;
+    inp.placeholder = "≈ " + val + " estimé, vérifie le compteur";
+    let h = w.querySelector(".index-estime"); if (!h) { h = document.createElement("div"); h.className = "index-estime"; h.style.cssText = "font-size:16px;font-weight:700;color:#8a5a00;background:#fff8e1;border-radius:8px;padding:4px 8px;margin-top:4px;"; w.appendChild(h); }
+    h.textContent = "≈ " + val + " estimé — vérifie le compteur et tape le vrai chiffre";
+  };
+  const prec = precedenteDepose(l);
+  if (prec && frNum(l.embarquement_index) === null && String(l.embarquement_lieu || "").trim()) {
+    const m = await kmMinimumSegment(prec, Object.assign({}, l, { embarquement_heure: l.embarquement_heure || null }), "approche");
+    if (m) poser("embarquement_index", ajouterIndex(prec.debarquement_index, m.km));
+  }
+  if (frNum(l.embarquement_index) !== null && frNum(l.debarquement_index) === null && String(l.debarquement_lieu || "").trim()) {
+    const m = await kmMinimumSegment(null, l, "course");
+    if (m) poser("debarquement_index", ajouterIndex(l.embarquement_index, m.km));
+  }
+}
+document.addEventListener("change", (e) => {
+  const inp = e.target, carte = inp && inp.closest && inp.closest(".ligne-course");
+  const champ = inp && inp.dataset && inp.dataset.champ;
+  if (!carte || !["embarquement_lieu", "debarquement_lieu", "embarquement_index", "embarquement_heure"].includes(champ)) return;
+  setTimeout(() => { const l = (lignesActuelles || []).find(x => String(x.id) === String(carte.dataset.ligneId)); if (l) estimerIndex(l, carte); }, 2500);
+}, true);
+// v123 : fenêtre « Je confirme : l'index est exact… » (case vide par défaut + bouton Confirmer grisé tant que non cochée)
+function confirmerIndexResponsabilite(message) {
+  return new Promise(resolve => {
+    const fond = document.createElement("div");
+    fond.style.cssText = "position:fixed;inset:0;z-index:100002;background:rgba(0,0,0,.55);display:flex;align-items:center;justify-content:center;padding:12px;";
+    const b = document.createElement("div");
+    b.style.cssText = "background:#fff;color:#111;width:100%;max-width:480px;border-radius:16px;padding:16px;font:18px/1.35 -apple-system,Arial,sans-serif;";
+    const t = document.createElement("div"); t.style.cssText = "font-weight:800;color:#b71c1c;margin-bottom:12px;white-space:pre-wrap;"; t.textContent = message;
+    const lab = document.createElement("label"); lab.style.cssText = "display:flex;gap:10px;align-items:flex-start;font-size:17px;margin:8px 0 14px;";
+    const cb = document.createElement("input"); cb.type = "checkbox"; cb.style.cssText = "width:28px;height:28px;flex:none;";
+    lab.appendChild(cb); lab.appendChild(document.createTextNode("Je confirme : l'index est exact (le GPS a pu mal calculer). J'en prends l'entière responsabilité."));
+    const ok = document.createElement("button"); ok.type = "button"; ok.textContent = "Confirmer";
+    ok.style.cssText = "width:100%;min-height:54px;border:none;border-radius:12px;background:#1f8a4c;color:#fff;font-size:18px;font-weight:800;opacity:.45;margin-bottom:8px;";
+    const corr = document.createElement("button"); corr.type = "button"; corr.textContent = "✏️ Je corrige l'index";
+    corr.style.cssText = "width:100%;min-height:50px;border:1px solid #c7c7c5;border-radius:12px;background:#fff;font-size:17px;";
+    cb.addEventListener("change", () => { ok.style.opacity = cb.checked ? "1" : ".45"; });
+    ok.addEventListener("click", () => { if (!cb.checked) return; fond.remove(); resolve(true); });
+    corr.addEventListener("click", () => { fond.remove(); resolve(false); });
+    b.append(t, lab, ok, corr); fond.appendChild(b); document.body.appendChild(fond);
+  });
+}
+// Texte ⚑ réservé à l'admin : retiré à l'impression
+function noteSansAdmin(n) { return String(n || "").replace(/\s*\[⚑[^\]]*\]/g, "").trim(); }
+// Bloque (bip + vibration + rouge + message « ⛔ Impossible : … ») ; renvoie true si bloqué
+async function bloquerDistance(ligne, el, signature) {
+  const r = await problemeDistance(ligne);
+  if (r && r.pb) {
+    el = el || document.querySelector(`.ligne-course[data-ligne-id="${ligne.id}"]`);
+    const cible = el ? (el.querySelector(`[data-wrap-champ="${r.pb.champ}"]`) || el) : null;
+    if (cible) { document.querySelectorAll(".champ-obligatoire-rouge").forEach(x => x.classList.remove("champ-obligatoire-rouge")); cible.classList.add("champ-obligatoire-rouge"); try { cible.scrollIntoView({ block: "center", behavior: "smooth" }); } catch (_) {} setTimeout(() => cible.classList.remove("champ-obligatoire-rouge"), 15000); }
+    const msg = "⛔ " + r.pb.probleme + ". " + r.pb.correction;
+    // v123 : contrôle ESTIMÉ (GPS / adresses) → le chauffeur peut confirmer sous sa responsabilité
+    const l = (lignesActuelles || []).find(x => x.id === ligne.id) || ligne;
+    const jeton = "{" + r.pb.champ + "=" + frNum(l[r.pb.champ]) + "}";
+    if (String(l.note_chauffeur || "").includes(jeton)) return false;   // déjà confirmé pour cette valeur
+    try { afficherToast(msg); } catch (_) {}
+    sonAlerte();
+    const ok = await confirmerIndexResponsabilite(msg);
+    if (!ok) return true;
+    const ajout = "[⚑ Index confirmé par le chauffeur malgré l'alerte : ~" + r.pb.kmAttendus + " km attendus, " + r.pb.kmDeclares + " déclarés " + jeton + "]";
+    const note = (String(l.note_chauffeur || "").trim() + " " + ajout).trim();
+    const { error } = await TWHL.ecrire({ table: "lignes_feuille_route", op: "update", match: { id: l.id }, payload: { note_chauffeur: note }, label: "Index confirmé par le chauffeur" });
+    if (error) { alert("⚠️ Confirmation non enregistrée — réessaie."); return true; }
+    l.note_chauffeur = note; if (ligne !== l) ligne.note_chauffeur = note;
+    if (cible) cible.classList.remove("champ-obligatoire-rouge");
+    return false;
+  }
+  if (r && r.attente && signature) { sonAlerte(); alert("⛔ Pas de réseau : les distances des courses doivent être vérifiées avant de signer. Pour corriger : reconnecte-toi (4G / wifi) puis signe de nouveau."); return true; }
+  return false;   // hors ligne sans coordonnées : vérifié au retour du réseau / à la signature
+}
+// Au moment de la saisie : contrôle de la case qui vient d'être changée (non bloquant, mais son + rouge + message)
+const CHAMPS_CONTROLE_SAISIE = ["index_depart", "embarquement_index", "debarquement_index", "embarquement_heure", "debarquement_heure"];
+document.addEventListener("change", (e) => {
+  const inp = e.target, carte = inp && inp.closest && inp.closest(".ligne-course");
+  const champ = inp && inp.dataset && inp.dataset.champ;
+  if (!carte || !CHAMPS_CONTROLE_SAISIE.includes(champ)) return;
+  setTimeout(() => {
+    const ligne = (lignesActuelles || []).find(l => String(l.id) === String(carte.dataset.ligneId));
+    if (!ligne || ligne.cloturee) return;
+    const pb = problemesStricts(ligne).find(x => x.champ === champ || (champ === "embarquement_heure" && x.champ === "debarquement_heure"));
+    if (pb) alerteProbleme(ligne, pb, carte);
+    else if (/_index$/.test(champ)) bloquerDistance(ligne, carte);   // v122
+  }, 1500);
+}, true);
 async function cloturerLigneEnBase(ligne, manques) {
   // Course incomplète : clôturée quand même, signalée à la centrale qui vérifiera
   const payload = { cloturee: true };
@@ -4830,12 +5082,79 @@ function premiereCourseAvantDebut(hDebut) {
 }
 function bloquerDebutApresCourse(hDebut) {
   const t = premiereCourseAvantDebut(hDebut); if (!t) return false;
+  sonAlerte();
   alert("⛔ L'heure de début de service (" + String(normaliserHeure(hDebut) || hDebut).slice(0, 5) + ") est après ta 1re course (" + t + "). Corrige l'heure de début.");
-  const c = document.getElementById("heure-debut"); try { c.scrollIntoView({ block: "center" }); c.focus(); } catch (_) {}
+  const c = document.getElementById("heure-debut"); try { c.closest("div").classList.add("champ-obligatoire-rouge"); setTimeout(() => c.closest("div").classList.remove("champ-obligatoire-rouge"), 15000); c.scrollIntoView({ block: "center" }); c.focus(); } catch (_) {}
   return true;
 }
+function feuilleDuJour() { const f = feuilleActuelle; if (!f || !f.date_service) return false; const d = new Date(); return f.date_service === d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0"); }
+// v121 : heure de début = heure réelle ; modifiable seulement en arrière de 15 min max (feuille du jour)
+function controleDebutHeureReelle(v) {
+  if (!feuilleDuJour()) return false;
+  const m = frMinutes(normaliserHeure(v) || v); if (m === null) return false;
+  const now = new Date(), n = now.getHours() * 60 + now.getMinutes();
+  let ecart = n - m; if (ecart < -720) ecart += 1440; if (ecart > 720) ecart -= 1440;
+  if (ecart >= -1 && ecart <= 15) return false;
+  signalerProbleme(document.getElementById("heure-debut").closest("div"), ecart < 0 ? `L'heure de début (${String(v).slice(0, 5)}) est dans le futur` : `L'heure de début (${String(v).slice(0, 5)}) est plus de 15 min avant maintenant (${heureMaintenantTexte()})`, "mets l'heure réelle où tu commences (touche « 🕐 Maintenant ») ; tu peux reculer de 15 min au maximum.");
+  return true;
+}
+function derniereHeureDebarquement() {
+  const d = frMinutes(feuilleActuelle && feuilleActuelle.heure_debut); let best = null, txt = null;
+  (lignesActuelles || []).forEach(l => { if (estLigneRelais(l)) return; const m = frMinutes(l.debarquement_heure); if (m === null) return; const a = m + (apresMinuit(m, d) ? 1440 : 0); if (best === null || a > best) { best = a; txt = String(l.debarquement_heure).slice(0, 5); } });
+  return { best, txt, d };
+}
+// v121 : heure de fin jamais avant le débarquement de la dernière course
+function controleFinApresCourses(v) {
+  const m = frMinutes(normaliserHeure(v) || v); if (m === null) return false;
+  const { best, txt, d } = derniereHeureDebarquement(); if (best === null) return false;
+  const a = m + ((apresMinuit(m, d) || (d !== null && m < d)) ? 1440 : 0);
+  if (a >= best) return false;
+  signalerProbleme(document.getElementById("heure-fin").closest("div"), `L'heure de fin (${String(v).slice(0, 5)}) est avant le débarquement de ta dernière course (${txt})`, "mets l'heure réelle de fin (touche « 🕐 Maintenant »).");
+  return true;
+}
+document.getElementById("heure-fin").addEventListener("change", (e) => {
+  if (controleFinApresCourses(e.target.value)) { e.stopImmediatePropagation(); e.target.value = feuilleActuelle && feuilleActuelle.heure_fin ? String(feuilleActuelle.heure_fin).slice(0, 5) : ""; }
+});
+// v121 : compteurs du matin = compteurs de fin de la feuille précédente de la même voiture
+const COMPTEURS_DEBUT_FIN = { "km-debut": ["index_km_debut", "index_km_fin", "compteur voiture"], "taxi-debut": ["taximetre_debut", "taximetre_fin", "Rec. globale (ticket)"], "prise-debut": ["prise_en_charge_debut", "prise_en_charge_fin", "Courses (ticket)"], "kmtotaux-debut": ["index_km_totaux_debut", "index_km_totaux_fin", "Dist. totale (ticket)"], "kmcharge-debut": ["km_en_charge_debut", "km_en_charge_fin", "Dist. charge (ticket)"], "chutes-debut": ["chutes_debut", "chutes_fin", "Nbre chutes (ticket)"] };
+let feuillePrecedenteVoiture = null;
+async function chargerFeuillePrecedenteVoiture() {
+  const f = feuilleActuelle; if (!f || !f.vehicule_id) return null;
+  if (feuillePrecedenteVoiture && feuillePrecedenteVoiture.pour === f.id) return feuillePrecedenteVoiture.f;
+  try {
+    const { data } = await supabase.from("feuilles_route").select("id, date_service, " + Object.values(COMPTEURS_DEBUT_FIN).map(x => x[1]).join(", "))
+      .eq("vehicule_id", f.vehicule_id).neq("id", f.id).lte("date_service", f.date_service).order("date_service", { ascending: false }).order("created_at", { ascending: false }).limit(1);
+    feuillePrecedenteVoiture = { pour: f.id, f: (data && data[0]) || null };
+    return feuillePrecedenteVoiture.f;
+  } catch (e) { return null; }
+}
+async function controleCompteurMatin(idHtml, valeur) {
+  const c = COMPTEURS_DEBUT_FIN[idHtml]; if (!c) return false;
+  const v = frNum(valeur); if (v === null) return false;
+  const prec = await chargerFeuillePrecedenteVoiture(); if (!prec) return false;
+  const pf = frNum(prec[c[1]]); if (pf === null || pf === v) return false;
+  signalerProbleme(document.getElementById(idHtml).closest("div"), `${c[2]} — début (${v}) différent de la fin de la feuille précédente de cette voiture (${pf}, le ${String(prec.date_service).split("-").reverse().join("/")})`,
+    v < pf ? "lis le compteur et tape le bon chiffre (il ne peut pas être plus petit que la veille)." : "vérifie le compteur ; si la voiture a roulé sans feuille, préviens la centrale.");
+  return true;
+}
+Object.keys(COMPTEURS_DEBUT_FIN).forEach(id => { const el = document.getElementById(id); if (el) el.addEventListener("change", e => { controleCompteurMatin(id, e.target.value); }); });
+// v121 : compteurs de fin ≥ compteurs de début (au moment de la saisie et de la signature)
+const PAIRES_DEBUT_FIN = [["km-debut", "km-fin", "compteur voiture"], ["taxi-debut", "taxi-fin", "Rec. globale (ticket)"], ["prise-debut", "prise-fin", "Courses (ticket)"], ["kmtotaux-debut", "kmtotaux-fin", "Dist. totale (ticket)"], ["kmcharge-debut", "kmcharge-fin", "Dist. charge (ticket)"], ["chutes-debut", "chutes-fin", "Nbre chutes (ticket)"]];
+function controleCompteursFin(seulement) {
+  const f = feuilleActuelle || {};
+  for (const [a, b, nom] of PAIRES_DEBUT_FIN) {
+    if (seulement && seulement !== b) continue;
+    const da = frNum(f[champsEntete[a]] ?? document.getElementById(a).value), fb = frNum(document.getElementById(b).value || f[champsEntete[b]]);
+    if (da !== null && fb !== null && fb < da) {
+      signalerProbleme(document.getElementById(b).closest("div"), `${nom} — fin (${fb}) plus petit que le début (${da})`, "lis le compteur en fin de journée et tape le bon chiffre.");
+      return true;
+    }
+  }
+  return false;
+}
+PAIRES_DEBUT_FIN.forEach(([, b]) => { const el = document.getElementById(b); if (el) el.addEventListener("change", () => controleCompteursFin(b)); });
 document.getElementById("heure-debut").addEventListener("change", (e) => {
-  if (bloquerDebutApresCourse(e.target.value)) { e.stopImmediatePropagation(); e.target.value = feuilleActuelle && feuilleActuelle.heure_debut ? String(feuilleActuelle.heure_debut).slice(0, 5) : ""; }
+  if (controleDebutHeureReelle(e.target.value) || bloquerDebutApresCourse(e.target.value)) { e.stopImmediatePropagation(); e.target.value = feuilleActuelle && feuilleActuelle.heure_debut ? String(feuilleActuelle.heure_debut).slice(0, 5) : ""; }
 });
 Object.keys(champsEntete).forEach(idHtml => {
   document.getElementById(idHtml).addEventListener("change", async (e) => {
@@ -6468,6 +6787,7 @@ function construireLigneHtml(ligne, numeroAffiche) {
     btnCloturer.addEventListener("click", async () => {
       await completerPaiementAvantCloture();
       if (bloquerSiObligatoire(ligne, div)) return;   // v116 : bloqué tant qu'une case obligatoire est vide
+      if (await bloquerDistance(ligne, div)) return;   // v122 : distance ↔ index
       // Même règle que la clôture automatique : prix OU motif « pas de prix », sommes OU motif/texte
       const st = etatCompletude(ligne, null, feuilleActuelle);
       // Jamais bloquant : ce qui manque est signalé, la course est clôturée quand même et la centrale corrigera
@@ -7263,7 +7583,15 @@ if ("serviceWorker" in navigator) {
 
 document.getElementById("btn-ajouter-ligne").addEventListener("click", async () => {
   // v116 : la course précédente encore ouverte doit être complète avant d'en ajouter une autre
-  { const ouv = lignesActuelles.filter(l => !l.cloturee && !ligneVide(l) && !estLigneRelais(l)).pop(); if (ouv && bloquerSiObligatoire(ouv)) return; }
+  { const ouv = lignesActuelles.filter(l => !l.cloturee && !ligneVide(l) && !estLigneRelais(l)).pop(); if (ouv && (bloquerSiObligatoire(ouv) || await bloquerDistance(ouv))) return; }
+  // v121 : compteurs du matin obligatoires avant la 1re course
+  if (!(lignesActuelles || []).some(l => !ligneVide(l))) {
+    const sansTaxi = feuilleSansTaximetre(feuilleActuelle);
+    const manq = CHAMPS_SIGNATURE.filter(([c, , id]) => /_debut$/.test(c) && c !== "heure_debut" && !(sansTaxi && !CHAMPS_HORS_TAXIMETRE.includes(c)) && !String(document.getElementById(id) ? document.getElementById(id).value : "").trim());
+    if (manq.length) { signalerProbleme(document.getElementById(manq[0][2]).closest("div"), "Compteur du matin vide : " + manq[0][1], "lis le compteur au début du service et tape le chiffre avant de commencer ta 1re course."); return; }
+  }
+  // v121 : le service commence → heure de début = heure réelle si vide (feuille du jour)
+  { const hd = document.getElementById("heure-debut"); if (hd && !hd.value && feuilleDuJour()) { hd.value = heureMaintenantTexte(); hd.dispatchEvent(new Event("change")); } }
   await terminerPauseSiEnCours("nouvelle course");
   const prochainNumero = lignesActuelles.length > 0
     ? Math.max(...lignesActuelles.map(l => l.n_ordre || 0)) + 1 : 1;
@@ -7416,10 +7744,17 @@ function rafraichirPanneauSignature() {
   }
   majEtatBoutonSignature(m);
 }
-document.getElementById("btn-signer").addEventListener("click", () => {
+document.getElementById("btn-signer").addEventListener("click", async () => {
   // v116 : une course ouverte avec une case obligatoire vide bloque la signature (case en rouge + aide)
   for (const l of (lignesActuelles || [])) { if (!l.cloturee && !ligneVide(l) && !estLigneRelais(l) && bloquerSiObligatoire(l)) return; }
   if (feuilleActuelle && bloquerDebutApresCourse(feuilleActuelle.heure_debut)) return;   // v120
+  // v121 : heure de fin = heure réelle (remplie si vide), jamais avant la dernière course ; compteurs fin ≥ début
+  const hf = document.getElementById("heure-fin");
+  if (hf && !hf.value && feuilleDuJour()) { hf.value = heureMaintenantTexte(); hf.dispatchEvent(new Event("change")); }
+  if (hf && hf.value && controleFinApresCourses(hf.value)) return;
+  if (controleCompteursFin()) return;
+  for (const l of (lignesActuelles || [])) { if (!estLigneRelais(l) && !ligneVide(l) && await bloquerDistance(l, null, true)) return; }   // v122
+  for (const l of (lignesActuelles || [])) { if (!estLigneRelais(l) && !ligneVide(l)) { const pb = problemesStricts(l).find(x => !/^Le lieu/.test(x.probleme)); if (pb) { alerteProbleme(l, pb); return; } } }
   const etape = document.getElementById("etape-signature");
   document.getElementById("chk-fin-journee").checked = false;
   etape.style.display = "block";
@@ -7996,15 +8331,15 @@ document.getElementById("btn-imprimer-fr").addEventListener("click", async () =>
           }
           // ❌ Annulée : le nombre du taximètre s'il est noté (approche / attente), sinon « — » (le texte va dans Sommes perçues)
           if (l.mode_paiement === "annulee" && !chAnnLigneImp(l)) return prixAnnuleeImp(l) || "—";
-          if (l.motif_sans_prix) return `<span style="font-size:8px; font-weight:bold;">${esc(/^Autre/.test(l.motif_sans_prix) && l.note_chauffeur ? l.note_chauffeur : l.motif_sans_prix)}</span>`;
+          if (l.motif_sans_prix) return `<span style="font-size:8px; font-weight:bold;">${esc(/^Autre/.test(l.motif_sans_prix) && noteSansAdmin(l.note_chauffeur) ? noteSansAdmin(l.note_chauffeur) : l.motif_sans_prix)}</span>`;
           if (l.mode_paiement === "annulee") return "—";
           if (l.mode_paiement === "facture") {
             // 🧾 Facture : le montant s'il est connu, sinon « FACTURE »
             const pF = frNum(l.prix_taximetre);
             if (pF === null) return `<b style="font-size:8px;">FACTURE</b>`;
-            return esc(l.prix_taximetre) + (l.type_course === "forfait" ? `<br><span style="font-size:8px;">Forfait${l.motif_forfait ? " — " + esc(l.motif_forfait === "Autre" && l.note_chauffeur ? l.note_chauffeur : l.motif_forfait) : ""}</span>` : "");
+            return esc(l.prix_taximetre) + (l.type_course === "forfait" ? `<br><span style="font-size:8px;">Forfait${l.motif_forfait ? " — " + esc(l.motif_forfait === "Autre" && noteSansAdmin(l.note_chauffeur) ? noteSansAdmin(l.note_chauffeur) : l.motif_forfait) : ""}</span>` : "");
           }
-          if (l.type_course === "forfait") return "Forfait" + (l.motif_forfait ? `<br><span style="font-size:8px;">${esc(l.motif_forfait === "Autre" && l.note_chauffeur ? l.note_chauffeur : l.motif_forfait)}</span>` : "");
+          if (l.type_course === "forfait") return "Forfait" + (l.motif_forfait ? `<br><span style="font-size:8px;">${esc(l.motif_forfait === "Autre" && noteSansAdmin(l.note_chauffeur) ? noteSansAdmin(l.note_chauffeur) : l.motif_forfait)}</span>` : "");
           if (l.prix_taximetre == null || l.prix_taximetre === "") return l.mode_paiement === "facture" ? "Sur facture" : (l.type_course === "navette_aeroport" ? "Navette" : (l.type_course && !["normale", "forfait", "uber", "bolt", "prive", "garage"].includes(l.type_course) ? `<span style="font-size:8px; font-weight:bold;">${esc(libelleTypeCourse(l.type_course))}</span>` : ""));
           const typesConnus = ["", "normale", "forfait", "navette_aeroport", "uber", "bolt", "prive", "garage"];
           const typeLibre = l.type_course && !typesConnus.includes(l.type_course) ? `<br><span style="font-size:8px; font-weight:bold;">${esc(libelleTypeCourse(l.type_course))}</span>` : "";
