@@ -501,7 +501,15 @@ function frNum(v) {
 }
 function frIdx(v) { return (typeof formatIndex === "function") ? formatIndex(v) : String(v ?? ""); }
 // v120 : « après minuit » seulement si le service commence le soir (≥ 18:00) ET la course est avant 10:00 ; sinon heure simple
-function apresMinuit(m, debut) { return debut !== null && debut !== undefined && debut >= 18 * 60 && m !== null && m < 10 * 60; }
+// v126 (changement 28) : heure « depuis le début du service » — après minuit si m < début − 60 min, ou si le début est
+// l'après-midi/soir (≥ 12:00) et m avant midi ; jamais plus de 16 h de service (sinon c'est vraiment « avant »)
+function apresMinuit(m, debut) {
+  if (debut === null || debut === undefined || m === null || m === undefined) return false;
+  if (!(m < debut - 60 || (debut >= 12 * 60 && m < 12 * 60))) return false;
+  return (m + 1440 - debut) <= 16 * 60;
+}
+// Règle étroite (service de nuit seulement : début ≥ 16:00, course avant 08:00) — sert à repérer une heure de début fausse
+function apresMinuitNuit(m, debut) { return debut !== null && debut !== undefined && m !== null && debut >= 16 * 60 && m < 8 * 60; }
 function frCleLigne(l, feuille) {
   // Course faite sans heure d'embarquement : classée à son heure de débarquement (même règle que la base)
   const m = frMinutes(l.embarquement_heure) ?? frMinutes(l.debarquement_heure);
@@ -5081,7 +5089,7 @@ function remplirEntete() {
 function premiereCourseAvantDebut(hDebut) {
   const d = frMinutes(hDebut); if (d === null) return null;
   let min = null, txt = null;
-  (lignesActuelles || []).forEach(l => { if (estLigneRelais(l)) return; const m = frMinutes(l.embarquement_heure); if (m === null || apresMinuit(m, d)) return; if (min === null || m < min) { min = m; txt = String(l.embarquement_heure).slice(0, 5); } });
+  (lignesActuelles || []).forEach(l => { if (estLigneRelais(l)) return; const m = frMinutes(l.embarquement_heure); if (m === null || apresMinuitNuit(m, d)) return; if (min === null || m < min) { min = m; txt = String(l.embarquement_heure).slice(0, 5); } });
   return (min !== null && min < d) ? txt : null;
 }
 function bloquerDebutApresCourse(hDebut) {
