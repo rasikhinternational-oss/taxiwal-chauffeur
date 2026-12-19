@@ -9753,5 +9753,64 @@ body > header, main, #app, .conteneur, .page{ max-width:none !important; padding
 .grille-type .puce.puce-type-facture.choisie{ border:4px solid #7a3a00 !important; box-shadow:0 0 0 3px rgba(0,0,0,.3) !important; }
 .grille-type .puce.choisie{ border-width:4px !important; }
 </style>
+<script>
+// v125 (changement 27) : saisie des chiffres — « Suivant » va à la case suivante vide, auto-avance quand le nombre est complet
+(function () {
+  const estChiffre = el => el && el.tagName === "INPUT" && !el.disabled && !el.readOnly && el.offsetParent !== null
+    && (el.type === "number" || el.inputMode === "numeric" || el.inputMode === "decimal" || el.classList.contains("champ-compteur")
+        || /_index$|^index_/.test((el.dataset && el.dataset.champ) || "")) && !/heure/.test(el.id + " " + ((el.dataset && el.dataset.champ) || ""));
+  function poser() { document.querySelectorAll("input").forEach(el => { if (estChiffre(el) && el.getAttribute("enterkeyhint") !== "next") el.setAttribute("enterkeyhint", "next"); }); }
+  setInterval(poser, 1500); document.addEventListener("focusin", e => { if (estChiffre(e.target)) e.target.setAttribute("enterkeyhint", "next"); }, true);
+  // Ordre : en-tête = toutes les cases « Début » de haut en bas, puis toutes les « Fin » ; carte course = ordre de la carte
+  function liste(el) {
+    const carte = el.closest(".ligne-course");
+    if (carte) return [...carte.querySelectorAll("input")].filter(estChiffre);
+    const tous = [...document.querySelectorAll("input")].filter(x => estChiffre(x) && !x.closest(".ligne-course") && !x.closest("[id^=fenetre]"));
+    return tous.filter(x => /-debut$/.test(x.id)).concat(tous.filter(x => /-fin$/.test(x.id)), tous.filter(x => !/-(debut|fin)$/.test(x.id)));
+  }
+  function suivante(el) {
+    const l = liste(el), i = l.indexOf(el); if (i < 0) return null;
+    return l.slice(i + 1).find(x => String(x.value).trim() === "") || null;
+  }
+  function aller(el) {
+    const n = suivante(el);
+    try { el.dispatchEvent(new Event("change", { bubbles: true })); } catch (_) {}
+    if (n) { setTimeout(() => { try { n.focus({ preventScroll: true }); n.scrollIntoView({ block: "center", behavior: "smooth" }); } catch (_) {} }, 60); }
+    else el.blur();   // dernière case : ferme le clavier
+  }
+  document.addEventListener("keydown", e => {
+    if (e.key !== "Enter" || !estChiffre(e.target) || e.isComposing) return;
+    const el = e.target; setTimeout(() => { if (document.activeElement === el || document.activeElement === document.body) aller(el); }, 30);
+  });
+  // Valeur de référence (même nombre de chiffres attendu)
+  function reference(el) {
+    try {
+      if (/-fin$/.test(el.id)) { const d = document.getElementById(el.id.replace(/-fin$/, "-debut")); return d && d.value ? { v: frNum(d.value), min: true } : null; }
+      if (/-debut$/.test(el.id) && typeof COMPTEURS_DEBUT_FIN !== "undefined" && COMPTEURS_DEBUT_FIN[el.id]) {
+        const p = (typeof feuillePrecedenteVoiture !== "undefined" && feuillePrecedenteVoiture && feuillePrecedenteVoiture.pour === (feuilleActuelle && feuilleActuelle.id)) ? feuillePrecedenteVoiture.f : null;
+        if (!p) { try { chargerFeuillePrecedenteVoiture(); } catch (_) {} return null; }
+        const v = frNum(p[COMPTEURS_DEBUT_FIN[el.id][1]]); return v !== null ? { v, min: true } : null;
+      }
+      const carte = el.closest(".ligne-course"), champ = el.dataset && el.dataset.champ; if (!carte || !champ) return null;
+      const l = (lignesActuelles || []).find(x => String(x.id) === String(carte.dataset.ligneId)); if (!l) return null;
+      const val = c => { const i = carte.querySelector(`input[data-champ="${c}"]`); return frNum(i && i.value !== "" ? i.value : l[c]); };
+      let r = null;
+      if (champ === "debarquement_index") r = val("embarquement_index");
+      else if (champ === "embarquement_index") { const pr = precedenteDepose(l); r = val("index_depart") ?? (pr ? frNum(pr.debarquement_index) : null); }
+      else if (champ === "index_depart") { const pr = precedenteDepose(l); r = pr ? frNum(pr.debarquement_index) : null; }
+      return r !== null ? { v: r, index: true } : null;
+    } catch (e) { return null; }
+  }
+  document.addEventListener("input", e => {
+    const el = e.target; if (!estChiffre(el)) return;
+    const brut = String(el.value).trim(); if (!/^\d+$/.test(brut)) return;
+    const ref = reference(el); if (!ref || ref.v === null) return;
+    const longueur = String(Math.trunc(Math.abs(ref.v))).length; if (brut.length !== longueur) return;
+    const v = Number(brut);
+    const correct = ref.index ? (kmIndex(ref.v, v) !== null && kmIndex(ref.v, v) < 500) : (v >= ref.v);
+    if (correct) aller(el);
+  });
+})();
+</script>
 </body>
 </html>
