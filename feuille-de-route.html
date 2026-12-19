@@ -1028,7 +1028,7 @@ function etatCompletude(l, triees, feuille) {
   const bloquants = idx < 0 ? [] : problemesLigne(t, idx, feuille, { heures: true, suivante: true });
   return { complet: !manque.length && !bloquants.length, manque, bloquants, champs, paires };
 }
-const LIBELLES_MODE_COURT = { cash: "CASH", carte: "CARTE", facture: "FACTURE", qr: "QR", cheque_social: "CHÈQUE", uber: "UBER", uber_cash: "UBER CASH", bolt: "BOLT", bolt_cash: "BOLT CASH", annulee: "ANNULÉE" };
+const LIBELLES_MODE_COURT = { cash: "CASH", carte: "CARTE", facture: "FACTURE", qr: "QR", cheque_social: "CHÈQUE", uber: "UBER", uber_cash: "UBER CASH", bolt: "BOLT", bolt_cash: "BOLT CASH", annulee: "ANNULÉE", mixte: "MIXTE" };
 function lieuCourt(v) {
   const s = String(v || "").replace(/\s*Notes?\s*:.*$/i, "").split(",").map(x => x.trim()).filter(Boolean);
   return s.slice(0, 2).join(", ") || "—";
@@ -1227,6 +1227,10 @@ function problemesStricts(ligne) {
   if (navigator.onLine !== false) [["embarquement_lieu", "départ"], ["debarquement_lieu", "arrivée"]].forEach(([c, nom]) => {
     if (/^📍 GPS /.test(String(l[c] || ""))) out.push({ champ: c, probleme: `Le lieu de ${nom} n'est pas une vraie adresse (position GPS seulement)`, correction: "touche de nouveau « 📍 Ma position » ou tape l'adresse (rue, numéro, ville)." });
   });
+  // v124 : paiement mixte — la somme des montants doit être égale au total perçu
+  { const dm = detailMixte(l), tot = frNum(l.sommes_percues);
+    if (dm && tot !== null) { const sm = Math.round(Object.values(dm).reduce((a, b) => a + b, 0) * 100) / 100;
+      if (Math.abs(sm - tot) > 0.009) out.push({ champ: "mode_paiement", probleme: MODES_MIXTE.filter(([k]) => dm[k] > 0).map(([k, n]) => n.toLowerCase().split(" ")[0] + " " + String(dm[k]).replace(".", ",")).join(" + ") + " = " + String(sm).replace(".", ",") + " €, mais le total est " + String(tot).replace(".", ",") + " €", correction: "tape les montants exacts reçus." }); } }
   // v122 : adresse trop vague (juste un nom de ville) refusée
   [["embarquement_lieu", "départ"], ["debarquement_lieu", "arrivée"]].forEach(([c, nom]) => {
     if (adresseTropVague(l[c])) out.push({ champ: c, probleme: `Le lieu de ${nom} « ${String(l[c]).trim()} » est trop vague (juste un nom de ville)`, correction: "tape la rue et le numéro (ex. « Rue de Nimy 23, 7000 Mons ») ou touche « 📍 Ma position »." });
@@ -5547,6 +5551,28 @@ let minuterieCaisse = null;
 // Recette (même règle que recette_feuille en base : sommes perçues seulement, hors Uber / privé)
 // et pourboires (toujours à part, jamais dans la recette), calculés sur les lignes du téléphone
 // (à jour même hors ligne).
+// v124 : paiement mixte — mode_paiement 'mixte', détail dans sommes_texte « cash:10;carte:20 »
+const MODES_MIXTE = [["cash", "Cash"], ["carte", "Carte"], ["qr", "Bancontact / QR"]];
+function detailMixte(l) {
+  if (!l || l.mode_paiement !== "mixte") return null;
+  const d = {}; String(l.sommes_texte || "").split(";").forEach(x => { const m = x.match(/^\s*(cash|carte|qr)\s*:\s*([\d.,]+)\s*$/); if (m) d[m[1]] = Number(m[2].replace(",", ".")) || 0; });
+  return Object.keys(d).length ? d : null;
+}
+function texteMixte(l) { const d = detailMixte(l); return d ? MODES_MIXTE.filter(([k]) => d[k] > 0).map(([k, n]) => n + " " + formatEuro(d[k])).join(" + ") : ""; }
+function estTexteMixteMachine(t) { return /^(cash|carte|qr):[\d.,]+(;(cash|carte|qr):[\d.,]+)*$/.test(String(t || "").trim()); }
+// Totaux cash / carte / QR des courses comptées dans la recette (part cash des mixtes incluse)
+function totauxParMode(lignes) {
+  const t = { cash: 0, carte: 0, qr: 0 };
+  (lignes || []).forEach(l => {
+    if (!l || l.type_course === "uber" || estPriveOuGarage(l.type_course) || estLigneRelais(l) || ["uber", "uber_cash", "facture", "annulee"].includes(l.mode_paiement) || estBolt(l)) return;
+    const d = detailMixte(l);
+    if (d) { MODES_MIXTE.forEach(([k]) => { t[k] += d[k] || 0; }); return; }
+    const sm = nombreOuNull(l.sommes_percues); if (!(sm > 0)) return;
+    if (t[l.mode_paiement] != null) t[l.mode_paiement] += sm;
+  });
+  Object.keys(t).forEach(k => t[k] = Math.round(t[k] * 100) / 100);
+  return t;
+}
 function recetteDesLignes(lignes) {
   return (lignes || []).reduce((s, l) => {
     const somme = nombreOuNull(l.sommes_percues);
@@ -5610,6 +5636,8 @@ async function afficherCaisse() {
       if (mf !== null) totalFactures += mf; else nbFacturesSansPrix++;
       return;
     }
+    const dm = detailMixte(l);   // v124 : paiement mixte réparti par mode
+    if (dm) { MODES_MIXTE.forEach(([k]) => { if (dm[k] > 0) { modes[k].nb++; modes[k].total += dm[k]; } }); if (l.type_course === "forfait") { nbForfaits++; totalForfaits += montant; } return; }
     const mode = (l.mode_paiement === "uber_cash") ? "uber_cash" : (l.mode_paiement === "bolt_cash") ? "bolt_cash"
       : (l.type_course === "uber") ? "uber" : (l.type_course === "bolt") ? "bolt" : l.mode_paiement;
     if (!mode || !modes[mode]) { sansMode++; return; }
@@ -5644,12 +5672,14 @@ async function afficherCaisse() {
   if (modes.bolt_cash.nb) html += `<div class="caisse-ligne"><span>${modes.bolt_cash.nom} · ${modes.bolt_cash.nb}</span><b>${formatEuro(modes.bolt_cash.total)}</b></div>`;
   if (totalFactures > 0 || nbFacturesSansPrix) html += `<div class="caisse-ligne"><span>🧾 Factures (hors recette)</span><b>${formatEuro(Math.round(totalFactures * 100) / 100)}${nbFacturesSansPrix ? " + " + nbFacturesSansPrix + " sans prix" : ""}</b></div>`;
   if (nbForfaits) html += `<div class="caisse-ligne"><span>dont forfaits · ${nbForfaits}</span><b>${formatEuro(totalForfaits)}</b></div>`;
+  { const tm = totauxParMode(lignes); html += `<div class="caisse-ligne"><span>💶 Total cash à remettre <small>(dont part cash des paiements mixtes)</small></span><b>${formatEuro(tm.cash)}</b></div><div class="caisse-ligne"><span>💳 Total carte</span><b>${formatEuro(tm.carte)}</b></div>`; }
   html += `<div class="caisse-ligne caisse-total"><span>💰 Recette <small>(sans Uber, Bolt, factures)</small></span><b>${formatEuro(totalGeneral)}</b></div>`;
   // v85 — ligne de contrôle : Uber + Bolt + Recette (détail par paiement, même règle que la recette) + Factures = Total
   try {
     const v = totauxVueGlobale(lignes), parts = { cash: 0, carte: 0, qr: 0, cheque_social: 0, autre: 0 };
     (lignes || []).forEach(l => {
       if (l.type_course === "uber" || estPriveOuGarage(l.type_course) || estLigneRelais(l) || ["uber", "uber_cash", "facture"].includes(l.mode_paiement) || estBolt(l)) return;
+      const dm = detailMixte(l); if (dm) { MODES_MIXTE.forEach(([k]) => { parts[k] += dm[k] || 0; }); return; }
       const sm = nombreOuNull(l.sommes_percues); if (!(sm > 0)) return;
       if (l.mode_paiement === "annulee" && !(sm > 0)) return;
       parts[parts[l.mode_paiement] != null ? l.mode_paiement : "autre"] += sm;
@@ -7056,7 +7086,7 @@ function construireLigneHtml(ligne, numeroAffiche) {
     let assuranceEnCours = false;
     const cleChoisie = () => {
       const m = ligne.mode_paiement != null ? String(ligne.mode_paiement) : "";
-      if (!m) return "";
+      if (!m || m === "mixte") return "";
       if (m === "facture") return (assuranceEnCours || lirePayeurFacture(ligne.numero_dossier).payeur === "Assurance") ? "facture_assurance" : "facture";
       return MODES_GRILLE.includes(m) ? m : "autre";
     };
@@ -7118,6 +7148,68 @@ function construireLigneHtml(ligne, numeroAffiche) {
     select.style.display = "none";
     select.insertAdjacentElement("afterend", zone);
     pucesARafraichir.push(rendre);
+    // ---- v124 : bouton « Plusieurs modes de paiement » + petit cadre Cash / Carte / QR ----
+    const btnMixte = document.createElement("button");
+    btnMixte.type = "button"; btnMixte.className = "puce btn-mixte";
+    btnMixte.style.cssText = "display:block;width:100%;margin:6px 0;min-height:52px;";
+    const cadre = document.createElement("div");
+    cadre.className = "cadre-mixte";
+    cadre.style.cssText = "display:none;border:2px solid #1f8a4c;border-radius:12px;padding:10px;margin:0 0 8px;background:#f4fbf6;";
+    const champsM = {};
+    MODES_MIXTE.forEach(([k, nom]) => {
+      const r = document.createElement("label"); r.style.cssText = "display:flex;align-items:center;gap:8px;margin:0 0 8px;font-size:18px;font-weight:700;";
+      const i = document.createElement("input"); i.type = "text"; i.inputMode = "decimal"; i.placeholder = "0";
+      i.style.cssText = "flex:1;min-height:52px;font-size:20px;padding:6px 10px;border-radius:10px;border:1px solid #c7c7c5;";
+      i.addEventListener("click", ev => ev.stopPropagation());
+      r.append(nom + " :", i, "€"); champsM[k] = i; cadre.appendChild(r);
+    });
+    const okM = document.createElement("button"); okM.type = "button"; okM.textContent = "OK";
+    okM.style.cssText = "width:100%;min-height:52px;border:none;border-radius:12px;background:#1f8a4c;color:#fff;font-size:18px;font-weight:800;";
+    cadre.appendChild(okM);
+    function rendreMixte() {
+      const t = texteMixte(ligne);
+      btnMixte.textContent = t ? "🔀 " + t + " (toucher pour modifier)" : "🔀 Plusieurs modes de paiement";
+      btnMixte.classList.toggle("choisie", !!t);
+      btnMixte.disabled = select.disabled;
+    }
+    btnMixte.addEventListener("click", ev => {
+      ev.stopPropagation(); if (select.disabled) return;
+      const d = detailMixte(ligne) || {};
+      MODES_MIXTE.forEach(([k]) => { champsM[k].value = d[k] ? String(d[k]).replace(".", ",") : ""; });
+      cadre.style.display = cadre.style.display === "none" ? "" : "none";
+      if (cadre.style.display === "") try { champsM.cash.focus(); } catch (_) {}
+    });
+    okM.addEventListener("click", async ev => {
+      ev.stopPropagation();
+      const v = {}; let n = 0, somme = 0;
+      MODES_MIXTE.forEach(([k]) => { const x = frNum(String(champsM[k].value).replace(",", ".")); if (x !== null && x > 0) { v[k] = Math.round(x * 100) / 100; n++; somme += v[k]; } });
+      somme = Math.round(somme * 100) / 100;
+      if (n === 0) { cadre.style.display = "none"; return; }
+      let maj;
+      if (n === 1) {   // un seul mode = comportement actuel (montant = total)
+        const k = Object.keys(v)[0];
+        maj = { mode_paiement: k, sommes_texte: estTexteMixteMachine(ligne.sommes_texte) ? null : ligne.sommes_texte };
+        if (frNum(ligne.sommes_percues) === null) maj.sommes_percues = somme;
+      } else {
+        maj = { mode_paiement: "mixte", sommes_texte: Object.keys(v).map(k => k + ":" + v[k]).join(";") };
+        if (frNum(ligne.sommes_percues) === null) maj.sommes_percues = somme;   // recette = total
+      }
+      const { error } = await TWHL.ecrire({ table: "lignes_feuille_route", op: "update", match: { id: ligne.id }, payload: maj, label: "Paiement en plusieurs modes" });
+      if (error) { alert("⚠️ Non enregistré — réessaie."); return; }
+      Object.assign(ligne, maj);
+      if (![...select.options].some(o => o.value === ligne.mode_paiement)) { const o = document.createElement("option"); o.value = ligne.mode_paiement; o.textContent = ligne.mode_paiement; select.appendChild(o); }
+      select.value = ligne.mode_paiement;
+      if (maj.sommes_percues != null && inputsParChamp["sommes_percues"]) inputsParChamp["sommes_percues"].value = String(maj.sommes_percues);
+      cadre.style.display = "none";
+      rafraichirPuces(); appliquerVisibilitePaiement(); planifierCaisse();
+      const tot = frNum(ligne.sommes_percues);
+      if (n > 1 && tot !== null && Math.abs(tot - somme) > 0.009) {
+        signalerProbleme(btnMixte, MODES_MIXTE.filter(([k]) => v[k]).map(([k, nom]) => nom.toLowerCase().split(" ")[0] + " " + String(v[k]).replace(".", ",")).join(" + ") + " = " + String(somme).replace(".", ",") + " €, mais le total est " + String(tot).replace(".", ",") + " €", "tape les montants exacts reçus.");
+      }
+    });
+    zone.insertAdjacentElement("afterend", btnMixte);
+    btnMixte.insertAdjacentElement("afterend", cadre);
+    rendreMixte(); pucesARafraichir.push(rendreMixte);
   })();
 
   // ---- Type de course et motif du forfait : GRILLES de boutons (même technique que le paiement) ----
@@ -7894,7 +7986,7 @@ function celluleSommesImpression(l, fmt) {
   const estUber = l.mode_paiement === "uber" || l.type_course === "uber";
   const n = (l.sommes_percues === null || l.sommes_percues === undefined || l.sommes_percues === "") ? null : Number(l.sommes_percues);
   const libFacture = esc(texteFacture(l.numero_dossier));
-  const libMode = { cash: "CASH", carte: "CARTE", qr: "QR / VIREMENT", cheque_social: "CHÈQUE", uber_cash: "UBER CASH", bolt: "BOLT", bolt_cash: "BOLT CASH", facture: libFacture, annulee: "ANNULÉE" }[l.mode_paiement]
+  const libMode = { cash: "CASH", carte: "CARTE", qr: "QR / VIREMENT", cheque_social: "CHÈQUE", uber_cash: "UBER CASH", bolt: "BOLT", bolt_cash: "BOLT CASH", facture: libFacture, annulee: "ANNULÉE", mixte: "MIXTE" }[l.mode_paiement]
     || (l.mode_paiement && l.mode_paiement !== "uber" ? esc(l.mode_paiement).toUpperCase() : null);
   const petit = (t, rouge) => `<br><span style="font-size:8px; font-weight:bold;${rouge ? " color:#b3141b;" : " letter-spacing:.5px;"}">${t}</span>`;
   const recu = (l.recu_demande && l.mode_paiement !== "facture") ? petit("(reçu)") : "";
@@ -7915,7 +8007,8 @@ function celluleSommesImpression(l, fmt) {
   }
   if (compte) {
     const montant = Number.isInteger(n) ? String(n) : n.toFixed(2);
-    return `<b style="font-size:10pt;">${montant}</b>` + (l.sommes_texte ? petit(esc(l.sommes_texte)) : "") + (libMode ? petit(libMode) : "") + recu;
+    const stImp = l.mode_paiement === "mixte" ? texteMixte(l) : (estTexteMixteMachine(l.sommes_texte) ? "" : l.sommes_texte);
+    return `<b style="font-size:10pt;">${montant}</b>` + (stImp ? petit(esc(stImp)) : "") + (libMode ? petit(libMode) : "") + recu;
   }
   // ❌ Annulée sans montant : texte d'annulation (jamais vide ni rouge)
   if (l.mode_paiement === "annulee" && !(n !== null && !isNaN(n) && n > 0)) return `<span style="font-weight:bold; font-size:8px;">${esc(texteAnnuleeParDefaut(l))}</span>`;
@@ -8399,6 +8492,7 @@ document.getElementById("btn-imprimer-fr").addEventListener("click", async () =>
       <table class="totaux-pourboires">
         <tr><td>Recette (somme des sommes perçues) : <b>${esc(formatEuro(recetteDesLignes(lignesF)))}</b></td>
             <td>Total pourboires (hors recette) : <b>${esc(formatEuro(totalPbF))}</b></td></tr>
+        ${(() => { const tm = totauxParMode(lignesF); return `<tr><td>Total cash à remettre : <b>${esc(formatEuro(tm.cash))}</b></td><td>Total carte : <b>${esc(formatEuro(tm.carte))}</b>${tm.qr > 0 ? " · QR : <b>" + esc(formatEuro(tm.qr)) + "</b>" : ""}</td></tr>`; })()}
         <tr><td></td><td>Uber reçu en cash (hors recette) : <b>${esc(formatEuro(Math.round((lignesF || []).reduce((t, l) => t + ((l && l.mode_paiement === "uber_cash" && !estPriveOuGarage(l.type_course)) ? (montantUberCash(l) || 0) : 0), 0) * 100) / 100))}</b></td></tr>
         <tr><td></td><td>Bolt reçu en cash (hors recette) : <b>${esc(formatEuro(Math.round((lignesF || []).reduce((t, l) => t + ((l && l.mode_paiement === "bolt_cash" && !estPriveOuGarage(l.type_course)) ? (montantUberCash(l) || 0) : 0), 0) * 100) / 100))}</b></td></tr>
         ${(() => { const v = totauxVueGlobale(lignesF); return `<tr><td>Uber (en ligne + cash) : <b>${esc(formatEuro(v.uber))}</b> — hors recette${v.nbBolt ? "<br>Bolt (en ligne + cash) : <b>" + esc(formatEuro(v.bolt)) + "</b> — hors recette" : ""}</td>
