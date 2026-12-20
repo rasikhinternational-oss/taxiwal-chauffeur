@@ -587,6 +587,22 @@ function compteurCompletDoux(base, v, depuisFin) {
   if (depuisFin && c > b + 50) c -= 1000;
   return c;
 }
+// v129 : index complet de la DERNIÈRE valeur d'une suite d'index à 3 chiffres, à partir du compteur de début
+// (+1000 à chaque fois que l'index redescend : 999 → 3 ⇒ 110003). null si impossible.
+function indexCompletSuite(debut, suite) {
+  try {
+    const b = frNum(debut); if (b === null || !suite || !suite.length) return null;
+    let prec = b;
+    for (const s0 of suite) {
+      const v = frNum(s0); if (v === null || v < 0) continue;
+      if (v >= 1000) { prec = v; continue; }
+      let c = Math.floor(prec / 1000) * 1000 + v;
+      if (c < prec - 1) c += 1000;   // passage du millier (≤ 1 km de recul toléré)
+      prec = c;
+    }
+    return prec;
+  } catch (e) { console.warn("indexCompletSuite", e); return null; }
+}
 function texteIndexDoux(v) {
   const n = frNum(v);
   if (n === null) return "";
@@ -3503,7 +3519,7 @@ function majAvertCompteursKm() {
   const dernier = idx.length ? idx[idx.length - 1] : null;
   let rF = false, derComplet = null;
   if (fin !== null && dernier !== null) {
-    derComplet = debut !== null ? compteurCompletDoux(debut, dernier, false) : compteurCompletDoux(fin, dernier, true);
+    derComplet = debut !== null ? (indexCompletSuite(debut, idx) ?? compteurCompletDoux(debut, dernier, false)) : compteurCompletDoux(fin, dernier, true);
     if (derComplet !== null) rF = fin < derComplet - 0.5 || fin > derComplet + 150;
   }
   if (rF) avertCompteursKm.f.montrer("dernière course : " + texteIndexDoux(derComplet), "f=" + fin + "/" + derComplet,
@@ -5161,6 +5177,13 @@ async function controleCompteurMatin__v126(idHtml, valeur) {
   const v = frNum(valeur); if (v === null) return false;
   const prec = await chargerFeuillePrecedenteVoiture(); if (!prec) return false;
   const pf = frNum(prec[c[1]]); if (pf === null || pf === v) return false;
+  // v129 : compteur voiture / Dist. totale plus grand que la fin précédente = km roulés entre les deux services → info seulement
+  if ((idHtml === "km-debut" || idHtml === "kmtotaux-debut") && v > pf) {
+    try { afficherToast("ℹ️ " + texteIndexDoux(Math.round((v - pf) * 10) / 10) + " km roulés entre les deux services (fin précédente " + texteIndexDoux(pf) + ", début " + texteIndexDoux(v) + ")."); } catch (_) {}
+    return false;
+  }
+  // Compteurs du ticket : déjà vérifiés par la fenêtre existante (« Sur la feuille précédente… ») → pas de 2e alerte
+  if (idHtml !== "km-debut" && idHtml !== "kmtotaux-debut") return false;
   signalerProbleme(document.getElementById(idHtml).closest("div"), `${c[2]} — début (${v}) différent de la fin de la feuille précédente de cette voiture (${pf}, le ${String(prec.date_service).split("-").reverse().join("/")})`,
     v < pf ? "lis le compteur et tape le bon chiffre (il ne peut pas être plus petit que la veille)." : "vérifie le compteur ; si la voiture a roulé sans feuille, préviens la centrale.");
   return true;
