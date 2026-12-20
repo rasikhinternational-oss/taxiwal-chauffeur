@@ -501,15 +501,31 @@ function frNum(v) {
 }
 function frIdx(v) { return (typeof formatIndex === "function") ? formatIndex(v) : String(v ?? ""); }
 // v120 : « après minuit » seulement si le service commence le soir (≥ 18:00) ET la course est avant 10:00 ; sinon heure simple
+// v126 : protections — une erreur dans un contrôle ne bloque jamais et ne casse pas l'écran (console.warn)
+function apresMinuit(...a) { try { return apresMinuit__v126(...a); } catch (e) { console.warn("apresMinuit", e); return false; } }
+function apresMinuitNuit(...a) { try { return apresMinuitNuit__v126(...a); } catch (e) { console.warn("apresMinuitNuit", e); return false; } }
+function problemesStricts(...a) { try { return problemesStricts__v126(...a); } catch (e) { console.warn("problemesStricts", e); return []; } }
+function premiereCourseAvantDebut(...a) { try { return premiereCourseAvantDebut__v126(...a); } catch (e) { console.warn("premiereCourseAvantDebut", e); return null; } }
+function bloquerDebutApresCourse(...a) { try { return bloquerDebutApresCourse__v126(...a); } catch (e) { console.warn("bloquerDebutApresCourse", e); return false; } }
+function controleDebutHeureReelle(...a) { try { return controleDebutHeureReelle__v126(...a); } catch (e) { console.warn("controleDebutHeureReelle", e); return false; } }
+function controleFinApresCourses(...a) { try { return controleFinApresCourses__v126(...a); } catch (e) { console.warn("controleFinApresCourses", e); return false; } }
+function controleCompteursFin(...a) { try { return controleCompteursFin__v126(...a); } catch (e) { console.warn("controleCompteursFin", e); return false; } }
+function derniereHeureDebarquement(...a) { try { return derniereHeureDebarquement__v126(...a); } catch (e) { console.warn("derniereHeureDebarquement", e); return ({ best: null, txt: null, d: null }); } }
+function dateDeHeure(...a) { try { return dateDeHeure__v126(...a); } catch (e) { console.warn("dateDeHeure", e); return null; } }
+async function bloquerDistance(...a) { try { return await bloquerDistance__v126(...a); } catch (e) { console.warn("bloquerDistance", e); return false; } }
+async function problemeDistance(...a) { try { return await problemeDistance__v126(...a); } catch (e) { console.warn("problemeDistance", e); return null; } }
+async function controleCompteurMatin(...a) { try { return await controleCompteurMatin__v126(...a); } catch (e) { console.warn("controleCompteurMatin", e); return false; } }
+async function estimerIndex(...a) { try { return await estimerIndex__v126(...a); } catch (e) { console.warn("estimerIndex", e); return undefined; } }
+async function kmMinimumSegment(...a) { try { return await kmMinimumSegment__v126(...a); } catch (e) { console.warn("kmMinimumSegment", e); return null; } }
 // v126 (changement 28) : heure « depuis le début du service » — après minuit si m < début − 60 min, ou si le début est
 // l'après-midi/soir (≥ 12:00) et m avant midi ; jamais plus de 16 h de service (sinon c'est vraiment « avant »)
-function apresMinuit(m, debut) {
+function apresMinuit__v126(m, debut) {
   if (debut === null || debut === undefined || m === null || m === undefined) return false;
   if (!(m < debut - 60 || (debut >= 12 * 60 && m < 12 * 60))) return false;
   return (m + 1440 - debut) <= 16 * 60;
 }
 // Règle étroite (service de nuit seulement : début ≥ 16:00, course avant 08:00) — sert à repérer une heure de début fausse
-function apresMinuitNuit(m, debut) { return debut !== null && debut !== undefined && m !== null && debut >= 16 * 60 && m < 8 * 60; }
+function apresMinuitNuit__v126(m, debut) { return debut !== null && debut !== undefined && m !== null && debut >= 16 * 60 && m < 8 * 60; }
 function frCleLigne(l, feuille) {
   // Course faite sans heure d'embarquement : classée à son heure de débarquement (même règle que la base)
   const m = frMinutes(l.embarquement_heure) ?? frMinutes(l.debarquement_heure);
@@ -1207,7 +1223,7 @@ function alerteProbleme(ligne, pb, el) {
 const CORRIGER_INDEX = "lis le compteur (index) et tape le bon chiffre.";
 const CORRIGER_HEURE = "touche la case heure et mets la bonne heure.";
 // Problèmes d'index / heures / adresse d'une course (réutilise problemesLigne) → [{champ, probleme, correction}]
-function problemesStricts(ligne) {
+function problemesStricts__v126(ligne) {
   const out = [];
   const t = trierLignesChrono(lignesActuelles || [], feuilleActuelle);
   const idx = t.findIndex(x => x.id === ligne.id);
@@ -1272,7 +1288,7 @@ async function coordsLieu(ligne, pref) {
   try { const c = await Promise.race([TWGeo.coords(t), new Promise(ok => setTimeout(() => ok(null), 6000))]); return c && c.lat != null ? { lat: +c.lat, lon: +c.lon } : null; } catch (e) { return null; }
 }
 // v122 (précision patron) : km minimum = trace GPS du téléphone (trajets_gps), sinon distance entre adresses × 1,2
-function dateDeHeure(h) {
+function dateDeHeure__v126(h) {
   const f = feuilleActuelle || {}, m = frMinutes(h); if (m === null || !f.date_service) return null;
   const d = new Date(f.date_service + "T00:00:00"); d.setMinutes(m);
   const debut = frMinutes(f.heure_debut); if (apresMinuit(m, debut)) d.setDate(d.getDate() + 1);
@@ -1294,7 +1310,7 @@ async function kmTraceGps(du, au) {
   } catch (e) { return null; }
 }
 // Segment « approche » (dernière dépose → prise en charge) ou « course » (embarquement → débarquement)
-async function kmMinimumSegment(prec, l, segment) {
+async function kmMinimumSegment__v126(prec, l, segment) {
   const a = segment === "approche" ? [prec, "debarquement"] : [l, "embarquement"], b = segment === "approche" ? [l, "embarquement"] : [l, "debarquement"];
   const du = segment === "approche" ? (prec.depose_auto_at ? new Date(prec.depose_auto_at) : dateDeHeure(prec.debarquement_heure)) : dateDeHeure(l.embarquement_heure);
   const au = segment === "approche" ? (dateDeHeure(l.embarquement_heure) || new Date()) : (dateDeHeure(l.debarquement_heure) || new Date());
@@ -1312,7 +1328,7 @@ function precedenteDepose(ligne) {
 }
 function ajouterIndex(i, km) { const x = frNum(i); if (x === null) return null; const r = x + Math.round(km); return x < 1000 ? r % 1000 : r; }
 // Renvoie { pb } (incohérent), { attente: true } (pas de coordonnées hors ligne) ou null (OK)
-async function problemeDistance(ligne) {
+async function problemeDistance__v126(ligne) {
   const l = (lignesActuelles || []).find(x => x.id === ligne.id) || ligne;
   const prec = precedenteDepose(l);
   let attente = false;
@@ -1331,7 +1347,7 @@ async function problemeDistance(ligne) {
   return attente ? { attente: true } : null;
 }
 // Index estimé affiché dans la case vide (« ≈ 982 estimé, vérifie le compteur ») dès que l'adresse est connue
-async function estimerIndex(ligne, carte) {
+async function estimerIndex__v126(ligne, carte) {
   const l = (lignesActuelles || []).find(x => x.id === ligne.id) || ligne;
   if (!carte || l.cloturee) return;
   const poser = (champ, val) => {
@@ -1381,7 +1397,7 @@ function confirmerIndexResponsabilite(message) {
 // Texte ⚑ réservé à l'admin : retiré à l'impression
 function noteSansAdmin(n) { return String(n || "").replace(/\s*\[⚑[^\]]*\]/g, "").trim(); }
 // Bloque (bip + vibration + rouge + message « ⛔ Impossible : … ») ; renvoie true si bloqué
-async function bloquerDistance(ligne, el, signature) {
+async function bloquerDistance__v126(ligne, el, signature) {
   const r = await problemeDistance(ligne);
   if (r && r.pb) {
     el = el || document.querySelector(`.ligne-course[data-ligne-id="${ligne.id}"]`);
@@ -5086,13 +5102,13 @@ function remplirEntete() {
 });
 
 // v120 : l'heure de début de service ne peut pas être après la 1re course (sauf service de nuit : début ≥ 18:00, course avant 10:00)
-function premiereCourseAvantDebut(hDebut) {
+function premiereCourseAvantDebut__v126(hDebut) {
   const d = frMinutes(hDebut); if (d === null) return null;
   let min = null, txt = null;
   (lignesActuelles || []).forEach(l => { if (estLigneRelais(l)) return; const m = frMinutes(l.embarquement_heure); if (m === null || apresMinuitNuit(m, d)) return; if (min === null || m < min) { min = m; txt = String(l.embarquement_heure).slice(0, 5); } });
   return (min !== null && min < d) ? txt : null;
 }
-function bloquerDebutApresCourse(hDebut) {
+function bloquerDebutApresCourse__v126(hDebut) {
   const t = premiereCourseAvantDebut(hDebut); if (!t) return false;
   sonAlerte();
   alert("⛔ L'heure de début de service (" + String(normaliserHeure(hDebut) || hDebut).slice(0, 5) + ") est après ta 1re course (" + t + "). Corrige l'heure de début.");
@@ -5101,7 +5117,7 @@ function bloquerDebutApresCourse(hDebut) {
 }
 function feuilleDuJour() { const f = feuilleActuelle; if (!f || !f.date_service) return false; const d = new Date(); return f.date_service === d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0"); }
 // v121 : heure de début = heure réelle ; modifiable seulement en arrière de 15 min max (feuille du jour)
-function controleDebutHeureReelle(v) {
+function controleDebutHeureReelle__v126(v) {
   if (!feuilleDuJour()) return false;
   const m = frMinutes(normaliserHeure(v) || v); if (m === null) return false;
   const now = new Date(), n = now.getHours() * 60 + now.getMinutes();
@@ -5110,13 +5126,13 @@ function controleDebutHeureReelle(v) {
   signalerProbleme(document.getElementById("heure-debut").closest("div"), ecart < 0 ? `L'heure de début (${String(v).slice(0, 5)}) est dans le futur` : `L'heure de début (${String(v).slice(0, 5)}) est plus de 15 min avant maintenant (${heureMaintenantTexte()})`, "mets l'heure réelle où tu commences (touche « 🕐 Maintenant ») ; tu peux reculer de 15 min au maximum.");
   return true;
 }
-function derniereHeureDebarquement() {
+function derniereHeureDebarquement__v126() {
   const d = frMinutes(feuilleActuelle && feuilleActuelle.heure_debut); let best = null, txt = null;
   (lignesActuelles || []).forEach(l => { if (estLigneRelais(l)) return; const m = frMinutes(l.debarquement_heure); if (m === null) return; const a = m + (apresMinuit(m, d) ? 1440 : 0); if (best === null || a > best) { best = a; txt = String(l.debarquement_heure).slice(0, 5); } });
   return { best, txt, d };
 }
 // v121 : heure de fin jamais avant le débarquement de la dernière course
-function controleFinApresCourses(v) {
+function controleFinApresCourses__v126(v) {
   const m = frMinutes(normaliserHeure(v) || v); if (m === null) return false;
   const { best, txt, d } = derniereHeureDebarquement(); if (best === null) return false;
   const a = m + ((apresMinuit(m, d) || (d !== null && m < d)) ? 1440 : 0);
@@ -5140,7 +5156,7 @@ async function chargerFeuillePrecedenteVoiture() {
     return feuillePrecedenteVoiture.f;
   } catch (e) { return null; }
 }
-async function controleCompteurMatin(idHtml, valeur) {
+async function controleCompteurMatin__v126(idHtml, valeur) {
   const c = COMPTEURS_DEBUT_FIN[idHtml]; if (!c) return false;
   const v = frNum(valeur); if (v === null) return false;
   const prec = await chargerFeuillePrecedenteVoiture(); if (!prec) return false;
@@ -5152,7 +5168,7 @@ async function controleCompteurMatin(idHtml, valeur) {
 Object.keys(COMPTEURS_DEBUT_FIN).forEach(id => { const el = document.getElementById(id); if (el) el.addEventListener("change", e => { controleCompteurMatin(id, e.target.value); }); });
 // v121 : compteurs de fin ≥ compteurs de début (au moment de la saisie et de la signature)
 const PAIRES_DEBUT_FIN = [["km-debut", "km-fin", "compteur voiture"], ["taxi-debut", "taxi-fin", "Rec. globale (ticket)"], ["prise-debut", "prise-fin", "Courses (ticket)"], ["kmtotaux-debut", "kmtotaux-fin", "Dist. totale (ticket)"], ["kmcharge-debut", "kmcharge-fin", "Dist. charge (ticket)"], ["chutes-debut", "chutes-fin", "Nbre chutes (ticket)"]];
-function controleCompteursFin(seulement) {
+function controleCompteursFin__v126(seulement) {
   const f = feuilleActuelle || {};
   for (const [a, b, nom] of PAIRES_DEBUT_FIN) {
     if (seulement && seulement !== b) continue;
@@ -9772,20 +9788,37 @@ body > header, main, #app, .conteneur, .page{ max-width:none !important; padding
   // Ordre : en-tête = toutes les cases « Début » de haut en bas, puis toutes les « Fin » ; carte course = ordre de la carte
   function liste(el) {
     const carte = el.closest(".ligne-course");
-    if (carte) return [...carte.querySelectorAll("input")].filter(estChiffre);
+    // v128 : dans la carte, TOUS les champs dans l'ordre de l'écran (chiffres, adresses, heures…)
+    if (carte) return [...carte.querySelectorAll("input[data-champ], textarea[data-champ]")].filter(x => { try { return !x.disabled && !x.readOnly && x.offsetParent !== null && !["checkbox", "radio", "hidden"].includes(x.type); } catch (e) { return false; } });
     const tous = [...document.querySelectorAll("input")].filter(x => estChiffre(x) && !x.closest(".ligne-course") && !x.closest("[id^=fenetre]"));
     return tous.filter(x => /-debut$/.test(x.id)).concat(tous.filter(x => /-fin$/.test(x.id)), tous.filter(x => !/-(debut|fin)$/.test(x.id)));
   }
   function suivante(el) {
     const l = liste(el), i = l.indexOf(el); if (i < 0) return null;
-    return l.slice(i + 1).find(x => String(x.value).trim() === "") || null;
+    return l[i + 1] || null;   // v128 bis : case IMMÉDIATEMENT suivante, une par une, jamais de saut
   }
   function aller(el) {
-    const n = suivante(el);
+    let n = null; try { n = suivante(el); } catch (e) { console.warn("suivante", e); }
     try { el.dispatchEvent(new Event("change", { bubbles: true })); } catch (_) {}
-    if (n) { setTimeout(() => { try { n.focus({ preventScroll: true }); n.scrollIntoView({ block: "center", behavior: "smooth" }); } catch (_) {} }, 60); }
+    if (n) { setTimeout(() => { try {
+      // v128 : champ adresse avec « 📍 Ma position » à côté → on fait seulement défiler (le chauffeur choisit : taper ou Ma position)
+      const w = n.closest("[data-wrap-champ]") || n.parentElement;
+      const avecPosition = !!(w && w.querySelector(".btn-position"));
+      if (avecPosition) { el.blur(); w.scrollIntoView({ block: "center", behavior: "smooth" }); return; }
+      n.focus({ preventScroll: true }); n.scrollIntoView({ block: "center", behavior: "smooth" });
+    } catch (e) { console.warn("suivant", e); } }, 60); }
     else el.blur();   // dernière case : ferme le clavier
   }
+  // v128 bis : adresse remplie par « Ma position » ou une suggestion (événement envoyé par l'app) → case suivante (Heure)
+  document.addEventListener("change", e => {
+    try {
+      const el = e.target; if (e.isTrusted || !el || !el.dataset || !/_lieu$/.test(el.dataset.champ || "") || !el.closest(".ligne-course")) return;
+      if (!String(el.value || "").trim() || el._v128Avance === el.value) return;
+      el._v128Avance = el.value;
+      const l = liste(el), n = l[l.indexOf(el) + 1];
+      if (n) setTimeout(() => { try { n.scrollIntoView({ block: "center", behavior: "smooth" }); n.focus({ preventScroll: true }); } catch (_) {} }, 400);
+    } catch (err) { console.warn("avance adresse", err); }
+  });
   document.addEventListener("keydown", e => {
     if (e.key !== "Enter" || !estChiffre(e.target) || e.isComposing) return;
     const el = e.target; setTimeout(() => { if (document.activeElement === el || document.activeElement === document.body) aller(el); }, 30);
