@@ -1021,6 +1021,9 @@ function feuilleSansTaximetre(f) {
   } catch (e) {}
   return plaqueSansTaximetre(p);
 }
+// v131 : « 🚗 Trajet privé » simple (pas une course) : type_course 'prive' + note « 🚗 Trajet privé : motif »
+function estTrajetPrive(l) { try { return !!l && l.type_course === "prive" && /^🚗 Trajet privé/.test(String(l.note_chauffeur || "")); } catch (e) { return false; } }
+function motifTrajetPrive(l) { const m = String((l && l.note_chauffeur) || "").match(/^🚗 Trajet privé\s*:\s*([^\[]*)/); return m ? m[1].trim() : ""; }
 function etatCompletude(l, triees, feuille) {
   const manque = [], champs = new Set(), paires = [];
   const enLigneTout = !!(paiementEnLigneLigne(l) || {}).tout;
@@ -1030,11 +1033,11 @@ function etatCompletude(l, triees, feuille) {
   const rempli = v => v !== null && v !== undefined && String(v).trim() !== "";
   exiger(frNum(l.index_depart) !== null, "index_depart", "index de départ");
   exiger(frNum(l.embarquement_index) !== null, "embarquement_index", "index d'embarquement");
-  exiger(rempli(l.embarquement_lieu), "embarquement_lieu", "lieu d'embarquement");
+  if (!estTrajetPrive(l)) exiger(rempli(l.embarquement_lieu), "embarquement_lieu", "lieu d'embarquement");
   exiger(!!l.embarquement_heure, "embarquement_heure", "heure d'embarquement");
   if (!annulee) {
     exiger(frNum(l.debarquement_index) !== null, "debarquement_index", "index de débarquement");
-    exiger(rempli(l.debarquement_lieu), "debarquement_lieu", "lieu de débarquement");
+    if (!estTrajetPrive(l)) exiger(rempli(l.debarquement_lieu), "debarquement_lieu", "lieu de débarquement");
     exiger(!!l.debarquement_heure, "debarquement_heure", "heure de débarquement");
   }
   const choixAnn = choixAnnulation(l);
@@ -1101,6 +1104,10 @@ function resumeLigneFermee(l, numero) {
   else if (l.sommes_texte) argent = "✏️ " + l.sommes_texte;
   else if (mode) argent = mode;
   else argent = "—";
+  if (estTrajetPrive(l)) {
+    const km = kmIndex(l.embarquement_index ?? l.index_depart, l.debarquement_index);
+    return { ligne1: `🚗 Trajet privé · ${frHHMM(l.embarquement_heure)} → ${frHHMM(l.debarquement_heure)}${km !== null ? " · " + Math.round(km) + " km" : ""}${motifTrajetPrive(l) ? " · " + motifTrajetPrive(l) : ""}`, ligne2: "Pas une course — hors recette et caisse" };
+  }
   return {
     ligne1: `N° ${numero} · ${frHHMM(l.embarquement_heure)} → ${frHHMM(l.debarquement_heure)} · ${argent}${Number(l.pourboire) > 0 ? " · +" + formatEuro(Number(l.pourboire)) + " pourboire" : ""}${l.conducteur ? " · 🔁 conduit par " + libConducteur(l.conducteur) : ""}${l.recu_demande && l.mode_paiement !== "facture" ? " · 🧾 reçu demandé" : ""}`,
     ligne2: `${LIBELLES_TYPES_COURSE[l.type_course] ? LIBELLES_TYPES_COURSE[l.type_course] + " · " : ""}${lieuCourt(l.embarquement_lieu)} → ${lieuCourt(l.debarquement_lieu)}`
@@ -1263,6 +1270,7 @@ function problemesStricts__v126(ligne) {
     if (d !== null && m < d) out.push({ champ: c, probleme: `L'heure ${nom} (${frHHMM(l[c])}) est avant le début du service (${frHHMM(f.heure_debut)})`, correction: CORRIGER_HEURE + " Si le début de service est faux, corrige l'heure de début." });
     else if (finA !== null && m > finA) out.push({ champ: c, probleme: `L'heure ${nom} (${frHHMM(l[c])}) est après la fin du service (${frHHMM(f.heure_fin)})`, correction: CORRIGER_HEURE });
   });
+  if (estTrajetPrive(l)) return out;   // v131 : trajet privé → pas d'adresse, pas de contrôle km estimé (l'index qui recule reste contrôlé ci-dessus)
   // adresse « 📍 GPS … » refusée si le réseau est là (hors ligne : acceptée, complétée au retour du réseau)
   if (navigator.onLine !== false) [["embarquement_lieu", "départ"], ["debarquement_lieu", "arrivée"]].forEach(([c, nom]) => {
     if (/^📍 GPS /.test(String(l[c] || ""))) out.push({ champ: c, probleme: `Le lieu de ${nom} n'est pas une vraie adresse (position GPS seulement)`, correction: "touche de nouveau « 📍 Ma position » ou tape l'adresse (rue, numéro, ville)." });
@@ -1345,6 +1353,7 @@ function precedenteDepose(ligne) {
 function ajouterIndex(i, km) { const x = frNum(i); if (x === null) return null; const r = x + Math.round(km); return x < 1000 ? r % 1000 : r; }
 // Renvoie { pb } (incohérent), { attente: true } (pas de coordonnées hors ligne) ou null (OK)
 async function problemeDistance__v126(ligne) {
+  if (estTrajetPrive((lignesActuelles || []).find(x => x.id === ligne.id) || ligne)) return null;   // v131
   const l = (lignesActuelles || []).find(x => x.id === ligne.id) || ligne;
   const prec = precedenteDepose(l);
   let attente = false;
@@ -8039,6 +8048,7 @@ function celluleSommesImpression(l, fmt) {
   const recu = (l.recu_demande && l.mode_paiement !== "facture") ? petit("(reçu)") : "";
   const compte = n !== null && !isNaN(n) && n > 0 && !estUber && !estBolt(l) && !estPriveOuGarage(l.type_course) && l.mode_paiement !== "uber_cash" && l.mode_paiement !== "facture";
   // ❌ Annulée sans frais / frais Uber : texte « Annulée – … » (jamais « Course Uber payée en ligne »)
+  if (estTrajetPrive(l)) return `<span style="font-weight:bold; font-size:8px;">Trajet privé${motifTrajetPrive(l) ? " (" + esc(motifTrajetPrive(l)) + ")" : ""}</span>`;
   const chAnnImp = choixAnnulation(l);
   if (chAnnImp === "rien" || chAnnImp === "uber") return `<span style="font-weight:bold; font-size:8px;">${esc(l.sommes_texte)}</span>`;
   // 🚕 Uber (app, cash ou ancienne « carte ») : mention AVANT tout test motif_sans_prix → jamais vide ni « — »
@@ -9874,6 +9884,79 @@ body > header, main, #app, .conteneur, .page{ max-width:none !important; padding
     const correct = ref.index ? (kmIndex(ref.v, v) !== null && kmIndex(ref.v, v) < 500) : (v >= ref.v);
     if (correct) aller(el);
   });
+})();
+</script>
+<script>
+// v131 (changement 32) : bouton « 🚗 Trajet privé » sous « + Ajouter une course » — ligne simple, pas une course
+(function () {
+  try {
+    const btnAj = document.getElementById("btn-ajouter-ligne"); if (!btnAj) return;
+    const b = document.createElement("button");
+    b.type = "button"; b.id = "btn-trajet-prive"; b.textContent = "🚗 Trajet privé";
+    b.style.cssText = "display:block;width:100%;margin:0 0 10px;padding:14px;border-radius:12px;border:2px solid #55605a;background:#fff;color:#222;font-weight:800;font-size:1.05rem;";
+    btnAj.insertAdjacentElement("afterend", b);
+    setInterval(() => { try { b.style.display = btnAj.style.display === "none" ? "none" : "block"; } catch (_) {} }, 1500);
+    const MOTIFS = ["Enfants", "Mission de traduction", "Personnel", "Garage", "Autre"];
+    function dernierIndex() {
+      try {
+        const t = trierLignesChrono((lignesActuelles || []).filter(l => !ligneVide(l)), feuilleActuelle);
+        for (let j = t.length - 1; j >= 0; j--) { const v = frNum(t[j].debarquement_index); if (v !== null) return v; }
+        return indexDebutFeuille(feuilleActuelle);
+      } catch (e) { return null; }
+    }
+    b.addEventListener("click", () => {
+      try {
+        if (!feuilleActuelle || feuilleActuelle.verrouillee) return;
+        const fond = document.createElement("div");
+        fond.style.cssText = "position:fixed;inset:0;z-index:100003;background:rgba(0,0,0,.5);display:flex;align-items:flex-end;justify-content:center;padding:8px;overflow:auto;";
+        const boite = document.createElement("div");
+        boite.style.cssText = "background:#fff;color:#111;width:100%;max-width:520px;border-radius:16px;padding:14px;font:18px/1.3 -apple-system,Arial,sans-serif;";
+        const di = dernierIndex();
+        const champ = (lab, type, val, maint) => `<label style="display:block;font-weight:700;font-size:17px;margin:8px 0 4px;">${lab}</label>
+          <div style="display:flex;gap:6px;"><input data-p="${type}" ${type.startsWith("h") ? 'placeholder="hh:mm" inputmode="numeric"' : 'inputmode="numeric"'} value="${val ?? ""}" style="flex:1;min-height:52px;font-size:20px;padding:6px 10px;border-radius:10px;border:1px solid #c7c7c5;">
+          ${maint ? `<button type="button" data-maint="${type}" style="min-height:52px;padding:0 12px;border-radius:10px;border:1px solid #1f8a4c;background:#eef8f1;font-weight:800;font-size:16px;">🕐 Maintenant</button>` : ""}</div>`;
+        boite.innerHTML = `<div style="font-weight:800;font-size:20px;margin-bottom:4px;">🚗 Trajet privé</div>
+          <div style="font-size:15px;color:#55605a;">Pas une course : pas de prix, pas de paiement, jamais dans la recette.</div>
+          ${champ("Heure début", "hd", heureMaintenantTexte(), true)}${champ("Heure fin", "hf", "", true)}
+          ${champ("Km début (dernier index connu)", "kd", di !== null ? (di < 1000 ? formatIndex(di) : di) : "", false)}${champ("Km fin", "kf", "", false)}
+          <label style="display:block;font-weight:700;font-size:17px;margin:10px 0 4px;">Motif</label>
+          <div data-motifs style="display:flex;flex-wrap:wrap;gap:6px;"></div>
+          <input data-p="autre" placeholder="Précise le motif" style="display:none;width:100%;margin-top:6px;min-height:52px;font-size:18px;padding:6px 10px;border-radius:10px;border:1px solid #c7c7c5;">
+          <button type="button" data-ok style="width:100%;margin-top:12px;min-height:54px;border:none;border-radius:12px;background:#1f8a4c;color:#fff;font-size:18px;font-weight:800;">✅ Enregistrer le trajet privé</button>
+          <button type="button" data-annuler style="width:100%;margin-top:8px;min-height:50px;border:1px solid #c7c7c5;border-radius:12px;background:#fff;font-size:17px;">Annuler</button>`;
+        let motif = "";
+        const zm = boite.querySelector("[data-motifs]"), autre = boite.querySelector('[data-p="autre"]');
+        MOTIFS.forEach(m => { const x = document.createElement("button"); x.type = "button"; x.className = "puce"; x.textContent = m; x.style.cssText = "min-height:48px;font-size:17px;";
+          x.addEventListener("click", () => { motif = m; zm.querySelectorAll("button").forEach(y => y.classList.toggle("choisie", y === x)); autre.style.display = m === "Autre" ? "" : "none"; });
+          zm.appendChild(x); });
+        boite.querySelectorAll("[data-maint]").forEach(x => x.addEventListener("click", () => { boite.querySelector(`[data-p="${x.dataset.maint}"]`).value = heureMaintenantTexte(); }));
+        boite.querySelector("[data-annuler]").addEventListener("click", () => fond.remove());
+        boite.querySelector("[data-ok]").addEventListener("click", async () => {
+          try {
+            const v = k => String(boite.querySelector(`[data-p="${k}"]`).value || "").trim();
+            const hd = normaliserHeure(v("hd")), hf = normaliserHeure(v("hf")), kd = frNum(v("kd")), kf = frNum(v("kf"));
+            const motifTxt = motif === "Autre" ? (v("autre") || "Autre") : motif;
+            const manque = !hd ? "Heure début" : !hf ? "Heure fin" : kd === null ? "Km début" : kf === null ? "Km fin" : !motifTxt ? "Motif" : null;
+            if (manque) { sonAlerte(); alert("⛔ Obligatoire : " + manque + "."); return; }
+            if (kmIndex(kd, kf) === null || ecartIndex(kd, kf) < 0) { sonAlerte(); alert("⛔ Problème : le km de fin (" + kf + ") est plus petit que le km de début (" + kd + ") — Pour corriger : lis le compteur et tape le bon chiffre."); return; }
+            const di2 = dernierIndex();
+            if (di2 !== null && ecartIndex(di2, kd) < -1) { sonAlerte(); alert("⛔ Problème : le km de début (" + kd + ") est plus petit que le dernier index connu (" + di2 + ") — Pour corriger : lis le compteur et tape le bon chiffre."); return; }
+            const n = (lignesActuelles || []).length ? Math.max(...lignesActuelles.map(l => l.n_ordre || 0)) + 1 : 1;
+            const ligne = { id: TWHL.uuid(), feuille_route_id: feuilleActuelle.id, n_ordre: n, type_course: "prive",
+              index_depart: kd, embarquement_index: kd, debarquement_index: kf, embarquement_heure: hd, debarquement_heure: hf,
+              motif_garage: motifTxt === "Garage" ? "autre" : null, note_chauffeur: "🚗 Trajet privé : " + motifTxt, cloturee: true };
+            const locale = Object.assign({ created_at: new Date().toISOString(), courses: null }, ligne);
+            const { data, error } = await TWHL.ecrire({ table: "lignes_feuille_route", op: "upsert", payload: ligne, select: "*", optimiste: locale, local: locale, label: "Trajet privé" });
+            if (error && !data) afficherToast("⚠️ Trajet privé gardé sur le téléphone, envoyé au retour du réseau.");
+            lignesActuelles.push(data || locale);
+            fond.remove(); afficherLignes(); try { planifierCaisse(); } catch (_) {}
+            afficherToast("✅ Trajet privé enregistré");
+          } catch (e) { console.warn("trajet privé", e); alert("⚠️ Erreur : réessaie."); }
+        });
+        fond.appendChild(boite); document.body.appendChild(fond);
+      } catch (e) { console.warn("trajet privé", e); }
+    });
+  } catch (e) { console.warn("bouton trajet privé", e); }
 })();
 </script>
 </body>
