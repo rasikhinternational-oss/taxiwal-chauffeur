@@ -348,12 +348,34 @@ function estRegionMonsBorinage(codePostal) {
   return (cp >= 7000 && cp <= 7050) || cp === 7080 || (cp >= 7300 && cp <= 7390);
 }
 async function geocoderAdresseTarif(adresse) {
-  const r = await fetch("https://photon.komoot.io/api/?lang=fr&limit=1&lat=50.43&lon=3.83&q=" + encodeURIComponent(adresse));
+  // v130 : limit=1 + tri « près de Mons » prenait le 1er résultat même s'il était dans une autre commune.
+  // On demande 8 résultats et on garde celui dont le CODE POSTAL (et sinon la ville) correspond à l'adresse tapée.
+  const r = await fetch("https://photon.komoot.io/api/?lang=fr&limit=8&lat=50.43&lon=3.83&q=" + encodeURIComponent(adresse));
   const d = await r.json();
-  const f = d.features && d.features[0];
-  if (!f) return null;
-  const cpTexte = (String(adresse).match(/\b(7\d{3})\b/) || [])[1];
-  return { lat: f.geometry.coordinates[1], lon: f.geometry.coordinates[0], cp: (f.properties && f.properties.postcode) || cpTexte || "" };
+  const feats = (d && d.features) || [];
+  if (!feats.length) return null;
+  const cpTexte = (String(adresse).match(/\b(\d{4})\b/) || [])[1];
+  const sansAcc = t => String(t || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+  const villeTexte = sansAcc((String(adresse).split(",").pop() || "").replace(/\d{4}/, "").trim());
+  let f = null, verif = "1er résultat";
+  try {
+    if (cpTexte) { f = feats.find(x => x.properties && String(x.properties.postcode || "") === cpTexte); if (f) verif = "code postal " + cpTexte; }
+    if (!f && villeTexte) { f = feats.find(x => { const p = x.properties || {}; return [p.city, p.town, p.village, p.locality, p.district].some(v => v && sansAcc(v) === villeTexte); }); if (f) verif = "commune « " + villeTexte + " »"; }
+  } catch (e) { console.warn("geocoderAdresseTarif", e); }
+  f = f || feats[0];
+  return { lat: f.geometry.coordinates[1], lon: f.geometry.coordinates[0], cp: (f.properties && f.properties.postcode) || cpTexte || "", verif,
+           lieu: [f.properties && f.properties.street, f.properties && (f.properties.city || f.properties.town || f.properties.village)].filter(Boolean).join(", ") };
+}
+// v130 : un tronçon calculé SÉPARÉMENT : route OSRM, sinon vol d'oiseau × 1,3 ; dit quel calcul a servi
+async function distanceTroncon(a, b) {
+  try { const r = await distanceRouteKm(a, b); if (r && r.km != null) return Object.assign({ methode: "route (OSRM)" }, r); } catch (e) { console.warn("OSRM", e); }
+  try {
+    const R = 6371, rad = x => x * Math.PI / 180;
+    const dLat = rad(b[0] - a[0]), dLon = rad(b[1] - a[1]);
+    const h = Math.sin(dLat / 2) ** 2 + Math.cos(rad(a[0])) * Math.cos(rad(b[0])) * Math.sin(dLon / 2) ** 2;
+    const km = 2 * R * Math.asin(Math.sqrt(h)) * 1.3;
+    return { km, min: km / 50 * 60, ligne: [a, b], methode: "vol d'oiseau × 1,3 (route indisponible)" };
+  } catch (e) { return null; }
 }
 async function distanceRouteKm(a, b) {
   const r = await fetch(`https://router.project-osrm.org/route/v1/driving/${a[1]},${a[0]};${b[1]},${b[0]}?overview=full&geometries=geojson`);
@@ -388,32 +410,52 @@ window.__twAppliquerSupplementAdmin = appliquerSupplementVehicule;
 
 // Renvoie { prix, kmTrajet, kmApproche, minutes, allerRetour, nuit, detail, ligne, depart, arrivee } ou null
 // base : "mons" | "saintghislain" | "aucune" | "auto" (auto = gare de Mons si départ en Mons-Borinage)
+// v130 (31 bis) : arrivée à ≤ ce nombre de km (vol d'oiseau) du point de départ du taxi → tarif aller-retour
+const SEUIL_RETOUR_BASE_KM = 3;
 async function calculerPrixConseille(depart, arrivee, dateHeure, allerRetour, base) {
   base = base || "auto";
   const [a, b] = await Promise.all([geocoderAdresseTarif(depart), geocoderAdresseTarif(arrivee)]);
   if (!a || !b) return null;
-  const trajet = await distanceRouteKm([a.lat, a.lon], [b.lat, b.lon]);
+  const trajet = await distanceTroncon([a.lat, a.lon], [b.lat, b.lon]);
   if (!trajet) return null;
+  let methodeApproche = "";
   let kmApproche = 0;
   const baseChoisie = base === "auto" ? (estRegionMonsBorinage(a.cp) ? "mons" : "aucune") : base;
   if (BASES_TAXIWAL[baseChoisie]) {
-    const approche = await distanceRouteKm(BASES_TAXIWAL[baseChoisie].pos, [a.lat, a.lon]);
+    const approche = await distanceTroncon(BASES_TAXIWAL[baseChoisie].pos, [a.lat, a.lon]);
     kmApproche = approche ? approche.km : 0;
+    methodeApproche = approche ? approche.methode : "";
     if (kmApproche < 0.5) kmApproche = 0;   // client à la gare de Mons
   }
   const d = dateHeure ? new Date(dateHeure) : new Date();
   const nuit = d.getHours() >= 22 || d.getHours() < 6;
   const prise = nuit ? TARIF_TAXIWAL.priseNuit : TARIF_TAXIWAL.priseJour;
-  const kmFactures = allerRetour ? kmApproche + 2 * trajet.km : kmApproche + trajet.km;
-  const prixKm = allerRetour ? TARIF_TAXIWAL.kmAllerRetour : TARIF_TAXIWAL.kmAllerSimple;
+  let kmFactures = allerRetour ? kmApproche + 2 * trajet.km : kmApproche + trajet.km;
+  let prixKm = allerRetour ? TARIF_TAXIWAL.kmAllerRetour : TARIF_TAXIWAL.kmAllerSimple;
+  // 31 bis : arrivée à côté du point de départ du taxi → aller-retour : 1,70 €/km × (taxi → départ + départ → arrivée)
+  let retourBase = false, nomRetourBase = "";
+  try {
+    if (BASES_TAXIWAL[baseChoisie]) {
+      const p0 = BASES_TAXIWAL[baseChoisie].pos, rad = x => x * Math.PI / 180;
+      const h = Math.sin(rad(b.lat - p0[0]) / 2) ** 2 + Math.cos(rad(p0[0])) * Math.cos(rad(b.lat)) * Math.sin(rad(b.lon - p0[1]) / 2) ** 2;
+      const dBase = 2 * 6371 * Math.asin(Math.sqrt(h));
+      if (dBase <= SEUIL_RETOUR_BASE_KM) {
+        retourBase = true; nomRetourBase = BASES_TAXIWAL[baseChoisie].nom;
+        kmFactures = kmApproche + trajet.km; prixKm = TARIF_TAXIWAL.kmAllerRetour; allerRetour = true;
+      }
+    }
+  } catch (e) { console.warn("retourBase", e); }
   const prix = Math.max(TARIF_TAXIWAL.minimum, prise + kmFactures * prixKm);
   const f = x => x.toFixed(1).replace(".", ",");
   const nomBase = BASES_TAXIWAL[baseChoisie] ? "la " + BASES_TAXIWAL[baseChoisie].nom.charAt(0).toLowerCase() + BASES_TAXIWAL[baseChoisie].nom.slice(1) : "";
-  const detail = (kmApproche ? `${f(kmApproche)} km depuis ${nomBase} jusqu'au départ + ` : "") +
+  const detail = retourBase
+    ? `Arrivée à côté de la ${nomRetourBase.charAt(0).toLowerCase() + nomRetourBase.slice(1)} → tarif aller-retour ${TARIF_TAXIWAL.kmAllerRetour.toFixed(2).replace(".", ",")} €/km : (${f(kmApproche)} km taxi → départ + ${f(trajet.km)} km départ → arrivée) + prise en charge ${prise.toFixed(2).replace(".", ",")} €${nuit ? " (nuit)" : ""}`
+    : (kmApproche ? `${f(kmApproche)} km depuis ${nomBase} jusqu'au départ + ` : "") +
     (allerRetour ? `${f(trajet.km)} km aller + ${f(trajet.km)} km retour à ${TARIF_TAXIWAL.kmAllerRetour.toFixed(2).replace(".", ",")} €/km (aller-retour)`
                  : `${f(trajet.km)} km de trajet à ${TARIF_TAXIWAL.kmAllerSimple.toFixed(2).replace(".", ",")} €/km (aller simple)`) +
     ` + prise en charge ${prise.toFixed(2).replace(".", ",")} €${nuit ? " (nuit)" : ""}`;
-  return { prix, base: baseChoisie, kmTrajet: trajet.km, kmApproche, minutes: trajet.min, allerRetour, nuit, detail, ligne: trajet.ligne, depart: a, arrivee: b };
+  return { prix, base: baseChoisie, kmTrajet: trajet.km, kmApproche, minutes: trajet.min, allerRetour, nuit, detail, ligne: trajet.ligne, depart: a, arrivee: b,
+           methodeTrajet: trajet.methode || "", methodeApproche, retourBase, nomRetourBase };
 }
 
 function normaliserArrets(liste) {
@@ -7306,13 +7348,16 @@ function construireCarteAdmin(course) {
       let r = null;
       try { r = await calculerPrixConseille(course.adresse_depart, course.adresse_arrivee, course.date_heure, outil.querySelector(".okm-allerretour").checked, outil.querySelector(".okm-base").value); } catch (err) {}
       if (!r) { zone.textContent = "Adresse introuvable : vérifie les adresses."; return; }
+      try { if (r.retourBase) { const cbAR = outil.querySelector(".okm-allerretour"); if (cbAR) cbAR.checked = true; } } catch (_) {}
       // Supplément selon la voiture demandée par le client (Mercedes +15 %, van > 4 passagers +10 %)
       let supV = null;
       try { if (course.modele_vehicule) { supV = appliquerSupplementVehicule(r.prix, course.modele_vehicule, course.passagers); if (supV.pct) { r.prixBase = r.prix; r.prix = supV.prix; r.detail += " + " + supV.detail; } else supV = null; } } catch (e) { supV = null; }
       const f1 = x => x.toFixed(1).replace(".", ",");
       zone.innerHTML = `
-        ${r.kmApproche ? `<div>🚕 ${BASES_TAXIWAL[r.base].nom} → départ : <b>${f1(r.kmApproche)} km</b></div>` : ""}
-        <div>📍 Départ → arrivée : <b>${f1(r.kmTrajet)} km</b> (${Math.round(r.minutes)} min)</div>
+        ${r.kmApproche ? `<div>🚕 ${BASES_TAXIWAL[r.base].nom} → départ : <b>${f1(r.kmApproche)} km</b> <span class="okm-note">(${esc(r.methodeApproche || "route")})</span></div>` : ""}
+        <div>📍 Départ → arrivée : <b>${f1(r.kmTrajet)} km</b> (${Math.round(r.minutes)} min) <span class="okm-note">(${esc(r.methodeTrajet || "route")})</span></div>
+        ${r.retourBase ? `<div style="color:#1f8a4c;font-weight:800;">🔁 Arrivée à côté de la ${esc(r.nomRetourBase.charAt(0).toLowerCase() + r.nomRetourBase.slice(1))} → tarif aller-retour ${TARIF_TAXIWAL.kmAllerRetour.toFixed(2).replace(".", ",")} €/km</div>` : ""}
+        <div class="okm-note">Départ localisé : ${esc((r.depart && r.depart.lieu) || "?")} — ${esc((r.depart && r.depart.verif) || "")} · Arrivée localisée : ${esc((r.arrivee && r.arrivee.lieu) || "?")} — ${esc((r.arrivee && r.arrivee.verif) || "")}</div>
         ${supV ? `<div>💶 Prix de base (tarif officiel${r.allerRetour ? " aller-retour" : " aller simple"}) : ≈ ${r.prixBase.toFixed(2).replace(".", ",")} €</div><div style="color:#5b21b6; font-weight:700;">🚘 Supplément ${esc(LIBELLES_MODELE_VEHICULE[course.modele_vehicule] || course.modele_vehicule)} : +${supV.pct} % (+${supV.montant.toFixed(2).replace(".", ",")} €)</div>` : ""}
         <div>💶 Prix conseillé${supV ? " avec supplément voiture" : ` (tarif officiel${r.allerRetour ? " aller-retour" : " aller simple"})`} : <b>≈ ${r.prix.toFixed(2).replace(".", ",")} €</b></div>
         <div class="okm-note">${r.detail}. À vérifier : c'est toi qui décides le prix.</div>
