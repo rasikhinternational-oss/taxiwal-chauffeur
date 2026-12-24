@@ -4329,7 +4329,18 @@ async function envoyerDemandeCourse(opts) {
     if (!isFinite(dt) || dt < Date.now() - 5 * 60000) { erreur.textContent = t("rz.errPasse"); return { ok: false, erreur: erreur.textContent }; } }
   if (!cp && window.validerDemandeClient && !(await window.validerDemandeClient())) return { ok: false, erreur: erreur.textContent };
 
-  const { data: { user } } = await supabase.auth.getUser();
+  // v135 (38) : session expirée → message clair + bouton reconnexion ; la demande saisie reste dans les cases
+  let user = null;
+  try { const rs = await supabase.auth.getUser(); user = rs && rs.data && rs.data.user; } catch (e) { console.warn("session", e); }
+  if (!user || typeof monProfil === "undefined" || !monProfil) {
+    erreur.innerHTML = "";
+    erreur.appendChild(document.createTextNode(t("sess.expiree") + " "));
+    const bR = document.createElement("button"); bR.type = "button"; bR.textContent = t("sess.reconnecter");
+    bR.style.cssText = "margin-top:6px;padding:10px 14px;border-radius:10px;border:none;background:#1f8a4c;color:#fff;font-weight:800;";
+    bR.addEventListener("click", () => { try { const lg = document.getElementById("ecran-login"), pr = document.getElementById("ecran-principal"); if (pr) pr.style.display = "none"; if (lg) { lg.style.display = ""; lg.scrollIntoView({ block: "start" }); } } catch (e) { location.reload(); } });
+    erreur.appendChild(bR);
+    return { ok: false, erreur: t("sess.expiree") };
+  }
   const donneesCourse = {
     client_id: user.id,
     origine: "client",
@@ -6333,7 +6344,9 @@ function attacherSuggestionsAdresse(input, conteneur) {
 // 1,70 €/km aller-retour, course minimum 8,20 €.
 // Si le DÉPART est dans la région Mons-Borinage, on ajoute les km d'approche depuis la GARE DE MONS
 // jusqu'à l'adresse de départ (le taxi part de là).
-const TARIF_TAXIWAL = { priseJour: 3.10, priseNuit: 6.20, kmAllerSimple: 2.50, kmAllerRetour: 1.70, minimum: 8.20 };
+// 36 ter : arrivée à ≤ ce nombre de km (vol d'oiseau) de la gare de Mons OU de Saint-Ghislain → tarif retour 1,70 €/km (même constante dans admin.html)
+const SEUIL_RETOUR_BASE_KM = 1;   // 36 quater
+const TARIF_TAXIWAL = { priseJour: 3.10, priseNuit: 6.20, kmAllerSimple: 2.50, kmAllerRetour: 1.70, minimum: 8.00, minimumNuit: 11.10 };   // v134 : minimum 8 € jour / 11,10 € nuit (décision du patron)
 const GARE_DE_MONS = [50.4536, 3.9425];
 const BASES_TAXIWAL = { mons: { nom: "Gare de Mons", pos: [50.4536, 3.9425] }, saintghislain: { nom: "Gare de Saint-Ghislain", pos: [50.4488, 3.8197] } };
 function estRegionMonsBorinage(codePostal) {
@@ -6343,11 +6356,20 @@ function estRegionMonsBorinage(codePostal) {
 async function geocoderAdresseTarif(adresse) {
   const gps = window.__twPosGps && window.__twPosGps[String(adresse || "").trim()];
   if (gps) return { lat: gps.lat, lon: gps.lon, cp: gps.cp || (String(adresse).match(/\b(7\d{3})\b/) || [])[1] || "" };
-  const r = await fetch("https://photon.komoot.io/api/?lang=fr&limit=1&lat=50.43&lon=3.83&q=" + encodeURIComponent(adresse));
+  // v135 (38) : 8 résultats, on garde celui dont le code postal (sinon la commune) correspond à l'adresse tapée
+  const r = await fetch("https://photon.komoot.io/api/?lang=fr&limit=8&lat=50.43&lon=3.83&q=" + encodeURIComponent(adresse));
   const d = await r.json();
-  const f = d.features && d.features[0];
-  if (!f) return null;
-  const cpTexte = (String(adresse).match(/\b(7\d{3})\b/) || [])[1];
+  const feats = (d && d.features) || [];
+  if (!feats.length) return null;
+  const cpTexte = (String(adresse).match(/\b(\d{4})\b/) || [])[1];
+  let f = null;
+  try {
+    const sansAcc = x => String(x || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+    const villeTexte = sansAcc((String(adresse).split(",").pop() || "").replace(/\d{4}/, "").trim());
+    if (cpTexte) f = feats.find(x => x.properties && String(x.properties.postcode || "") === cpTexte);
+    if (!f && villeTexte) f = feats.find(x => { const q = x.properties || {}; return [q.city, q.town, q.village, q.locality, q.district].some(v => v && sansAcc(v) === villeTexte); });
+  } catch (e) { console.warn("geocoderAdresseTarif", e); }
+  f = f || feats[0];
   return { lat: f.geometry.coordinates[1], lon: f.geometry.coordinates[0], cp: (f.properties && f.properties.postcode) || cpTexte || "" };
 }
 async function distanceRouteKm(a, b) {
@@ -6358,32 +6380,69 @@ async function distanceRouteKm(a, b) {
 }
 // Renvoie { prix, kmTrajet, kmApproche, minutes, allerRetour, nuit, detail, ligne, depart, arrivee } ou null
 // base : "mons" | "saintghislain" | "aucune" | "auto" (auto = gare de Mons si départ en Mons-Borinage)
+// v134 : un tronçon par la route (OSRM), sinon vol d'oiseau × 1,3
+async function distanceRouteOuVol(a, b) {
+  try { const r = await distanceRouteKm(a, b); if (r && r.km != null) return r; } catch (e) { console.warn("OSRM", e); }
+  try { const rad = x => x * Math.PI / 180; const h = Math.sin(rad(b[0] - a[0]) / 2) ** 2 + Math.cos(rad(a[0])) * Math.cos(rad(b[0])) * Math.sin(rad(b[1] - a[1]) / 2) ** 2;
+    const km = 2 * 6371 * Math.asin(Math.sqrt(h)) * 1.3; return { km, min: km / 50 * 60, ligne: [a, b] }; } catch (e) { return null; }
+}
+// v134 : base la plus proche du départ (gare de Mons / gare de Saint-Ghislain), par la route si possible, sinon vol d'oiseau
+async function baseLaPlusProche(a) {
+  let best = null;
+  for (const cle of Object.keys(BASES_TAXIWAL)) {
+    const pos = BASES_TAXIWAL[cle].pos;
+    let km = null;
+    try { const r = await distanceRouteKm(pos, [a.lat, a.lon]); if (r && r.km != null) km = r.km; } catch (e) {}
+    if (km === null) { try { const rad = x => x * Math.PI / 180; const h = Math.sin(rad(a.lat - pos[0]) / 2) ** 2 + Math.cos(rad(pos[0])) * Math.cos(rad(a.lat)) * Math.sin(rad(a.lon - pos[1]) / 2) ** 2; km = 2 * 6371 * Math.asin(Math.sqrt(h)) * 1.3; } catch (e) {} }
+    if (km !== null && (!best || km < best.km)) best = { cle, km };
+  }
+  return best;
+}
 async function calculerPrixConseille(depart, arrivee, dateHeure, allerRetour, base) {
   base = base || "auto";
   const [a, b] = await Promise.all([geocoderAdresseTarif(depart), geocoderAdresseTarif(arrivee)]);
   if (!a || !b) return null;
-  const trajet = await distanceRouteKm([a.lat, a.lon], [b.lat, b.lon]);
+  const trajet = await distanceRouteOuVol([a.lat, a.lon], [b.lat, b.lon]);
   if (!trajet) return null;
   let kmApproche = 0;
-  const baseChoisie = base === "auto" ? (estRegionMonsBorinage(a.cp) ? "mons" : "aucune") : base;
+  let baseChoisie = base;
+  if (base === "auto") { try { const bp = await baseLaPlusProche(a); baseChoisie = bp ? bp.cle : (estRegionMonsBorinage(a.cp) ? "mons" : "aucune"); } catch (e) { baseChoisie = estRegionMonsBorinage(a.cp) ? "mons" : "aucune"; } }
   if (BASES_TAXIWAL[baseChoisie]) {
-    const approche = await distanceRouteKm(BASES_TAXIWAL[baseChoisie].pos, [a.lat, a.lon]);
+    const approche = await distanceRouteOuVol(BASES_TAXIWAL[baseChoisie].pos, [a.lat, a.lon]);
     kmApproche = approche ? approche.km : 0;
     if (kmApproche < 0.5) kmApproche = 0;   // client à la gare de Mons
   }
   const d = dateHeure ? new Date(dateHeure) : new Date();
   const nuit = d.getHours() >= 22 || d.getHours() < 6;
   const prise = nuit ? TARIF_TAXIWAL.priseNuit : TARIF_TAXIWAL.priseJour;
-  const kmFactures = allerRetour ? kmApproche + 2 * trajet.km : kmApproche + trajet.km;
-  const prixKm = allerRetour ? TARIF_TAXIWAL.kmAllerRetour : TARIF_TAXIWAL.kmAllerSimple;
-  const prix = Math.max(TARIF_TAXIWAL.minimum, prise + kmFactures * prixKm);
+  // 36 quater (formule FINALE) : 1,70 €/km sur toute la boucle du taxi, km par la route (repli × 1,3)
+  //  • arrivée à ≤ SEUIL_RETOUR_BASE_KM d'une gare : base → départ + départ → arrivée
+  //  • sinon : base → départ + départ → arrivée + arrivée → gare la plus proche de l'arrivée (retour du taxi)
+  //  (admin : case A/R cochée = le client revient : base → départ + aller + retour)
+  const volKm = (p0, q) => { const rad = x => x * Math.PI / 180; const h = Math.sin(rad(q.lat - p0[0]) / 2) ** 2 + Math.cos(rad(p0[0])) * Math.cos(rad(q.lat)) * Math.sin(rad(q.lon - p0[1]) / 2) ** 2; return 2 * 6371 * Math.asin(Math.sqrt(h)); };
+  let retourBase = false, nomRetourBase = "", kmRetour = 0, nomBaseRetour = "";
+  try {
+    let proche = null;
+    for (const cleB of Object.keys(BASES_TAXIWAL)) { const d0 = volKm(BASES_TAXIWAL[cleB].pos, b); if (!proche || d0 < proche.d) proche = { cle: cleB, d: d0 }; }
+    if (proche && proche.d <= SEUIL_RETOUR_BASE_KM) { retourBase = true; nomRetourBase = BASES_TAXIWAL[proche.cle].nom; }
+    else if (proche && !allerRetour) {
+      const rt = await distanceRouteOuVol([b.lat, b.lon], BASES_TAXIWAL[proche.cle].pos);
+      kmRetour = rt ? rt.km : 0; nomBaseRetour = BASES_TAXIWAL[proche.cle].nom;
+    }
+  } catch (e) { console.warn("retour base", e); }
+  const kmFactures = allerRetour ? kmApproche + 2 * trajet.km : kmApproche + trajet.km + kmRetour;
+  const prixKm = TARIF_TAXIWAL.kmAllerRetour;
+  const MIN_J = 8.00, MIN_N = 11.10;
+  const prix = Math.ceil(Math.max(nuit ? MIN_N : MIN_J, prise + kmFactures * prixKm));   // arrondi à l'euro supérieur
   const f = x => x.toFixed(1).replace(".", ",");
-  const nomBase = BASES_TAXIWAL[baseChoisie] ? "la " + BASES_TAXIWAL[baseChoisie].nom.charAt(0).toLowerCase() + BASES_TAXIWAL[baseChoisie].nom.slice(1) : "";
-  const detail = (kmApproche ? `${f(kmApproche)} km depuis ${nomBase} jusqu'au départ + ` : "") +
-    (allerRetour ? `${f(trajet.km)} km aller + ${f(trajet.km)} km retour à ${TARIF_TAXIWAL.kmAllerRetour.toFixed(2).replace(".", ",")} €/km (aller-retour)`
-                 : `${f(trajet.km)} km de trajet à ${TARIF_TAXIWAL.kmAllerSimple.toFixed(2).replace(".", ",")} €/km (aller simple)`) +
-    ` + prise en charge ${prise.toFixed(2).replace(".", ",")} €${nuit ? " (nuit)" : ""}`;
-  return { prix, base: baseChoisie, kmTrajet: trajet.km, kmApproche, minutes: trajet.min, allerRetour, nuit, detail, ligne: trajet.ligne, depart: a, arrivee: b };
+  const nomBase = BASES_TAXIWAL[baseChoisie] ? BASES_TAXIWAL[baseChoisie].nom : "";
+  const troncons = [];
+  if (kmApproche) troncons.push(`${f(kmApproche)} km ${nomBase} → départ`);
+  troncons.push(`${f(trajet.km)} km départ → arrivée`);
+  if (allerRetour) troncons.push(`${f(trajet.km)} km retour → départ`);
+  else if (kmRetour) troncons.push(`${f(kmRetour)} km arrivée → ${nomBaseRetour} (retour du taxi)`);
+  const detail = `ESTIMATION — prix indicatif, confirmé par Taxi Wal : ${troncons.join(" + ")} = ${f(kmFactures)} km × ${prixKm.toFixed(2).replace(".", ",")} €/km + prise en charge ${prise.toFixed(2).replace(".", ",")} €${nuit ? " (nuit)" : ""}${retourBase ? " · arrivée à côté de la " + nomRetourBase.replace(/^Gare/, "gare") : ""}`;
+  return { prix, kmRetour, troncons, base: baseChoisie, kmTrajet: trajet.km, kmApproche, minutes: trajet.min, allerRetour, nuit, detail, ligne: trajet.ligne, depart: a, arrivee: b, retourBase, nomRetourBase };
 }
 
 // ================== SUPPLÉMENTS SELON LA VOITURE CHOISIE (pourcentages faciles à changer) ==================
@@ -6667,7 +6726,22 @@ try {
     // Pas de prix calculé automatiquement : on montre seulement la distance, Taxi Wal envoie le prix
     const km = infoTrajet.km;
     zone.innerHTML = `<div class="rz-prix">${km ? `${t("rz.distance", { km: fmtNombre(km, 1) })}${infoTrajet.min ? ` · ⏱️ ${Math.max(1, Math.round(infoTrajet.min))} min` : ""}` : `<b>${esc(t("rz.distanceCalcul"))}</b>`}
+      <div class="rz-estimation" style="margin:8px 0;padding:8px 10px;border:2px solid #1f8a4c;border-radius:10px;background:#f4fbf6;"></div>
       <small>${t("rz.prixInfo")}</small></div>`;
+    // v135 (38) : ESTIMATION (formule 36 quater) sous la distance
+    try {
+      const zE = zone.querySelector(".rz-estimation");
+      const dep = $("input-depart").value.trim(), arr = $("input-arrivee").value.trim(), quand = $("input-date").value;
+      if (zE && dep.length >= 4 && arr.length >= 4 && typeof calculerPrixConseille === "function") {
+        zE.textContent = t("est.calcul");
+        const jeton = (lancerCalculPrix._jeton = (lancerCalculPrix._jeton || 0) + 1);
+        calculerPrixConseille(dep, arr, quand, false, "auto").then(r => {
+          if (jeton !== lancerCalculPrix._jeton || !zE.isConnected) return;
+          if (!r || !(r.prix > 0)) { zE.style.display = "none"; return; }
+          zE.innerHTML = `<div style="font-weight:800;">${esc(t("est.titre"))}</div><div style="font-size:1.3rem;font-weight:900;">≈ ${esc(fmtEur(r.prix))}</div><div style="font-size:.85rem;">${esc((r.troncons || []).join(" + "))}</div>`;
+        }).catch(e => { console.warn("estimation", e); zE.style.display = "none"; });
+      } else if (zE) zE.style.display = "none";
+    } catch (e) { console.warn("estimation", e); }
     try { const sup = window.__twMessageSupplement && window.__twMessageSupplement(); if (sup) zone.insertAdjacentHTML("afterbegin", `<div class="twv-sup-recap">🚘 ${esc(sup)}</div>`); } catch (e) {}
   }
   function majRecap() {
@@ -7947,7 +8021,7 @@ try {
   };
 
   document.querySelectorAll('nav.onglets button[data-onglet="messages"]').forEach(b => b.addEventListener("click", () => {
-    if (!promesseInit) window.initChatClient().then(() => { rendre.premier = true; rendre(); marquerLu(); });
+    if (!promesseInit) window.initChatClient().then(() => { rendre.premier = true; rendre(); marquerLu(); }).catch(e => console.warn("chat", e));
     else { rendre.premier = true; rendre(); marquerLu(); }
   }));
   const btnMenu = $("btn-menu-messages");
@@ -8502,9 +8576,10 @@ var CP_MERCEDES_CONFIG = {
     "cpm.inc.mercedes",
     "cpm.inc.prix",
     "cpm.inc.attente",
-    "cpm.inc.suivi",
-    "cpm.inc.tenue",   // TODO gérant : confirmer la tenue des chauffeurs avant mise en ligne
-    "cpm.inc.eau"      // TODO gérant : confirmer que l'eau est bien offerte à bord
+    "cpm.inc.suivi"
+    // v135 (38) : MASQUÉS tant que le gérant n'a pas confirmé — pour les remettre, ajouter ces 2 lignes dans la liste :
+    // "cpm.inc.tenue",   // Chauffeur en tenue
+    // "cpm.inc.eau"      // Eau offerte à bord
   ]
 };
 (function(){try{
@@ -8526,7 +8601,7 @@ var CP_MERCEDES_CONFIG = {
    "cpm.f.pax":"Passagers","cpm.f.bag":"Bagages","cpm.f.chauf":"Chauffeur préféré (facultatif)","cpm.f.chaufAucun":"Pas de préférence","cpm.f.note":"Note pour le chauffeur (facultatif)","cpm.f.notePh":"Ex. : merci de m'appeler à l'arrivée",
    "cpm.f.invites":"Nombre d'invités","cpm.f.heures":"Nombre d'heures souhaité","cpm.f.message":"Votre message","cpm.f.messagePh":"Décrivez votre événement : horaires, lieux, décoration souhaitée…",
    "cpm.voirRecap":"Voir le récapitulatif","cpm.recap":"Récapitulatif","cpm.r.service":"Prestation","cpm.r.date":"Date et heure","cpm.r.depart":"Prise en charge","cpm.r.arrivee":"Destination","cpm.r.duree":"Durée","cpm.r.pax":"Passagers / bagages","cpm.r.extras":"Options","cpm.r.chauf":"Chauffeur","cpm.r.vehicule":"Véhicule","cpm.r.note":"Note",
-   "cpm.prixFixe":"Prix annoncé — confirmé par Taxi Wal","cpm.prixCalc":"Calcul du prix…","cpm.devis":"Prix sur devis — confirmé par Taxi Wal","cpm.devisS":"Taxi Wal vous envoie le prix dans l'application avant toute confirmation.","cpm.tarifH":"{p} / heure · {n} h","cpm.prixS":"Taxi Wal confirme votre réservation dans l'application.",
+   "cpm.prixFixe":"ESTIMATION — prix indicatif, confirmé par Taxi Wal","cpm.prixCalc":"Calcul du prix…","cpm.devis":"Prix sur devis — confirmé par Taxi Wal","cpm.devisS":"Taxi Wal vous envoie le prix dans l'application avant toute confirmation.","cpm.tarifH":"{p} / heure · {n} h","cpm.prixS":"Taxi Wal confirme votre réservation dans l'application.",
    "cpm.confirmer":"Confirmer la réservation","cpm.envoyerDemande":"Envoyer ma demande","cpm.envoi":"Envoi…","cpm.ok":"Merci, c'est noté","cpm.okS":"Votre demande est transmise à Taxi Wal. Vous recevrez la confirmation dans « Mes courses ».","cpm.okNum":"Réservation n° {n}","cpm.voirCourses":"Voir mes courses",
    "cpm.err.adr":"Indiquez les adresses.","cpm.err.date":"Choisissez une date et une heure à venir.","cpm.err.pancarte":"Indiquez le nom à afficher sur la pancarte.","cpm.err.pax":"Maximum {n} passagers dans la Mercedes.","cpm.err.connexion":"Connectez-vous d'abord à l'application.",
    "cpm.x.vol":"Vol / train : {n}","cpm.x.invites":"{n} invité(s)","cpm.x.aucun":"Aucune"},
@@ -8547,7 +8622,7 @@ var CP_MERCEDES_CONFIG = {
    "cpm.f.pax":"Passagiers","cpm.f.bag":"Bagage","cpm.f.chauf":"Voorkeurchauffeur (optioneel)","cpm.f.chaufAucun":"Geen voorkeur","cpm.f.note":"Bericht voor de chauffeur (optioneel)","cpm.f.notePh":"Bv.: bel me bij aankomst",
    "cpm.f.invites":"Aantal gasten","cpm.f.heures":"Gewenst aantal uren","cpm.f.message":"Uw bericht","cpm.f.messagePh":"Beschrijf uw evenement: uren, locaties, gewenste versiering…",
    "cpm.voirRecap":"Overzicht bekijken","cpm.recap":"Overzicht","cpm.r.service":"Dienst","cpm.r.date":"Datum en uur","cpm.r.depart":"Ophaling","cpm.r.arrivee":"Bestemming","cpm.r.duree":"Duur","cpm.r.pax":"Passagiers / bagage","cpm.r.extras":"Opties","cpm.r.chauf":"Chauffeur","cpm.r.vehicule":"Voertuig","cpm.r.note":"Bericht",
-   "cpm.prixFixe":"Aangekondigde prijs — bevestigd door Taxi Wal","cpm.prixCalc":"Prijs berekenen…","cpm.devis":"Prijs op offerte — bevestigd door Taxi Wal","cpm.devisS":"Taxi Wal stuurt u de prijs in de app vóór elke bevestiging.","cpm.tarifH":"{p} / uur · {n} u","cpm.prixS":"Taxi Wal bevestigt uw reservering in de app.",
+   "cpm.prixFixe":"SCHATTING — indicatieve prijs, bevestigd door Taxi Wal","cpm.prixCalc":"Prijs berekenen…","cpm.devis":"Prijs op offerte — bevestigd door Taxi Wal","cpm.devisS":"Taxi Wal stuurt u de prijs in de app vóór elke bevestiging.","cpm.tarifH":"{p} / uur · {n} u","cpm.prixS":"Taxi Wal bevestigt uw reservering in de app.",
    "cpm.confirmer":"Reservering bevestigen","cpm.envoyerDemande":"Aanvraag versturen","cpm.envoi":"Verzenden…","cpm.ok":"Bedankt, genoteerd","cpm.okS":"Uw aanvraag is doorgestuurd naar Taxi Wal. U ontvangt de bevestiging in « Mijn ritten ».","cpm.okNum":"Reservering nr. {n}","cpm.voirCourses":"Mijn ritten bekijken",
    "cpm.err.adr":"Vul de adressen in.","cpm.err.date":"Kies een toekomstige datum en uur.","cpm.err.pancarte":"Vul de naam voor het bord in.","cpm.err.pax":"Maximum {n} passagiers in de Mercedes.","cpm.err.connexion":"Meld u eerst aan in de app.",
    "cpm.x.vol":"Vlucht / trein: {n}","cpm.x.invites":"{n} gast(en)","cpm.x.aucun":"Geen"},
@@ -8568,7 +8643,7 @@ var CP_MERCEDES_CONFIG = {
    "cpm.f.pax":"Passengers","cpm.f.bag":"Luggage","cpm.f.chauf":"Preferred chauffeur (optional)","cpm.f.chaufAucun":"No preference","cpm.f.note":"Note for the chauffeur (optional)","cpm.f.notePh":"E.g.: please call me on arrival",
    "cpm.f.invites":"Number of guests","cpm.f.heures":"Number of hours","cpm.f.message":"Your message","cpm.f.messagePh":"Describe your event: times, venues, decoration wishes…",
    "cpm.voirRecap":"View summary","cpm.recap":"Summary","cpm.r.service":"Service","cpm.r.date":"Date and time","cpm.r.depart":"Pickup","cpm.r.arrivee":"Destination","cpm.r.duree":"Duration","cpm.r.pax":"Passengers / luggage","cpm.r.extras":"Options","cpm.r.chauf":"Chauffeur","cpm.r.vehicule":"Vehicle","cpm.r.note":"Note",
-   "cpm.prixFixe":"Announced price — confirmed by Taxi Wal","cpm.prixCalc":"Calculating price…","cpm.devis":"Price on quote — confirmed by Taxi Wal","cpm.devisS":"Taxi Wal sends you the price in the app before any confirmation.","cpm.tarifH":"{p} / hour · {n} h","cpm.prixS":"Taxi Wal confirms your booking in the app.",
+   "cpm.prixFixe":"ESTIMATE — indicative price, confirmed by Taxi Wal","cpm.prixCalc":"Calculating price…","cpm.devis":"Price on quote — confirmed by Taxi Wal","cpm.devisS":"Taxi Wal sends you the price in the app before any confirmation.","cpm.tarifH":"{p} / hour · {n} h","cpm.prixS":"Taxi Wal confirms your booking in the app.",
    "cpm.confirmer":"Confirm booking","cpm.envoyerDemande":"Send my request","cpm.envoi":"Sending…","cpm.ok":"Thank you, all noted","cpm.okS":"Your request has been sent to Taxi Wal. You will find the confirmation in “My rides”.","cpm.okNum":"Booking no. {n}","cpm.voirCourses":"View my rides",
    "cpm.err.adr":"Please enter the addresses.","cpm.err.date":"Choose a future date and time.","cpm.err.pancarte":"Enter the name to show on the sign.","cpm.err.pax":"Maximum {n} passengers in the Mercedes.","cpm.err.connexion":"Please sign in to the app first.",
    "cpm.x.vol":"Flight / train: {n}","cpm.x.invites":"{n} guest(s)","cpm.x.aucun":"None"}
@@ -8827,14 +8902,15 @@ var CP_MERCEDES_CONFIG = {
         if (!etat.tarifH) return devis();
         var n = parseInt(f.duree, 10) || C.dureeMinH, tot = Math.round((etat.tarifH * n + totalExtras()) * 100) / 100;
         etat.prix = tot; etat.prixTxt = t("cpm.tarifH", { p: fmtEur(etat.tarifH), n: n });
-        z.innerHTML = '<small>' + e(t("cpm.prixFixe")) + '</small><b>' + e(fmtEur(tot)) + '</b><span>' + e(etat.prixTxt) + '</span><span>' + e(t("cpm.prixS")) + '</span>'; return;
+        z.innerHTML = '<small>' + e(t("cpm.tarifHLib")) + '</small><b>' + e(fmtEur(tot)) + '</b><span>' + e(etat.prixTxt) + '</span><span>' + e(t("cpm.prixS")) + '</span>'; return;
       }
       if (typeof calculerPrixConseille !== "function") return devis();
+      // v134 : prix client = prise en charge + 2,50 €/km × (km base la plus proche → départ + départ → arrivée) par la route, jour/nuit, minimum, arrondi ; jamais de tarif A/R
       var r = await calculerPrixConseille(f.depart, f.arrivee, f.date, false, "auto");
       if (!r || !(r.prix > 0) || $("cpm-prix") !== z) return devis();
       var p = (window.__twAppliquerSupplement ? window.__twAppliquerSupplement(r.prix, "mercedes_classe_e", f.pax) : { prix: r.prix }).prix;
       p = Math.round((p + totalExtras()) * 100) / 100;
-      etat.prix = p; etat.prixTxt = extrasChoisis().length ? t("cpm.ex.inclus") : "";
+      etat.prix = p; etat.prixTxt = [(r.troncons || []).join(" + "), extrasChoisis().length ? t("cpm.ex.inclus") : ""].filter(Boolean).join(" · ");
       z.innerHTML = '<small>' + e(t("cpm.prixFixe")) + '</small><b>' + e(fmtEur(p)) + '</b>' + (etat.prixTxt ? '<span>' + e(etat.prixTxt) + '</span>' : "") + '<span>' + e(t("cpm.prixS")) + '</span>';
     } catch (x) { console.warn("[cpm] prix", x); devis(); }
   }
@@ -9253,7 +9329,7 @@ var CP_MERCEDES_CONFIG = {
     try { var m = $("menu-client-deroulant"); if (m) m.style.display = "none"; } catch (x) {}
     if (!$("twg")) construire();
     $("twg").hidden = false; document.documentElement.style.overflow = "hidden"; rendre();
-    charger().then(rendre);
+    charger().then(rendre).catch(e => console.warn("guide", e));
   }
   function fermer() { var z = $("twg"); if (z) z.hidden = true; document.documentElement.style.overflow = ""; }
   // Remplit un champ adresse du formulaire (complet et rapide) comme si le client l'avait tapé
@@ -10788,6 +10864,30 @@ const TWA_DATA = [
   var tScan = null; function scanPlusTard() { if (tScan) return; tScan = setTimeout(function () { tScan = null; scan(); }, 400); }
   try { new MutationObserver(scanPlusTard).observe(document.documentElement, { childList: true, subtree: true }); } catch (e) {}
   window.TWDateHeure = { ouvrir: ouvrir };
+})();
+</script>
+<script>
+// v135 (38) : textes ajoutés (FR/NL/EN) + traductions NL/EN de la réservation rapide + filet de sécurité pour les promesses sans .catch
+(function () {
+  try {
+    const A = {
+      fr: { "sess.expiree": "Votre session a expiré, reconnectez-vous. Votre demande reste remplie.", "sess.reconnecter": "🔑 Me reconnecter",
+            "est.titre": "ESTIMATION — prix indicatif, confirmé par Taxi Wal", "est.calcul": "Calcul de l'estimation…", "cpm.tarifHLib": "Tarif horaire — confirmé par Taxi Wal" },
+      nl: { "sess.expiree": "Uw sessie is verlopen, meld u opnieuw aan. Uw aanvraag blijft ingevuld.", "sess.reconnecter": "🔑 Opnieuw aanmelden",
+            "est.titre": "SCHATTING — indicatieve prijs, bevestigd door Taxi Wal", "est.calcul": "Schatting berekenen…", "cpm.tarifHLib": "Uurtarief — bevestigd door Taxi Wal",
+            "qr.e.depart": "Vul het vertrekadres in.", "qr.e.arrivee": "Vul het aankomstadres in.", "qr.e.date": "Kies wanneer (knop « Nu », « Vandaag » of « Morgen »).",
+            "qr.e.passe": "Dit uur is al voorbij: kies een later uur.", "qr.e.nom": "Vul uw naam in.", "qr.e.tel": "Vul een geldig telefoonnummer in.",
+            "qr.envoi": "Bezig met verzenden…", "qr.retour": "⚡ Terug naar snel reserveren", "qr.ok.okM": "Uw taxi is gereserveerd.", "qr.ok.pass": "{n} passagier(s)" },
+      en: { "sess.expiree": "Your session has expired, please sign in again. Your request is kept.", "sess.reconnecter": "🔑 Sign in again",
+            "est.titre": "ESTIMATE — indicative price, confirmed by Taxi Wal", "est.calcul": "Calculating estimate…", "cpm.tarifHLib": "Hourly rate — confirmed by Taxi Wal",
+            "qr.e.depart": "Enter the pickup address.", "qr.e.arrivee": "Enter the destination.", "qr.e.date": "Choose when (« Now », « Today » or « Tomorrow »).",
+            "qr.e.passe": "This time has already passed: choose a later time.", "qr.e.nom": "Enter your name.", "qr.e.tel": "Enter a valid phone number.",
+            "qr.envoi": "Sending…", "qr.retour": "⚡ Back to quick booking", "qr.ok.okM": "Your taxi is booked.", "qr.ok.pass": "{n} passenger(s)" }
+    };
+    Object.keys(A).forEach(l => { if (typeof I18N !== "undefined" && I18N[l]) Object.keys(A[l]).forEach(k => { if (l === "fr" ? I18N.fr[k] == null : true) I18N[l][k] = A[l][k]; }); });
+    // promesses sans .catch (états de paiement, guide, sorties…) : erreur en console seulement, jamais d'écran cassé
+    window.addEventListener("unhandledrejection", e => { try { console.warn("[promesse sans catch]", e.reason); e.preventDefault(); } catch (_) {} });
+  } catch (e) { console.warn("textes v135", e); }
 })();
 </script>
 </body>
