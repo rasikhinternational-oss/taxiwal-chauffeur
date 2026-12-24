@@ -6398,6 +6398,24 @@ async function baseLaPlusProche(a) {
   }
   return best;
 }
+
+// 36 sexies — calcul PUR (km donnés) + petits tests. Lancer à la main : twTestsPrix() dans la console (ou avec node).
+function twPrixPur(o) {
+  // o = { kmApproche, kmTrajet, arriveeProcheBaseDepart, nuit, allerRetour }
+  var prise = o.nuit ? 6.20 : 3.10, min = o.nuit ? 11.10 : 8.00;
+  var km = o.allerRetour ? o.kmApproche + 2 * o.kmTrajet : o.kmApproche + o.kmTrajet;
+  var prixKm = (o.allerRetour || o.arriveeProcheBaseDepart) ? 1.70 : 2.50;
+  return Math.ceil(Math.max(min, prise + km * prixKm));
+}
+function twTestsPrix() {
+  var T = [
+    ["(a) gare Mons → Quaregnon 10 km, jour", { kmApproche: 0, kmTrajet: 10 }, 29],
+    ["(b) Mons → Carnières 22 km → gare de Mons 22 km (arrivée à la gare de départ)", { kmApproche: 22, kmTrajet: 22, arriveeProcheBaseDepart: true }, 78],
+    ["(c) SG → Hornu 3 km + Hornu → Mons 12 km (Mons n'est pas la base de départ)", { kmApproche: 3, kmTrajet: 12 }, 41],
+    ["(d) Mons → Carnières 22 km + Carnières → Colfontaine 30 km", { kmApproche: 22, kmTrajet: 30 }, 133]
+  ];
+  return T.map(function (t) { var p = twPrixPur(t[1]); return (p === t[2] ? "OK  " : "ÉCART ") + t[0] + " : " + p + " € (attendu " + t[2] + " €)"; });
+}
 async function calculerPrixConseille(depart, arrivee, dateHeure, allerRetour, base) {
   base = base || "auto";
   const [a, b] = await Promise.all([geocoderAdresseTarif(depart), geocoderAdresseTarif(arrivee)]);
@@ -6415,23 +6433,19 @@ async function calculerPrixConseille(depart, arrivee, dateHeure, allerRetour, ba
   const d = dateHeure ? new Date(dateHeure) : new Date();
   const nuit = d.getHours() >= 22 || d.getHours() < 6;
   const prise = nuit ? TARIF_TAXIWAL.priseNuit : TARIF_TAXIWAL.priseJour;
-  // 36 quater (formule FINALE) : 1,70 €/km sur toute la boucle du taxi, km par la route (repli × 1,3)
-  //  • arrivée à ≤ SEUIL_RETOUR_BASE_KM d'une gare : base → départ + départ → arrivée
-  //  • sinon : base → départ + départ → arrivée + arrivée → gare la plus proche de l'arrivée (retour du taxi)
-  //  (admin : case A/R cochée = le client revient : base → départ + aller + retour)
+  // 36 quinquies (formule DÉFINITIVE) : km par la route depuis la gare la plus proche du départ, JAMAIS de km retour
+  //  • arrivée à ≤ SEUIL_RETOUR_BASE_KM de la gare de DÉPART du taxi (base choisie) : 1,70 €/km × (base → départ + départ → arrivée)
+  //  • sinon (aller simple) : 2,50 €/km × (base → départ + départ → arrivée)
+  //  (admin : case A/R cochée à la main = le client revient : 1,70 €/km × (base → départ + aller + retour))
   const volKm = (p0, q) => { const rad = x => x * Math.PI / 180; const h = Math.sin(rad(q.lat - p0[0]) / 2) ** 2 + Math.cos(rad(p0[0])) * Math.cos(rad(q.lat)) * Math.sin(rad(q.lon - p0[1]) / 2) ** 2; return 2 * 6371 * Math.asin(Math.sqrt(h)); };
-  let retourBase = false, nomRetourBase = "", kmRetour = 0, nomBaseRetour = "";
+  let retourBase = false, nomRetourBase = "";
+  const kmRetour = 0;
   try {
-    let proche = null;
-    for (const cleB of Object.keys(BASES_TAXIWAL)) { const d0 = volKm(BASES_TAXIWAL[cleB].pos, b); if (!proche || d0 < proche.d) proche = { cle: cleB, d: d0 }; }
-    if (proche && proche.d <= SEUIL_RETOUR_BASE_KM) { retourBase = true; nomRetourBase = BASES_TAXIWAL[proche.cle].nom; }
-    else if (proche && !allerRetour) {
-      const rt = await distanceRouteOuVol([b.lat, b.lon], BASES_TAXIWAL[proche.cle].pos);
-      kmRetour = rt ? rt.km : 0; nomBaseRetour = BASES_TAXIWAL[proche.cle].nom;
-    }
+    // 36 sexies : SEULEMENT la gare de départ du taxi (base choisie), pas n'importe quelle gare
+    if (BASES_TAXIWAL[baseChoisie] && volKm(BASES_TAXIWAL[baseChoisie].pos, b) <= SEUIL_RETOUR_BASE_KM) { retourBase = true; nomRetourBase = BASES_TAXIWAL[baseChoisie].nom; }
   } catch (e) { console.warn("retour base", e); }
-  const kmFactures = allerRetour ? kmApproche + 2 * trajet.km : kmApproche + trajet.km + kmRetour;
-  const prixKm = TARIF_TAXIWAL.kmAllerRetour;
+  const kmFactures = allerRetour ? kmApproche + 2 * trajet.km : kmApproche + trajet.km;
+  const prixKm = (allerRetour || retourBase) ? TARIF_TAXIWAL.kmAllerRetour : TARIF_TAXIWAL.kmAllerSimple;
   const MIN_J = 8.00, MIN_N = 11.10;
   const prix = Math.ceil(Math.max(nuit ? MIN_N : MIN_J, prise + kmFactures * prixKm));   // arrondi à l'euro supérieur
   const f = x => x.toFixed(1).replace(".", ",");
@@ -6440,7 +6454,6 @@ async function calculerPrixConseille(depart, arrivee, dateHeure, allerRetour, ba
   if (kmApproche) troncons.push(`${f(kmApproche)} km ${nomBase} → départ`);
   troncons.push(`${f(trajet.km)} km départ → arrivée`);
   if (allerRetour) troncons.push(`${f(trajet.km)} km retour → départ`);
-  else if (kmRetour) troncons.push(`${f(kmRetour)} km arrivée → ${nomBaseRetour} (retour du taxi)`);
   const detail = `ESTIMATION — prix indicatif, confirmé par Taxi Wal : ${troncons.join(" + ")} = ${f(kmFactures)} km × ${prixKm.toFixed(2).replace(".", ",")} €/km + prise en charge ${prise.toFixed(2).replace(".", ",")} €${nuit ? " (nuit)" : ""}${retourBase ? " · arrivée à côté de la " + nomRetourBase.replace(/^Gare/, "gare") : ""}`;
   return { prix, kmRetour, troncons, base: baseChoisie, kmTrajet: trajet.km, kmApproche, minutes: trajet.min, allerRetour, nuit, detail, ligne: trajet.ligne, depart: a, arrivee: b, retourBase, nomRetourBase };
 }
