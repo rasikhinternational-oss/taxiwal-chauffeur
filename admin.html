@@ -2110,6 +2110,16 @@ nav button.actif{ background:var(--tw-vert-fonce); border-color:var(--tw-vert-fo
           <button type="button" data-mode="qr">📱 QR</button>
           <button type="button" data-mode="facture">🧾 Facture</button>
           <button type="button" data-mode="uber">🚕 Uber</button>
+          <button type="button" data-assurance-nc="1">🛡️ Assurance</button>
+        </div>
+        <div id="nc-bloc-assurance" style="display:none; margin:8px 0; padding:10px; border:2px solid #1d4f86; border-radius:10px; background:#eef4fb;">
+          <div class="nc-sous-titre">🛡️ Assurance (facture assurance)</div>
+          <label for="input-assurance-dossier">N° de dossier / commande (obligatoire)</label>
+          <input type="text" id="input-assurance-dossier" placeholder="Ex : 2026-123456" autocomplete="off">
+          <label for="input-assurance-nom">Quelle assurance</label>
+          <input type="text" id="input-assurance-nom" placeholder="Ex : Ethias, AXA, Mutualité…" autocomplete="off" list="liste-assurances-nc">
+          <datalist id="liste-assurances-nc"><option value="Ethias"><option value="AXA"><option value="AG Insurance"><option value="Mutualité chrétienne"><option value="Solidaris"><option value="Touring"><option value="Europ Assistance"></datalist>
+          <button type="button" id="btn-assurance-prix-inconnu" style="margin-top:8px;">❔ Prix inconnu (facturé plus tard)</button>
         </div>
         <label class="nc-paye-avance-case"><input type="checkbox" id="input-paye-avance"> ✅ Course déjà payée <small>(virement sur le compte, en ligne, Payconiq…)</small></label>
         <div id="bloc-paye-avance" class="nc-paye-avance" style="display:none;">
@@ -2128,6 +2138,7 @@ nav button.actif{ background:var(--tw-vert-fonce); border-color:var(--tw-vert-fo
             <button type="button" data-motif="Aéroport / longue distance">✈️ Aéroport</button>
             <button type="button" data-motif="Client habitué (tarif régulier)">⭐ Client régulier / société</button>
             <button type="button" data-motif="Promotion">🏷️ Promotion</button>
+            <button type="button" data-motif="Assurance">🛡️ Assurance</button>
             <button type="button" data-motif="__autre__">✏️ Autre…</button>
           </div>
           <input type="text" id="input-paye-avance-motif-autre" placeholder="Écris le motif du forfait" style="display:none; margin-top:6px;" autocomplete="off">
@@ -7805,6 +7816,13 @@ function construireCarteAdmin(course) {
       <label>Heure de retour prévue</label>
       <input type="datetime-local" data-champ="heure_retour_prevue" value="${versDatetimeLocal(course.heure_retour_prevue)}">
     </div>
+    <div class="modif-assurance" style="margin:8px 0; padding:8px; border:1px solid #1d4f86; border-radius:8px; background:#eef4fb;">
+      <div class="ligne-checkbox"><input type="checkbox" id="modif-assur-${course.id}" class="modif-assur-cb" ${course.type_service === "assurance" ? "checked" : ""}><label for="modif-assur-${course.id}">🛡️ Assurance (facture assurance)</label></div>
+      <div class="modif-assur-champs" style="display:${course.type_service === "assurance" ? "block" : "none"};">
+        <label>N° de dossier / commande</label><input type="text" class="modif-assur-dossier" value="${esc((course.societe_facturation && course.societe_facturation.dossier) || "")}">
+        <label>Quelle assurance</label><input type="text" class="modif-assur-nom" value="${esc((course.type_service === "assurance" && course.societe_facturation && course.societe_facturation.nom) || "")}">
+      </div>
+    </div>
     <label>Notes</label><textarea data-champ="notes">${esc(course.notes) || ""}</textarea>
     <button type="button" class="btn-enregistrer-modif">Enregistrer les modifications</button>
     <button type="button" class="btn-supprimer-course">🗑️ Supprimer définitivement cette course</button>
@@ -7812,6 +7830,7 @@ function construireCarteAdmin(course) {
   btnModifier.addEventListener("click", () => {
     formModif.style.display = formModif.style.display === "none" ? "block" : "none";
   });
+  try { formModif.querySelector(".modif-assur-cb").addEventListener("change", (e) => { formModif.querySelector(".modif-assur-champs").style.display = e.target.checked ? "block" : "none"; }); } catch (e) { console.warn(e); }
   try { formModif.querySelector("[data-inverser-modif]").addEventListener("click", () => twInverserChamps(formModif.querySelector('[data-champ="adresse_depart"]'), formModif.querySelector('[data-champ="adresse_arrivee"]'))); } catch (e) { console.warn(e); }
   formModif.querySelector(".modif-type-retour").addEventListener("change", (e) => {
     formModif.querySelector(".modif-bloc-attente").style.display = e.target.value === "attente" ? "block" : "none";
@@ -7860,11 +7879,24 @@ function construireCarteAdmin(course) {
     };
     const maj = {};
     Object.keys(lu).forEach(champ => { if (!pareil(champ, lu[champ])) maj[champ] = lu[champ]; });
+    // v132 (34) : Assurance
+    try {
+      const on = formModif.querySelector(".modif-assur-cb").checked, etait = course.type_service === "assurance";
+      const dos = formModif.querySelector(".modif-assur-dossier").value.trim(), nomA = formModif.querySelector(".modif-assur-nom").value.trim();
+      const sf0 = course.societe_facturation || {};
+      if (on) {
+        if (!dos) { alert("🛡️ Assurance : indique le N° de dossier / commande."); return; }
+        if (!etait || sf0.dossier !== dos || sf0.nom !== (nomA || "Assurance")) {
+          maj.type_service = "assurance"; maj.mode_paiement = "facture";
+          maj.societe_facturation = { nom: nomA || "Assurance", dossier: dos, type: "assurance" };
+        }
+      } else if (etait) { maj.type_service = null; if (sf0.type === "assurance") maj.societe_facturation = null; }
+    } catch (e) { console.warn("assurance modif", e); }
     if (!Object.keys(maj).length) { alert("Aucun changement à enregistrer."); return; }
     const libelles = { client_nom: "Nom du client", client_telephone: "Téléphone", adresse_depart: "Départ", adresse_arrivee: "Arrivée",
       date_heure: "Date et heure", passagers: "Passagers", bagages: "Bagages", prix: "Prix", surprime: "Surprime", aller_retour: "Aller-retour",
-      mode_tarification: "Tarification", type_retour: "Type de retour", duree_attente_estimee: "Attente", heure_retour_prevue: "Heure de retour", notes: "Notes" };
-    const affiche = (champ, v) => v == null || v === "" ? "—" : (champ === "date_heure" || champ === "heure_retour_prevue") ? quandCourseTexte(v) : typeof v === "boolean" ? (v ? "oui" : "non") : String(v);
+      mode_tarification: "Tarification", type_service: "Type", mode_paiement: "Paiement", societe_facturation: "Assurance / facturation", type_retour: "Type de retour", duree_attente_estimee: "Attente", heure_retour_prevue: "Heure de retour", notes: "Notes" };
+    const affiche = (champ, v) => v == null || v === "" ? "—" : (v && typeof v === "object") ? ((v.nom || "") + (v.dossier ? " n° " + v.dossier : "")) : (champ === "date_heure" || champ === "heure_retour_prevue") ? quandCourseTexte(v) : typeof v === "boolean" ? (v ? "oui" : "non") : String(v);
     const resume = Object.keys(maj).map(c => `• ${libelles[c] || c} : ${affiche(c, maj[c])}`).join("\n");
     const chauffeurAPrevenir = course.chauffeur_id && !["terminee", "annulee"].includes(course.statut);
     const nomCh = course.profils?.nom || "le chauffeur";
@@ -8244,6 +8276,17 @@ document.getElementById("btn-creer-course").addEventListener("click", async () =
   if (tarif.consigne_compteur) courseDeBase.consigne_compteur = tarif.consigne_compteur;
   // Paiement choisi d'un tap (formulaire court) : rien = « plus tard »
   if (ncModePaiement) courseDeBase.mode_paiement = ncModePaiement;
+  // v132 (34) : Assurance → mode facture, type_service 'assurance', assurance + n° de dossier dans societe_facturation et la note
+  try {
+    const a = typeof window.twAssuranceNc === "function" ? window.twAssuranceNc() : null;
+    if (a) {
+      if (!a.dossier) { alert("🛡️ Assurance : indique le N° de dossier / commande."); try { document.getElementById("input-assurance-dossier").focus(); } catch (_) {} btnCreer.disabled = false; btnCreer.textContent = "✅ Créer la course"; return; }
+      courseDeBase.mode_paiement = "facture"; courseDeBase.type_service = "assurance";
+      courseDeBase.societe_facturation = { nom: a.assurance || "Assurance", dossier: a.dossier, type: "assurance" };
+      const tag = "🛡️ Assurance : " + (a.assurance || "?") + " · dossier n° " + a.dossier + (a.prixInconnu ? " · prix inconnu (facturé plus tard)" : "");
+      courseDeBase.notes = [courseDeBase.notes, tag].filter(Boolean).join("\n");
+    }
+  } catch (e) { console.warn("assurance nouvelle course", e); }
   // v84 : coordonnées exactes de l'adresse choisie dans la liste (si l'adresse n'a pas été retouchée)
   [["input-depart", "depart"], ["input-arrivee", "arrivee"]].forEach(([idA, k]) => {
     const el = document.getElementById(idA), d = el && el.dataset;
@@ -8419,7 +8462,7 @@ function ncRendreTarif() {
   let motifs = [];   // mêmes motifs que l'éditeur de feuille (FX_MOTIFS_FORFAIT, défini plus bas)
   try { motifs = FX_MOTIFS_FORFAIT.filter(m => m !== "Payé à l'avance" && m !== "Autre"); } catch (_) {}
   const zM = document.getElementById("nc-puces-forfait-motif");
-  if (!zM.childElementCount && motifs.length) zM.innerHTML = motifs.concat(["__autre__"]).map(m => `<button type="button" data-motif="${esc(m)}">${m === "__autre__" ? "✏️ Autre…" : esc(m)}</button>`).join("");
+  if (!zM.childElementCount && motifs.length) zM.innerHTML = motifs.concat(motifs.includes("Assurance") ? [] : ["Assurance"], ["__autre__"]).map(m => `<button type="button" data-motif="${esc(m)}">${m === "__autre__" ? "✏️ Autre…" : m === "Assurance" ? "🛡️ Assurance" : esc(m)}</button>`).join("");
   const zC = document.getElementById("nc-puces-compteur");
   if (!zC.childElementCount) zC.innerHTML = NC_CONSIGNES_COMPTEUR.map(m => `<button type="button" data-consigne="${esc(m)}">${esc(m)}</button>`).join("");
   document.querySelectorAll("#nc-puces-tarif button").forEach(b => b.classList.toggle("choisi", b.dataset.tarif === mode));
@@ -12835,7 +12878,23 @@ function payeToutEnLigneFA(l) {
   return reste <= 0;
 }
 // Véhicules sans taximètre (location avec chauffeur) : plaque commençant par « TL » (ex. T-LAN-480)
-function plaqueSansTaximetreFA(p) { return String(p || "").replace(/[\s-]/g, "").toUpperCase().startsWith("TL"); }
+// v133 (35) : voitures marquées « Pas de taximètre » dans l'admin (vehicules.sans_taximetre) → mêmes règles que les plaques « TL »
+const CLE_SANS_TAXI = "taxiwal_plaques_sans_taximetre";
+let PLAQUES_SANS_TAXI = new Set();
+try { PLAQUES_SANS_TAXI = new Set(JSON.parse(localStorage.getItem(CLE_SANS_TAXI) || "[]")); } catch (e) { PLAQUES_SANS_TAXI = new Set(); }
+function normPlaqueTaxi(p) { return String(p || "").replace(/[\s-]/g, "").toUpperCase(); }
+async function chargerPlaquesSansTaxi() {
+  try {
+    if (typeof supabase === "undefined" || !supabase || !supabase.from) return;
+    const { data, error } = await supabase.from("vehicules").select("plaque, sans_taximetre").eq("sans_taximetre", true);
+    if (error || !Array.isArray(data)) return;
+    PLAQUES_SANS_TAXI = new Set(data.map(v => normPlaqueTaxi(v.plaque)).filter(Boolean));
+    try { localStorage.setItem(CLE_SANS_TAXI, JSON.stringify([...PLAQUES_SANS_TAXI])); } catch (_) {}
+    try { if (typeof __aucune__ === "function") __aucune__(); } catch (_) {}
+  } catch (e) { console.warn("plaques sans taximètre", e); }
+}
+setTimeout(chargerPlaquesSansTaxi, 1500); setInterval(chargerPlaquesSansTaxi, 10 * 60 * 1000);
+function plaqueSansTaximetreFA(p) { try { const n = normPlaqueTaxi(p); return n.startsWith("TL") || (!!n && PLAQUES_SANS_TAXI.has(n)); } catch (e) { return String(p || "").replace(/[\s-]/g, "").toUpperCase().startsWith("TL"); } }
 function feuilleSansTaximetreFA(f) {
   if (!f) return false;
   let p = f.plaque || (f.vehicules && f.vehicules.plaque);
@@ -17745,7 +17804,7 @@ const svNombre = v => { const x = parseFloat(String(v ?? "").replace(",", "."));
 
 async function chargerSuiviVehicules() {
   const [v, e, c, p] = await Promise.all([
-    supabase.from("vehicules").select("id, nom, plaque, actif, ct_prochain, ct_dernier, ct_resultat, entretien_intervalle_km"),
+    supabase.from("vehicules").select("id, nom, plaque, actif, ct_prochain, ct_dernier, ct_resultat, entretien_intervalle_km, sans_taximetre"),
     supabase.from("entretiens_vehicules").select("*, profils:chauffeur_id(nom)").order("fait_le", { ascending: false }).order("km_compteur", { ascending: false }),
     supabase.from("controles_techniques").select("*").order("date_passage", { ascending: false }),
     supabase.from("pleins_carburant").select("vehicule_id, km_compteur").order("km_compteur", { ascending: false }).limit(2000)
@@ -17860,6 +17919,24 @@ function proposerSuiviDepuisGarage(ligne, feuille) {
 // ---- Bloc sur la fiche véhicule ----
 function blocSuiviVehicule(vehicule) {
   const bloc = document.createElement("div");
+  // v133 (35) : case « Pas de taximètre (pour le moment) » → vehicules.sans_taximetre
+  let zSansTaxi = null;
+  try {
+    const z = document.createElement("label");
+    z.style.cssText = "display:flex; gap:8px; align-items:center; margin:10px 0 0; padding:8px 10px; border-radius:8px; border:1px solid #e0c48a; background:#fff8ec; font-weight:700; font-size:.9rem;";
+    const cb = document.createElement("input"); cb.type = "checkbox"; cb.style.width = "auto";
+    cb.checked = vehicule.sans_taximetre === true || PLAQUES_SANS_TAXI.has(normPlaqueTaxi(vehicule.plaque));
+    z.append(cb, document.createTextNode("🚫 Pas de taximètre (pour le moment) — feuille de route : seulement les km du tableau de bord, pas de ticket"));
+    cb.addEventListener("change", async () => {
+      const { error } = await supabase.from("vehicules").update({ sans_taximetre: cb.checked }).eq("id", vehicule.id);
+      if (error) { cb.checked = !cb.checked; toastAdmin("Erreur : " + error.message, "#b3141b"); return; }
+      vehicule.sans_taximetre = cb.checked;
+      const n = normPlaqueTaxi(vehicule.plaque); if (cb.checked) PLAQUES_SANS_TAXI.add(n); else PLAQUES_SANS_TAXI.delete(n);
+      try { localStorage.setItem(CLE_SANS_TAXI, JSON.stringify([...PLAQUES_SANS_TAXI])); } catch (_) {}
+      toastAdmin(cb.checked ? "✅ Voiture sans taximètre" : "✅ Voiture avec taximètre");
+    });
+    bloc.appendChild(z); zSansTaxi = z;
+  } catch (e) { console.warn("case sans taximètre", e); }
   if (!suiviVehicules) return bloc;
   const v = Object.assign({}, vehicule, suiviVehicules.vehicules.find(x => x.id === vehicule.id) || {});
   bloc.style.cssText = "margin-top:10px; padding:10px; border-radius:8px; border:1px solid #cfd8e3; background:#f5f8fc; font-size:.88rem;";
@@ -17886,6 +17963,7 @@ function blocSuiviVehicule(vehicule) {
       <button type="button" class="sv-histo" style="width:auto; padding:9px 12px; border-radius:8px; border:1px solid #cfcfcd; background:#fff; font-weight:700;">📋 Historique (${histo.length})</button>
     </div>
     <div class="sv-liste" style="display:none; margin-top:8px;"></div>`;
+  try { if (zSansTaxi) bloc.appendChild(zSansTaxi); } catch (_) {}
   const ct = bloc.querySelector(".sv-ct"); ct.value = v.ct_prochain || "";
   ct.addEventListener("change", async () => {
     const { error } = await supabase.from("vehicules").update({ ct_prochain: ct.value || null }).eq("id", v.id);
@@ -19882,6 +19960,40 @@ body.mode-section-admin #tw90-dispo{display:none!important}
   });
   setTimeout(charger,3000); setInterval(charger,60000);
 }catch(e){ console.warn("[accords]",e); }})();
+</script>
+<script>
+// v132 (34) : Nouvelle course — bouton « 🛡️ Assurance » dans Prix et paiement + bloc N° de dossier / Quelle assurance / Prix inconnu
+(function () {
+  try {
+    const $ = id => document.getElementById(id);
+    const bloc = $("nc-bloc-assurance"); if (!bloc) return;
+    let prixInconnu = false;
+    const segAss = () => document.querySelector('#nc-type [data-t="assurance"]');
+    const actif = () => { const b = segAss(); return !!(b && b.classList.contains("on")); };
+    function rendre() {
+      try {
+        const on = actif();
+        bloc.style.display = on ? "" : "none";
+        const b = document.querySelector('#nc-puces-paiement [data-assurance-nc]'); if (b) b.classList.toggle("choisi", on);
+        if (!on) prixInconnu = false;
+        const bi = $("btn-assurance-prix-inconnu"); if (bi) bi.style.fontWeight = prixInconnu ? "900" : "";
+      } catch (e) { console.warn(e); }
+    }
+    document.addEventListener("click", (e) => {
+      try {
+        if (e.target.closest && e.target.closest("[data-assurance-nc]")) { const b = segAss(); if (b && !actif()) b.click(); else if (b && actif()) { const n = document.querySelector('#nc-type [data-t="normale"]'); if (n) n.click(); } }
+        if (e.target.closest && e.target.closest("#btn-assurance-prix-inconnu")) { prixInconnu = !prixInconnu; const p = $("input-prix"); if (p && prixInconnu) { p.value = "0"; p.dispatchEvent(new Event("input", { bubbles: true })); } }
+        if (e.target.closest && e.target.closest('[data-motif="Assurance"]')) { const b = segAss(); if (b && !actif()) setTimeout(() => b.click(), 50); }
+        setTimeout(rendre, 80);
+      } catch (err) { console.warn(err); }
+    }, true);
+    const m = $("modale"); if (m) new MutationObserver(() => { if (!m.classList.contains("visible")) { try { $("input-assurance-dossier").value = ""; $("input-assurance-nom").value = ""; prixInconnu = false; } catch (_) {} } rendre(); }).observe(m, { attributes: true, attributeFilter: ["class"] });
+    window.twAssuranceNc = function () {
+      try { if (!actif()) return null; return { dossier: $("input-assurance-dossier").value.trim(), assurance: $("input-assurance-nom").value.trim(), prixInconnu }; } catch (e) { return null; }
+    };
+    rendre();
+  } catch (e) { console.warn("assurance nc", e); }
+})();
 </script>
 </body>
 </html>

@@ -987,7 +987,23 @@ function paiementEnLigneLigne(l) {
 const LIB_CANAL_AVANCE_FR = { virement: "virement", en_ligne: "payé en ligne", payconiq: "Payconiq / QR", autre: "autre" };
 function libellePayeEnLigne(p) { return p && p.avance ? "Déjà payée (" + p.canal + ")" : "Payé en ligne par Bancontact"; }
 // Véhicules sans taximètre (location avec chauffeur) : plaque commençant par « TL » (ex. T-LAN-480)
-function plaqueSansTaximetre(p) { return String(p || "").replace(/[\s-]/g, "").toUpperCase().startsWith("TL"); }
+// v133 (35) : voitures marquées « Pas de taximètre » dans l'admin (vehicules.sans_taximetre) → mêmes règles que les plaques « TL »
+const CLE_SANS_TAXI = "taxiwal_plaques_sans_taximetre";
+let PLAQUES_SANS_TAXI = new Set();
+try { PLAQUES_SANS_TAXI = new Set(JSON.parse(localStorage.getItem(CLE_SANS_TAXI) || "[]")); } catch (e) { PLAQUES_SANS_TAXI = new Set(); }
+function normPlaqueTaxi(p) { return String(p || "").replace(/[\s-]/g, "").toUpperCase(); }
+async function chargerPlaquesSansTaxi() {
+  try {
+    if (typeof supabase === "undefined" || !supabase || !supabase.from) return;
+    const { data, error } = await supabase.from("vehicules").select("plaque, sans_taximetre").eq("sans_taximetre", true);
+    if (error || !Array.isArray(data)) return;
+    PLAQUES_SANS_TAXI = new Set(data.map(v => normPlaqueTaxi(v.plaque)).filter(Boolean));
+    try { localStorage.setItem(CLE_SANS_TAXI, JSON.stringify([...PLAQUES_SANS_TAXI])); } catch (_) {}
+    try { if (typeof appliquerModeTaximetre === "function") appliquerModeTaximetre(); } catch (_) {}
+  } catch (e) { console.warn("plaques sans taximètre", e); }
+}
+setTimeout(chargerPlaquesSansTaxi, 1500); setInterval(chargerPlaquesSansTaxi, 10 * 60 * 1000);
+function plaqueSansTaximetre(p) { try { const n = normPlaqueTaxi(p); return n.startsWith("TL") || (!!n && PLAQUES_SANS_TAXI.has(n)); } catch (e) { return String(p || "").replace(/[\s-]/g, "").toUpperCase().startsWith("TL"); } }
 // v56 — RÈGLE BMW : une feuille « sans taximètre » (BMW T-LAN-…) peut rester ouverte EN MÊME TEMPS qu'une
 // feuille d'une autre voiture. La voiture du jour (attribution) suit alors la voiture AVEC taximètre :
 // ouvrir la feuille BMW ne la remplace pas (les courses de chauffeur.html vont sur la feuille de cette voiture).
@@ -1353,7 +1369,10 @@ function precedenteDepose(ligne) {
 function ajouterIndex(i, km) { const x = frNum(i); if (x === null) return null; const r = x + Math.round(km); return x < 1000 ? r % 1000 : r; }
 // Renvoie { pb } (incohérent), { attente: true } (pas de coordonnées hors ligne) ou null (OK)
 async function problemeDistance__v126(ligne) {
-  if (estTrajetPrive((lignesActuelles || []).find(x => x.id === ligne.id) || ligne)) return null;   // v131
+  { const l0 = (lignesActuelles || []).find(x => x.id === ligne.id) || ligne;
+    if (estTrajetPrive(l0)) return null;   // v131
+    // v132 : pas de contrôle distance pour Bolt, Uber, facture, annulées, privé/garage, relais
+    if (estPriveOuGarage(l0.type_course) || estLigneRelais(l0) || estBolt(l0) || l0.type_course === "uber" || ["uber", "uber_cash", "facture", "annulee"].includes(l0.mode_paiement) || ligneSansDeplacement(l0)) return null; }
   const l = (lignesActuelles || []).find(x => x.id === ligne.id) || ligne;
   const prec = precedenteDepose(l);
   let attente = false;
@@ -1421,6 +1440,17 @@ function confirmerIndexResponsabilite(message) {
 }
 // Texte ⚑ réservé à l'admin : retiré à l'impression
 function noteSansAdmin(n) { return String(n || "").replace(/\s*\[⚑[^\]]*\]/g, "").trim(); }
+// v132 : note ⚑ (visible admin, retirée à l'impression) quand la distance n'a pas pu être vérifiée
+async function noterDistanceNonVerifiee(ligne, texte) {
+  try {
+    const l = (lignesActuelles || []).find(x => x.id === ligne.id) || ligne;
+    if (String(l.note_chauffeur || "").includes("[⚑ " + texte)) return;
+    if (l.cloturee && feuilleActuelle && (feuilleActuelle.signee || feuilleActuelle.verrouillee)) return;
+    const note = (String(l.note_chauffeur || "").trim() + " [⚑ " + texte + "]").trim();
+    const { error } = await TWHL.ecrire({ table: "lignes_feuille_route", op: "update", match: { id: l.id }, payload: { note_chauffeur: note }, label: "Distance non vérifiée" });
+    if (!error) l.note_chauffeur = note;
+  } catch (e) { console.warn("noterDistanceNonVerifiee", e); }
+}
 // Bloque (bip + vibration + rouge + message « ⛔ Impossible : … ») ; renvoie true si bloqué
 async function bloquerDistance__v126(ligne, el, signature) {
   const r = await problemeDistance(ligne);
@@ -1445,7 +1475,8 @@ async function bloquerDistance__v126(ligne, el, signature) {
     if (cible) cible.classList.remove("champ-obligatoire-rouge");
     return false;
   }
-  if (r && r.attente && signature) { sonAlerte(); alert("⛔ Pas de réseau : les distances des courses doivent être vérifiées avant de signer. Pour corriger : reconnecte-toi (4G / wifi) puis signe de nouveau."); return true; }
+  // v132 : distance pas vérifiable (hors ligne, calcul lent/échoué, adresse introuvable) → JAMAIS bloquant ; ⚑ pour l'admin
+  if (r && r.attente && signature) noterDistanceNonVerifiee(ligne, navigator.onLine === false ? "distances non vérifiées (hors ligne)" : "distance non vérifiée");
   return false;   // hors ligne sans coordonnées : vérifié au retour du réseau / à la signature
 }
 // Au moment de la saisie : contrôle de la case qui vient d'être changée (non bloquant, mais son + rouge + message)
@@ -5183,6 +5214,7 @@ async function chargerFeuillePrecedenteVoiture() {
 }
 async function controleCompteurMatin__v126(idHtml, valeur) {
   const c = COMPTEURS_DEBUT_FIN[idHtml]; if (!c) return false;
+  try { if (idHtml !== "km-debut" && feuilleSansTaximetre(feuilleActuelle)) return false; } catch (_) {}   // v133 : pas de ticket
   const v = frNum(valeur); if (v === null) return false;
   const prec = await chargerFeuillePrecedenteVoiture(); if (!prec) return false;
   const pf = frNum(prec[c[1]]); if (pf === null || pf === v) return false;
@@ -5204,6 +5236,7 @@ function controleCompteursFin__v126(seulement) {
   const f = feuilleActuelle || {};
   for (const [a, b, nom] of PAIRES_DEBUT_FIN) {
     if (seulement && seulement !== b) continue;
+    try { if (a !== "km-debut" && feuilleSansTaximetre(feuilleActuelle)) continue; } catch (_) {}   // v133 : pas de ticket
     const da = frNum(f[champsEntete[a]] ?? document.getElementById(a).value), fb = frNum(document.getElementById(b).value || f[champsEntete[b]]);
     if (da !== null && fb !== null && fb < da) {
       signalerProbleme(document.getElementById(b).closest("div"), `${nom} — fin (${fb}) plus petit que le début (${da})`, "lis le compteur en fin de journée et tape le bon chiffre.");
@@ -7901,7 +7934,17 @@ document.getElementById("btn-signer").addEventListener("click", async () => {
   if (hf && !hf.value && feuilleDuJour()) { hf.value = heureMaintenantTexte(); hf.dispatchEvent(new Event("change")); }
   if (hf && hf.value && controleFinApresCourses(hf.value)) return;
   if (controleCompteursFin()) return;
-  for (const l of (lignesActuelles || [])) { if (!estLigneRelais(l) && !ligneVide(l) && await bloquerDistance(l, null, true)) return; }   // v122
+  // v132 : contrôle distance à la signature — 8 s maximum au total ; ce qui n'est pas vérifié ne bloque pas (⚑ admin)
+  { const finBudget = Date.now() + 8000;
+    for (const l of (lignesActuelles || [])) {
+      if (estLigneRelais(l) || ligneVide(l)) continue;
+      const reste = finBudget - Date.now();
+      if (reste <= 0 || navigator.onLine === false) { noterDistanceNonVerifiee(l, navigator.onLine === false ? "distances non vérifiées (hors ligne)" : "distance non vérifiée"); continue; }
+      let r = "timeout";
+      try { r = await Promise.race([problemeDistance(l), new Promise(ok => setTimeout(() => ok("timeout"), reste))]); } catch (e) { console.warn("distance signature", e); r = { attente: true }; }
+      if (r === "timeout" || (r && r.attente)) { console.warn("distance non vérifiée", l.id); noterDistanceNonVerifiee(l, navigator.onLine === false ? "distances non vérifiées (hors ligne)" : "distance non vérifiée"); continue; }
+      if (r && r.pb && await bloquerDistance(l, null, true)) return;
+    } }
   for (const l of (lignesActuelles || [])) { if (!estLigneRelais(l) && !ligneVide(l)) { const pb = problemesStricts(l).find(x => !/^Le lieu/.test(x.probleme)); if (pb) { alerteProbleme(l, pb); return; } } }
   const etape = document.getElementById("etape-signature");
   document.getElementById("chk-fin-journee").checked = false;
