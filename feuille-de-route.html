@@ -3180,6 +3180,31 @@ function esc(valeur) {
 }
 // 📝 Remarque de l'exploitant (écrite par l'admin, lecture seule pour le chauffeur) — imprimée pour les contrôleurs.
 // Noir / gris uniquement. Texte échappé, retours à la ligne conservés.
+// v137 (40) : remarque de l'exploitant PAR COURSE (lignes_feuille_route.remarque_exploitant, écrite par l'admin seulement)
+function dateRemarqueCourse(l) { try { const d = l && l.remarque_exploitant_at ? new Date(l.remarque_exploitant_at) : null; if (!d || isNaN(d)) return ""; const z = n => String(n).padStart(2, "0"); return z(d.getDate()) + "/" + z(d.getMonth() + 1) + " " + z(d.getHours()) + ":" + z(d.getMinutes()); } catch (e) { return ""; } }
+function ligneRemarqueImp(l, nbCols) {
+  try {
+    const t = l && l.remarque_exploitant ? String(l.remarque_exploitant).trim() : ""; if (!t) return "";
+    const q = dateRemarqueCourse(l);
+    return `<tr class="remarque-course"><td colspan="${nbCols}" style="text-align:left; font-size:7.5pt; font-style:italic; border-top:none;">Remarque de l'exploitant${q ? " (" + q + ")" : ""} : ${esc(t)}</td></tr>`;
+  } catch (e) { return ""; }
+}
+// 40 bis : cadre en bas de la dernière page — remarque globale + remarques par course
+function htmlRemarquesPied(f, lignes, nums) {
+  try {
+    const parCourse = (lignes || []).filter(l => l && l.remarque_exploitant && String(l.remarque_exploitant).trim());
+    const glob = f && f.note_exploitant ? String(f.note_exploitant).trim() : "";
+    if (!glob && !parCourse.length) return "";
+    const z = n => String(n).padStart(2, "0");
+    const dG = f && f.note_exploitant_at ? new Date(f.note_exploitant_at) : null;
+    const quandG = dG && !isNaN(dG) ? ` (contrôle du ${z(dG.getDate())}/${z(dG.getMonth() + 1)}/${dG.getFullYear()} ${z(dG.getHours())}:${z(dG.getMinutes())})` : "";
+    return `<div class="remarques-pied" style="border:1.5px solid #000; padding:5px 7px; margin:10px 0 4px; font-size:8pt; break-inside:avoid; page-break-inside:avoid;">
+      <div style="font-weight:bold; font-size:9pt;">Remarques de l'exploitant</div>
+      ${glob ? `<div style="white-space:pre-wrap; margin-top:3px;"><b>Feuille${quandG} :</b> ${esc(glob)}</div>` : ""}
+      ${parCourse.map((l, i) => { const n = (nums && l.id && nums.get(l.id)) || ((lignes || []).indexOf(l) + 1); const q = dateRemarqueCourse(l); return `<div style="margin-top:2px;"><b>Course n° ${n}${q ? " (" + q + ")" : ""} :</b> ${esc(String(l.remarque_exploitant).trim())}</div>`; }).join("")}
+    </div>`;
+  } catch (e) { return ""; }
+}
 function htmlRemarqueExploitant(f, pourImpression) {
   const texte = f && f.note_exploitant ? String(f.note_exploitant).trim() : "";
   if (!texte) return "";
@@ -8540,7 +8565,7 @@ document.getElementById("btn-imprimer-fr").addEventListener("click", async () =>
         })()}</td>
         <td>${celluleSommesImpression(l, fmtVal)}</td>
         <td class="pb">${Number(l.pourboire) > 0 ? esc(formatEuro(Number(l.pourboire)).replace(" €", "")) : ""}</td>
-      </tr>`;
+      </tr>` + ligneRemarqueImp(l, 11);
     }).join("");
     const totalPbF = pourboiresDesLignes(lignesF);
 
@@ -8598,7 +8623,7 @@ document.getElementById("btn-imprimer-fr").addEventListener("click", async () =>
         ${(() => { const v = totauxVueGlobale(lignesF); return `<tr><td>Uber (en ligne + cash) : <b>${esc(formatEuro(v.uber))}</b> — hors recette${v.nbBolt ? "<br>Bolt (en ligne + cash) : <b>" + esc(formatEuro(v.bolt)) + "</b> — hors recette" : ""}</td>
             <td>Recette (cash + carte) : <b>${esc(formatEuro(v.recette))}</b> <small>(${esc(texteAPartVueGlobale(v))})</small></td></tr>`; })()}
       </table>
-      ${htmlRemarqueExploitant(f, true)}
+      ${htmlRemarquesPied(f, lignesF, (typeof numerosCourses === 'function' ? numerosCourses(lignesF) : null))}
     `);
   }
 

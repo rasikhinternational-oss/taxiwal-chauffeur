@@ -2826,6 +2826,65 @@ function esc(valeur) {
 }
 // 📝 Remarque de l'exploitant (écrite par l'admin, lecture seule pour le chauffeur) — imprimée pour les contrôleurs.
 // Noir / gris uniquement. Texte échappé, retours à la ligne conservés.
+// v137 (40) : remarque de l'exploitant PAR COURSE (lignes_feuille_route.remarque_exploitant, écrite par l'admin seulement)
+function dateRemarqueCourse(l) { try { const d = l && l.remarque_exploitant_at ? new Date(l.remarque_exploitant_at) : null; if (!d || isNaN(d)) return ""; const z = n => String(n).padStart(2, "0"); return z(d.getDate()) + "/" + z(d.getMonth() + 1) + " " + z(d.getHours()) + ":" + z(d.getMinutes()); } catch (e) { return ""; } }
+function ligneRemarqueImp(l, nbCols) {
+  try {
+    const t = l && l.remarque_exploitant ? String(l.remarque_exploitant).trim() : ""; if (!t) return "";
+    const q = dateRemarqueCourse(l);
+    return `<tr class="remarque-course"><td colspan="${nbCols}" style="text-align:left; font-size:7.5pt; font-style:italic; border-top:none;">Remarque de l'exploitant${q ? " (" + q + ")" : ""} : ${esc(t)}</td></tr>`;
+  } catch (e) { return ""; }
+}
+// 40 bis : cadre en bas de la dernière page — remarque globale + remarques par course
+function htmlRemarquesPied(f, lignes, nums) {
+  try {
+    const parCourse = (lignes || []).filter(l => l && l.remarque_exploitant && String(l.remarque_exploitant).trim());
+    const glob = f && f.note_exploitant ? String(f.note_exploitant).trim() : "";
+    if (!glob && !parCourse.length) return "";
+    const z = n => String(n).padStart(2, "0");
+    const dG = f && f.note_exploitant_at ? new Date(f.note_exploitant_at) : null;
+    const quandG = dG && !isNaN(dG) ? ` (contrôle du ${z(dG.getDate())}/${z(dG.getMonth() + 1)}/${dG.getFullYear()} ${z(dG.getHours())}:${z(dG.getMinutes())})` : "";
+    return `<div class="remarques-pied" style="border:1.5px solid #000; padding:5px 7px; margin:10px 0 4px; font-size:8pt; break-inside:avoid; page-break-inside:avoid;">
+      <div style="font-weight:bold; font-size:9pt;">Remarques de l'exploitant</div>
+      ${glob ? `<div style="white-space:pre-wrap; margin-top:3px;"><b>Feuille${quandG} :</b> ${esc(glob)}</div>` : ""}
+      ${parCourse.map((l, i) => { const n = (nums && l.id && nums.get(l.id)) || ((lignes || []).indexOf(l) + 1); const q = dateRemarqueCourse(l); return `<div style="margin-top:2px;"><b>Course n° ${n}${q ? " (" + q + ")" : ""} :</b> ${esc(String(l.remarque_exploitant).trim())}</div>`; }).join("")}
+    </div>`;
+  } catch (e) { return ""; }
+}
+// v137 (40) : fenêtre « 📝 Remarque de l'exploitant » pour une course (texte libre + boutons rapides)
+function ouvrirRemarqueCourseFA(ligne, apres) {
+  try {
+    const RAPIDES = ["Erreur du chauffeur (non intentionnelle)", "Erreur du chauffeur", "Corrigé par l'exploitant", "Mauvais mode de paiement", "Mauvais type de course", "Index / km faux", "Heure fausse"];
+    const fond = document.createElement("div");
+    fond.style.cssText = "position:fixed; inset:0; z-index:100000; background:rgba(0,0,0,.45); display:flex; align-items:center; justify-content:center; padding:14px;";
+    const b = document.createElement("div");
+    b.style.cssText = "background:#fff; color:#222; width:100%; max-width:520px; border-radius:14px; padding:16px; font-family:inherit;";
+    b.innerHTML = `<div style="font-weight:800; font-size:1.05rem;">📝 Remarque de l'exploitant — cette course</div>
+      <div style="font-size:.82rem; color:#555; margin-top:4px;">Imprimée sous la course et en bas de la feuille. Le chauffeur la voit à l'impression mais ne peut pas la modifier.</div>
+      <div class="rq-rapides" style="display:flex; flex-wrap:wrap; gap:6px; margin-top:10px;"></div>
+      <textarea class="rq-texte" maxlength="500" rows="4" style="width:100%; box-sizing:border-box; margin-top:10px; padding:10px; border-radius:8px; border:1px solid #cfcfcd; font-size:1rem; font-family:inherit;"></textarea>
+      <div style="display:flex; gap:8px; margin-top:10px; flex-wrap:wrap;">
+        <button type="button" class="rq-ok" style="flex:1; padding:12px; border-radius:10px; border:none; background:var(--vert,#1f8a4c); color:#fff; font-weight:800;">Enregistrer</button>
+        ${ligne.remarque_exploitant ? `<button type="button" class="rq-suppr" style="flex:1; padding:12px; border-radius:10px; border:1px solid #9a9a98; background:#fff; font-weight:700;">Supprimer</button>` : ""}
+        <button type="button" class="rq-annuler" style="flex:1; padding:12px; border-radius:10px; border:1px solid #cfcfcd; background:#fff;">Annuler</button>
+      </div>`;
+    const ta = b.querySelector(".rq-texte"); ta.value = ligne.remarque_exploitant || "";
+    RAPIDES.forEach(r => { const x = document.createElement("button"); x.type = "button"; x.textContent = r; x.style.cssText = "padding:8px 10px; border-radius:16px; border:1px solid #9a9a98; background:#f7f7f5; font-size:.85rem;";
+      x.addEventListener("click", () => { const v = ta.value.trim(); ta.value = v ? (v.includes(r) ? v : v + " · " + r) : r; ta.focus(); }); b.querySelector(".rq-rapides").appendChild(x); });
+    const fermer = () => fond.remove();
+    const enregistrer = async (texte) => {
+      const maj = { remarque_exploitant: texte || null, remarque_exploitant_at: texte ? new Date().toISOString() : null };
+      const { error } = await supabase.from("lignes_feuille_route").update(maj).eq("id", ligne.id);
+      if (error) { toastAdmin("Erreur : " + error.message + (/remarque_exploitant/.test(error.message || "") ? " — colonne pas encore créée en base (SQL du changement 40)" : ""), "#b3141b"); return; }
+      Object.assign(ligne, maj); fermer(); toastAdmin(texte ? "✅ Remarque enregistrée" : "🗑️ Remarque supprimée"); try { apres && apres(); } catch (_) {}
+    };
+    b.querySelector(".rq-ok").addEventListener("click", () => enregistrer(ta.value.trim()));
+    const sp = b.querySelector(".rq-suppr"); if (sp) sp.addEventListener("click", () => enregistrer(""));
+    b.querySelector(".rq-annuler").addEventListener("click", fermer);
+    fond.addEventListener("click", (e) => { if (e.target === fond) fermer(); });
+    fond.appendChild(b); document.body.appendChild(fond); setTimeout(() => { try { ta.focus(); } catch (_) {} }, 50);
+  } catch (e) { console.warn("ouvrirRemarqueCourseFA", e); }
+}
 function htmlRemarqueExploitant(f, pourImpression) {
   const texte = f && f.note_exploitant ? String(f.note_exploitant).trim() : "";
   if (!texte) return "";
@@ -13963,7 +14022,7 @@ function construireFeuilleAdmin(feuille, lignes, dateChoisie, chauffeur, numeroF
         <button class="btn-nouvelle-course-fa">+ Course</button>
         <button class="btn-plein-ecran-fa" style="background:#3b82c4; color:#fff; border:none;">🔍 Plein écran</button>
         <button class="btn-imprimer-fa">🖨️ Imprimer / PDF</button>
-        <button class="btn-remarque-fa" style="background:#f2f2f0; color:#222; border:1px solid #9a9a98;">📝 Remarque de l'exploitant${feuille.note_exploitant ? " ✓" : ""}</button>
+        <button class="btn-remarque-fa" style="background:#fff3cd; color:#222; border:2px solid #222; font-weight:800;">📝 Remarque de l'exploitant${feuille.note_exploitant ? " ✓" : ""}</button>
         <button class="btn-verif-feuille-fa" style="background:#eef3f8; color:#2f4f6f; border:1px solid #b9cadb;">🔍 Vérifier la feuille</button>
         <button class="btn-arrets-km-fa" style="background:#fff8e6; color:#7a5200; border:1px solid #e8c77a;">🛑 Arrêts &amp; km</button>
         <button class="btn-traceur-fa" style="background:#e9f6ee; color:#1d6b3a; border:1px solid #9fd3b2;">🛰️ Vérifier avec le traceur</button>
@@ -14866,6 +14925,17 @@ function construireLigneAdmin(ligne, numeroAffiche, ctx) {
     btnSuivi.addEventListener("click", (e) => { e.stopPropagation(); if (typeof proposerSuiviDepuisGarage === "function") proposerSuiviDepuisGarage(ligne, ctx.feuille); });
     actionsLigneFA.appendChild(btnSuivi);
   }
+
+  // v137 (40) : 📝 Remarque de l'exploitant sur CETTE course (imprimée sous la course et en bas de la feuille)
+  try {
+    const btnRq = document.createElement("button");
+    const majBtnRq = () => { btnRq.textContent = ligne.remarque_exploitant ? "📝 Remarque ✓" : "📝 Remarque"; btnRq.title = ligne.remarque_exploitant || ""; };
+    majBtnRq();
+    btnRq.style.cssText = "background:#f2f2f0; color:#222; border:1px solid #9a9a98;";
+    btnRq.addEventListener("click", (e) => { e.stopPropagation(); ouvrirRemarqueCourseFA(ligne, () => { majBtnRq(); try { const rl3 = entete.querySelector(".rl3"); if (rl3) { let b = rl3.querySelector(".chip-remarque-fa"); if (ligne.remarque_exploitant && !b) { b = document.createElement("span"); b.className = "chip-fa chip-remarque-fa"; b.textContent = "📝 remarque"; rl3.appendChild(b); } if (!ligne.remarque_exploitant && b) b.remove(); } } catch (_) {} }); });
+    actionsLigneFA.appendChild(btnRq);
+    if (ligne.remarque_exploitant) { const rl3 = entete.querySelector(".rl3"); if (rl3) { const b = document.createElement("span"); b.className = "chip-fa chip-remarque-fa"; b.title = ligne.remarque_exploitant; b.textContent = "📝 remarque"; rl3.appendChild(b); } }
+  } catch (e) { console.warn("remarque course", e); }
 
   const btnSupprimer = document.createElement("button");
   btnSupprimer.textContent = "Supprimer";
@@ -16115,7 +16185,7 @@ function imprimerFeuilleDeRoute(feuille, lignes, chauffeur, dateChoisie, fenetre
       <td>${sansTaxiImpFA && l.id && !estLigneUberImp(l) && !estLigneBoltImp(l) ? `<span style="font-size:8px; font-weight:bold;">Sans taximètre</span>` + (l.mode_paiement === "facture" ? `<br><b style="font-size:8px;">FACTURE${frNum(l.prix_taximetre) !== null ? " " + esc(l.prix_taximetre) : ""}</b>` : "") : cellulePrixImpression(l)}</td>
       <td>${celluleSommesImpression(l, fmtNombre)}</td>
       <td class="pb">${Number(l.pourboire) > 0 ? esc(eurosFr(l.pourboire).replace(" €", "")) : ""}</td>
-    </tr>`;
+    </tr>` + ligneRemarqueImp(l, 11);
   }).join("");
   const totauxImpression = totauxLignesFA(lignes);
 
@@ -16229,7 +16299,7 @@ function imprimerFeuilleDeRoute(feuille, lignes, chauffeur, dateChoisie, fenetre
       ${ligneBoltImpression(lignes)}
       ${(() => { const r = totalFacturesFA(lignes); return r.nb ? `<tr><td colspan="2" style="text-align:left;">Factures (hors recette, déclarées à part) : <b>${r.nb} course${r.nb > 1 ? "s" : ""} · ${esc(texteTotalFacturesFA(r).replace(".", ","))}</b></td></tr>` : ""; })()}
     </table>
-    ${htmlRemarqueExploitant(feuille, true)}
+    ${htmlRemarquesPied(feuille, lignes, numsImp)}
     </div>
     <template id="tpl-pied">
       <div class="signature">Signature du chauffeur : ______________________________</div>
