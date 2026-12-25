@@ -3186,7 +3186,7 @@ function ligneRemarqueImp(l, nbCols) {
   try {
     const t = l && l.remarque_exploitant ? String(l.remarque_exploitant).trim() : ""; if (!t) return "";
     const q = dateRemarqueCourse(l);
-    return `<tr class="remarque-course"><td colspan="${nbCols}" style="text-align:left; font-size:7.5pt; font-style:italic; border-top:none;">Remarque de l'exploitant${q ? " (" + q + ")" : ""} : ${esc(t)}</td></tr>`;
+    return `<tr class="remarque-course"><td colspan="${nbCols}" style="text-align:left; font-size:7.5pt; font-style:italic; border-top:none;">Remarque de l'exploitant : ${esc(t)}</td></tr>`;
   } catch (e) { return ""; }
 }
 // 40 bis : cadre en bas de la dernière page — remarque globale + remarques par course
@@ -3200,8 +3200,8 @@ function htmlRemarquesPied(f, lignes, nums) {
     const quandG = dG && !isNaN(dG) ? ` (contrôle du ${z(dG.getDate())}/${z(dG.getMonth() + 1)}/${dG.getFullYear()} ${z(dG.getHours())}:${z(dG.getMinutes())})` : "";
     return `<div class="remarques-pied" style="border:1.5px solid #000; padding:5px 7px; margin:10px 0 4px; font-size:8pt; break-inside:avoid; page-break-inside:avoid;">
       <div style="font-weight:bold; font-size:9pt;">Remarques de l'exploitant</div>
-      ${glob ? `<div style="white-space:pre-wrap; margin-top:3px;"><b>Feuille${quandG} :</b> ${esc(glob)}</div>` : ""}
-      ${parCourse.map((l, i) => { const n = (nums && l.id && nums.get(l.id)) || ((lignes || []).indexOf(l) + 1); const q = dateRemarqueCourse(l); return `<div style="margin-top:2px;"><b>Course n° ${n}${q ? " (" + q + ")" : ""} :</b> ${esc(String(l.remarque_exploitant).trim())}</div>`; }).join("")}
+      ${glob ? `<div style="white-space:pre-wrap; margin-top:3px;"><b>Feuille :</b> ${esc(glob)}</div>` : ""}
+      ${parCourse.map((l, i) => { const n = (nums && l.id && nums.get(l.id)) || ((lignes || []).indexOf(l) + 1); const q = dateRemarqueCourse(l); return `<div style="margin-top:2px;"><b>Course n° ${n} :</b> ${esc(String(l.remarque_exploitant).trim())}</div>`; }).join("")}
     </div>`;
   } catch (e) { return ""; }
 }
@@ -3217,7 +3217,7 @@ function htmlRemarqueExploitant(f, pourImpression) {
   return `<div class="remarque-exploitant" style="${style}">
     <div style="font-weight:bold;">Remarque de l'exploitant</div>
     <div style="white-space:pre-wrap; word-break:break-word; margin-top:2px;">${esc(texte)}</div>
-    ${quand ? `<div style="font-size:${pourImpression ? "7pt" : ".75rem"}; color:#555; margin-top:3px;">${quand}</div>` : ""}
+    ${""/* 40 ter : jamais de date/heure affichée (note_exploitant_at gardé en base) */}
   </div>`;
 }
 
