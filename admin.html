@@ -1537,6 +1537,9 @@ window.onerror = function(msg, url, line, col, err) {
   /* FX-CSS>> */
   .fx-bandeau-fa{ margin:8px 0 6px; }
   .ligne-admin .probleme-caisse-fa .fx-btn-carte{ margin:6px 0 0; }
+
+/* v137 (41) : corbeille masquée (aucune trace de suppression affichée) */
+#corbeille-fa{ display:none !important; }
 </style>
 <style id="tw-theme-v1">
 /* ===== Thème Taxi Wal v1 — couche purement visuelle (CSS seul) ===== */
@@ -1741,7 +1744,7 @@ nav button.actif{ background:var(--tw-vert-fonce); border-color:var(--tw-vert-fo
 <section id="section-feuilles">
   <button type="button" id="btn-vehicules-du-jour-fa">🚗 Véhicules du jour — quelle voiture pour quel chauffeur</button>
   <div id="demandes-chauffeurs-fa"></div>
-  <div id="corbeille-fa" style="display:none;"><button type="button" id="btn-corbeille-fa" style="width:100%; padding:10px; border-radius:10px; border:1px solid #cfcfcd; background:#f7f7f5; color:#333; font-weight:700; font-size:.9rem; cursor:pointer;">🗑️ Corbeille (courses retirées, 30 jours)</button><div id="liste-corbeille-fa" style="display:none;"></div></div>
+  <div id="corbeille-fa" style="display:none;"><button type="button" id="btn-corbeille-fa" style="width:100%; padding:10px; border-radius:10px; border:1px solid #cfcfcd; background:#f7f7f5; color:#333; font-weight:700; font-size:.9rem; cursor:pointer;">🗑️ Corbeille (courses retirées, 2 jours)</button><div id="liste-corbeille-fa" style="display:none;"></div></div>
   <div id="recus-fa" style="margin:0 0 12px;"><button type="button" id="btn-recus-fa" style="width:100%; padding:10px; border-radius:10px; border:1px solid #9bb7d4; background:#eaf1f8; color:#1f3d5c; font-weight:700; font-size:.9rem; cursor:pointer;">🧾 Reçus / factures à faire (30 jours)</button><div id="liste-recus-fa" style="display:none;"></div></div>
   <div id="feuilles-sous-onglets">
     <button class="actif" id="btn-vue-jour-fa">📅 Vue du jour</button>
@@ -7405,11 +7408,11 @@ function construireCarteAdmin(course) {
     corps.appendChild(bChCh);
   }
 
-  if (course.reste_a_payer != null || course.prix_precedent != null) {
+  if (course.reste_a_payer != null) {   // v137 (41) : plus d'affichage « prix corrigé / ancien prix »
     const infoPrix = document.createElement("div");
     infoPrix.style.cssText = "background:#fff7e6; border:1px solid #f0d49a; border-radius:10px; padding:8px 10px; margin:8px 0; font-size:.86rem;";
     const totalA = (Number(course.prix) || 0) + (Number(course.surprime) || 0);
-    infoPrix.innerHTML = (course.prix_precedent != null ? `✏️ Prix corrigé${course.prix_modifie_at ? " le " + esc(quandCourseTexte(course.prix_modifie_at)) : ""} : <s>${esc(eurosFr(course.prix_precedent))}</s> → <b>${esc(eurosFr(course.prix))}</b>${course.prix_modifie_motif ? " · " + esc(course.prix_modifie_motif) : ""}<br>` : "") +
+    infoPrix.innerHTML = ("") +
       (course.reste_a_payer != null ? (Number(course.reste_a_payer) < 0
         ? `💸 <b>À rembourser au client : ${esc(eurosFr(-Number(course.reste_a_payer)))}</b> (total ${esc(eurosFr(totalA))})`
         : `💶 Total ${esc(eurosFr(totalA))} — déjà payé ${esc(eurosFr(totalA - Number(course.reste_a_payer)))} — <b>reste à payer ${esc(eurosFr(course.reste_a_payer))}</b>`) : "");
@@ -7599,7 +7602,7 @@ function construireCarteAdmin(course) {
     blocP.style.cssText = "display:none; background:#fffaf0; border:1px solid #f0d49a; border-radius:10px; padding:10px; margin-top:6px; font-size:.88rem;";
     const surp = Number(course.surprime) || 0;
     blocP.innerHTML = `
-      <div style="margin-bottom:6px;">Prix actuel : <b>${esc(eurosFr(course.prix))}</b>${surp ? ` + surprime ${esc(eurosFr(surp))}` : ""}${course.prix_precedent != null ? ` <span style="color:var(--gris);">(avant : <s>${esc(eurosFr(course.prix_precedent))}</s>)</span>` : ""}</div>
+      <div style="margin-bottom:6px;">Prix actuel : <b>${esc(eurosFr(course.prix))}</b>${surp ? ` + surprime ${esc(eurosFr(surp))}` : ""}</div>
       <label style="display:block; font-size:.78rem; color:var(--gris);">Nouveau prix (€)${surp ? " — hors surprime" : ""}</label>
       <input type="number" step="0.5" min="0" class="mp-prix" value="${course.prix ?? ""}" style="width:100%;">
       <label style="display:block; font-size:.78rem; color:var(--gris); margin-top:6px;">Motif (optionnel, envoyé au client)</label>
@@ -12728,11 +12731,11 @@ async function demanderCodeEtSupprimerFeuille(feuilleId, nom, dateChoisie, nbLig
   return true;
 }
 
-// ================== CORBEILLE : courses retirées des feuilles de route (30 jours) + restauration ==================
+// ================== CORBEILLE : courses retirées des feuilles de route (2 jours — la base purge après 2 jours) + restauration ==================
 async function chargerCorbeilleFA() {
   const zone = document.getElementById("liste-corbeille-fa");
   zone.innerHTML = `<div style="padding:10px; color:#666;">Chargement…</div>`;
-  const { data, error } = await supabase.rpc("admin_corbeille", { p_jours: 30 });
+  const { data, error } = await supabase.rpc("admin_corbeille", { p_jours: 2 });
   if (error) { zone.innerHTML = `<div style="padding:10px; color:var(--rouge);">Erreur : ${esc(error.message)}</div>`; return; }
   const liste = (data || []).slice().sort((a, b) => String(b.date_service || "").localeCompare(String(a.date_service || "")) || String(a.chauffeur || "").localeCompare(String(b.chauffeur || "")) || (Number(a.ligne?.n_ordre) || 0) - (Number(b.ligne?.n_ordre) || 0));
   if (!liste.length) { zone.innerHTML = `<div style="padding:10px; color:#666;">Aucune course retirée ces 30 derniers jours.</div>`; return; }
@@ -14012,7 +14015,7 @@ function construireFeuilleAdmin(feuille, lignes, dateChoisie, chauffeur, numeroF
             ${optionsVehiculesAdmin(feuille.vehicule_id, feuille.date_service || dateChoisie)}
           </select>
           <span>· 🕐 ${feuille.heure_debut ? String(feuille.heure_debut).slice(0, 5) : "--:--"} → ${feuille.heure_fin ? String(feuille.heure_fin).slice(0, 5) : (feuille.heure_debut ? "en service" : "--:--")}${feuille.heure_debut && feuille.heure_fin ? (() => { const d = minutesDepuisHeure(String(feuille.heure_debut).slice(0, 5)), f = minutesDepuisHeure(String(feuille.heure_fin).slice(0, 5)); return (d !== null && f !== null) ? " (" + formatDureeMinutes((f - d + 1440) % 1440) + ")" : ""; })() : ""}</span>
-          <span>· ${feuille.verrouillee ? "🔒 Signée / clôturée" : "En cours"}<span class="recette-entete-fa">${texteRecetteEnteteFA(feuille, lignes)}</span>${feuille.verifiee_admin ? " · ✅ vérifiée le " + new Date(feuille.verifiee_admin_a).toLocaleDateString("fr-BE") + " (gardée 15 jours après « imprimée et classée »)" : ""}</span>
+          <span>· ${feuille.verrouillee ? "🔒 Signée / clôturée" : "En cours"}<span class="recette-entete-fa">${texteRecetteEnteteFA(feuille, lignes)}</span>${feuille.verifiee_admin ? " · ✅ vérifiée" : ""}</span>
         </div>
       </div>
       <div class="entete-fa-actions">
