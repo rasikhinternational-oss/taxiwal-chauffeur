@@ -3614,6 +3614,21 @@ function afficherPastilleNouveautes() {
   }
   // Fenêtre ouverte (ex. « Nouvelle course ») : la pastille masquerait ses boutons du bas → cachée
   // pendant ce temps (l'actualisation reste en attente et se fera une fois la fenêtre fermée)
+  // v143 (62) : sur l'ACCUEIL (tuiles visibles) la pastille ne reste pas : elle se place plus haut et disparaît seule après 6 s
+  // (l'actualisation reste en attente et se fait comme avant) ; ailleurs, fonctionnement inchangé.
+  const nav62 = document.querySelector("header nav");
+  const accueil62 = !!(nav62 && nav62.offsetParent !== null && !document.body.classList.contains("mode-section-admin"));
+  clearTimeout(p._t62);
+  if (accueil62) {
+    p.style.bottom = "calc(env(safe-area-inset-bottom,0px) + 74px)";
+    if (p._vue62) { p.style.display = "none"; return; }
+    p._vue62 = true;
+    p.style.display = fenetreOuverteAdmin() ? "none" : "block";
+    p._t62 = setTimeout(() => { p.style.display = "none"; }, 6000);
+    return;
+  }
+  p._vue62 = false;
+  p.style.bottom = "calc(env(safe-area-inset-bottom,0px) + 14px)";
   p.style.display = fenetreOuverteAdmin() ? "none" : "block";
 }
 function fenetreOuverteAdmin() {
@@ -3623,6 +3638,7 @@ function executerRafraichissementsEnAttente() {
   const fns = [...rafraichissementsEnAttente.values()];
   rafraichissementsEnAttente.clear();
   const p = document.getElementById("pastille-nouveautes");
+  if (p) { p._vue62 = false; clearTimeout(p._t62); }
   if (p) p.style.display = "none";
   fns.forEach(fn => { try { fn(); } catch (e) { console.warn("rafraîchissement :", e); } });
 }
@@ -18769,6 +18785,17 @@ async function majBoutonCapturesUber() {
     b.textContent = "📸 Captures Uber / Bolt (" + n + " nouvelle" + (n > 1 ? "s" : "") + ")";
     b.style.background = n ? "#ff8c00" : "#fff";
     b.style.color = n ? "#fff" : "#111";
+    // v143 (62) : 0 nouvelle → petite pastille sur la ligne des pastilles sonnerie ; sinon grand bouton visible (comme avant)
+    const zs = document.getElementById("fa58-sonnerie"), ancre = document.getElementById("bandeau-alertes-vehicules");
+    if (!n && zs) {
+      b.dataset.petit62 = "1"; b.textContent = "📸 Captures (0)";
+      b.style.width = "auto"; b.style.margin = "0"; b.style.padding = "6px 8px"; b.style.fontSize = ".78rem"; b.style.borderRadius = "999px"; b.style.borderWidth = "1.5px"; b.style.flex = "0 0 auto"; b.style.whiteSpace = "nowrap";
+      if (b.parentNode !== zs) zs.appendChild(b);
+    } else {
+      b.dataset.petit62 = "";
+      b.style.width = "100%"; b.style.margin = "6px 0"; b.style.padding = "14px"; b.style.fontSize = "1.05rem"; b.style.borderRadius = "10px"; b.style.borderWidth = "2px"; b.style.flex = ""; b.style.whiteSpace = "";
+      if (ancre && b.previousElementSibling !== ancre) ancre.insertAdjacentElement("afterend", b);
+    }
   } catch (_) {}
 }
 function ouvrirOngletAdmin(onglet) {
@@ -19737,15 +19764,43 @@ window.twImprimerTrajetsPrives=async function(opts){
     var G58=["demandes-clients","nouvelle-course","courses","carnet","feuilles","par-chauffeur"], M58=["carte","messages","paiements","vehicules-jour","controle-uber","anomalies"];
     items.forEach(function(x){ if(!x.tuile) return; x.tuile.classList.remove("twa-petite"); x.tuile.classList.add(G58.indexOf(x.id)>=0?"tw58-g":M58.indexOf(x.id)>=0?"tw58-m":"tw58-p"); });
     var st58=document.createElement("style"); st58.id="tw58-accueil";
-    st58.textContent="header nav{grid-template-columns:repeat(12,minmax(0,1fr))!important}"
-      +"header nav > button{grid-column:span 3}"
-      +"header nav > button.twa-tuile.tw58-g{grid-column:span 6!important;min-height:88px!important;font-size:1.02rem!important;padding:10px 6px!important}"
-      +"header nav > button.twa-tuile.tw58-g .twa-i{font-size:1.9rem!important}"
-      +"header nav > button.twa-tuile.tw58-m,header nav > button[data-onglet=centrale]{grid-column:span 4!important;min-height:66px!important;font-size:.84rem!important;padding:8px 4px!important}"
-      +"header nav > button[data-onglet=centrale]{order:8!important}"
-      +"header nav > button.twa-tuile.tw58-p{grid-column:span 3!important;min-height:52px!important;font-size:.68rem!important;padding:5px 3px!important;border-radius:12px!important;gap:2px}"
-      +"header nav > button.twa-tuile.tw58-p .twa-i{font-size:1.1rem!important}";
-    document.head.appendChild(st58);
+    // v143 (62) : vraie cause du 58 — la règle « header nav{repeat(6,…)!important} » (style plus bas dans la page) gagnait sur
+    // celle-ci (même spécificité, placée avant) → grille 6 colonnes : grands = ligne entière, moyens = 2/3, petits = 1/2.
+    // Sélecteurs renforcés (html body …) : 12 colonnes sur téléphone, 12 aussi sur grand écran avec d'autres largeurs.
+    var N="html body header nav", B=N+" > button";
+    st58.textContent=N+"{display:grid!important;grid-template-columns:repeat(12,minmax(0,1fr))!important;gap:8px!important;width:auto!important;max-width:none}"
+      +B+"{grid-column:span 3!important;width:auto!important;max-width:none!important;min-width:0!important;margin:0!important;box-sizing:border-box;overflow:hidden;overflow-wrap:anywhere}"
+      +B+".tw58-g{grid-column:span 6!important;min-height:110px!important;font-size:1rem!important;padding:10px 6px!important}"
+      +B+".tw58-g .twa-i{font-size:1.9rem!important}"
+      +B+".tw58-m,"+B+"[data-onglet=centrale]{grid-column:span 4!important;min-height:90px!important;font-size:.82rem!important;padding:8px 4px!important}"
+      +B+".tw58-m .twa-i{font-size:1.45rem!important}"
+      +B+"[data-onglet=centrale]{order:8!important;display:flex!important;flex-direction:column;align-items:center;justify-content:center;gap:4px;border:none!important;border-radius:16px!important;background:#0f5f4a!important;color:#fff!important;font-weight:800!important;line-height:1.15!important;text-align:center;opacity:1!important;filter:none!important;box-shadow:0 3px 10px rgba(0,0,0,.14)!important}"
+      +B+".tw58-p{grid-column:span 3!important;min-height:72px!important;font-size:.75rem!important;line-height:1.1!important;padding:5px 3px!important;border-radius:12px!important;gap:2px}"
+      +B+".tw58-p .twa-i{font-size:1.2rem!important}"
+      +"@media (min-width:900px){"+N+"{max-width:1100px;margin-left:auto!important;margin-right:auto!important}"
+      +B+","+B+".tw58-p{grid-column:span 2!important}"+B+".tw58-g{grid-column:span 4!important}"+B+".tw58-m,"+B+"[data-onglet=centrale]{grid-column:span 3!important}}";
+    document.body.appendChild(st58);
+    // v143 (62) : petites tuiles dans « ➕ Plus d'options (n) ▾ », fermé par défaut (choix gardé sur l'appareil) ; grands/moyens toujours visibles
+    var nav62=document.querySelector("header nav"), CLE62P="tw62_plus_options_ouvert";
+    if(nav62){
+      var plus62=document.createElement("button"); plus62.type="button"; plus62.id="tw62-plus"; nav62.insertBefore(plus62, nav62.firstChild);
+      var ouv62=false; try{ ouv62=localStorage.getItem(CLE62P)==="1"; }catch(_){}
+      var majPlus62=function(){
+        var ps=[].filter.call(nav62.querySelectorAll("button.tw58-p"),function(b){ return !b.classList.contains("twa-hors-accueil"); });
+        var mn=ps.reduce(function(m,b){ var o=parseInt(b.style.order,10); return isNaN(o)?m:Math.min(m,o); },9999);
+        plus62.style.order=String(mn===9999?899:mn);
+        plus62.style.display=ps.length?"":"none";
+        plus62.textContent="➕ Plus d'options ("+ps.length+") "+(ouv62?"▴":"▾");
+        plus62.setAttribute("aria-expanded",ouv62?"true":"false");
+        nav62.classList.toggle("tw62-ferme",!ouv62);
+      };
+      plus62.addEventListener("click",function(ev){ ev.stopPropagation(); ouv62=!ouv62; try{ localStorage.setItem(CLE62P,ouv62?"1":"0"); }catch(_){} majPlus62(); });
+      var st62p=document.createElement("style");
+      st62p.textContent="html body header nav > button#tw62-plus{grid-column:1/-1!important;min-height:40px!important;padding:8px!important;border-radius:12px!important;border:1.5px dashed #8a919c!important;background:#fff!important;color:#3a4250!important;font-weight:800!important;font-size:.88rem!important;box-shadow:none!important}"
+        +"html body header nav.tw62-ferme > button.tw58-p{display:none!important}";
+      document.body.appendChild(st62p);
+      majPlus62(); setInterval(majPlus62,2000);
+    }
   }catch(e){ console.warn("[accueil v58]",e); }
   try{ supabase.auth.onAuthStateChange(function(ev,s){ if(s&&s.user) acc.utilisateur(s.user.id); }); }catch(e){}
   var bm=document.getElementById("btn-menu-admin");
@@ -20112,6 +20167,21 @@ body.mode-section-admin #tw90-dispo{display:none!important}
     +'<div class="t90-r occ"><span class="t90-l">🔴 Occupés <span class="t90-n"></span></span><div class="t90-s"></div></div>'
     +'<div class="t90-r hs"><span class="t90-l">⚪ Hors service <span class="t90-n"></span></span><div class="t90-s"></div></div>';
   ancre.insertAdjacentElement("beforebegin", box);
+  // v143 (62) : barre repliable d'une ligne, fermée par défaut (choix gardé sur l'appareil) ; ouverte = détail inchangé
+  var CLE62="tw62_dispo_ouvert", res62=document.createElement("button"); res62.type="button"; res62.className="t90-resume";
+  res62.textContent="🟢 … dispo ▾"; box.insertBefore(res62, box.firstChild);
+  var ouvert62=false; try{ ouvert62=localStorage.getItem(CLE62)==="1"; }catch(_){}
+  function maj62(){ box.classList.toggle("t62-ouvert", ouvert62); res62.setAttribute("aria-expanded", ouvert62?"true":"false"); }
+  res62.addEventListener("click",function(ev){ ev.stopPropagation(); ouvert62=!ouvert62; try{ localStorage.setItem(CLE62, ouvert62?"1":"0"); }catch(_){} maj62(); resume62(); });
+  function resume62(){ var n=function(c){ var e=box.querySelector(c+" .t90-n"); return Number(e&&e.textContent)||0; };
+    var d=n(".dispo"), o=n(".occ"), h=n(".hs");
+    res62.textContent="🟢 "+d+" dispo · 🔴 "+o+" occupé"+(o>1?"s":"")+" · ⚪ "+h+" hors service "+(ouvert62?"▴":"▾"); }
+  maj62();
+  var st62=document.createElement("style");
+  st62.textContent="#tw90-dispo .t90-resume{display:block;width:100%!important;margin:0!important;padding:5px 6px!important;border:none!important;background:transparent!important;color:#111!important;font-weight:800;font-size:.8rem;text-align:left;cursor:pointer;box-shadow:none!important;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}"
+    +"#tw90-dispo:not(.t62-ouvert) .t90-r{display:none!important}#tw90-dispo:not(.t62-ouvert){padding:2px 6px!important;margin:2px 0 6px!important}"
+    +"html body header nav{margin-top:8px!important}#bandeau-alertes-vehicules:empty{display:none}";
+  document.head.appendChild(st62);
   var E=function(v){ return String(v==null?"":v).replace(/[&<>"']/g,function(c){return {"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c];}); };
   var prenom=function(n){ return String(n||"").trim().split(/\s+/)[0]||"Chauffeur"; };
   var depuis=function(iso){ if(!iso) return ""; var m=Math.max(0,Math.round((Date.now()-new Date(iso).getTime())/60000)); return m<60?m+" min":Math.floor(m/60)+" h "+String(m%60).padStart(2,"0"); };
@@ -20191,6 +20261,7 @@ body.mode-section-admin #tw90-dispo{display:none!important}
       z.innerHTML=l.length? l.map(function(x){ return '<button type="button" class="t90-c" data-ch="'+E(x.id)+'"'+(x.prive?' data-prive="1"':'')+'><b>'+E(x.nom)+'</b>'+(x.det?'<i>'+E(x.det)+'</i>':'')+'</button>'; }).join("")
         : '<span class="t90-v">'+(k==="disponible"?"personne pour le moment":"—")+'</span>';
     });
+    resume62();
   }
   box.addEventListener("click",function(ev){
     var b=ev.target.closest(".t90-c"); if(!b) return;
@@ -20745,7 +20816,7 @@ body.mode-section-admin #tw90-dispo{display:none!important}
       let z = document.getElementById("fa58-sonnerie");
       if (!z) {
         z = document.createElement("div"); z.id = "fa58-sonnerie";
-        z.style.cssText = "margin:0 0 10px; display:flex; flex-wrap:wrap; gap:8px; align-items:center;";
+        z.style.cssText = "margin:0 0 8px; display:flex; flex-wrap:wrap; gap:6px; align-items:center;";
         nav.parentNode.insertBefore(z, nav);
         const st = document.createElement("style"); st.textContent = "body.mode-section-admin #fa58-sonnerie{display:none!important} #fa58-sonnerie button{width:auto;margin:0;cursor:pointer}";
         document.head.appendChild(st);
@@ -20775,6 +20846,7 @@ body.mode-section-admin #tw90-dispo{display:none!important}
       const sonOk = sonDebloque && !!ctxA && ctxA.state === "running";
       const coupe = coupeeJusqua();
       const pill = "padding:9px 14px; border-radius:999px; border:none; font-weight:900; font-size:.95rem; box-shadow:0 2px 8px rgba(0,0,0,.18);";
+      const pill62 = "flex:1 1 0; min-width:0; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; padding:6px 8px; border-radius:999px; border:none; font-weight:800; font-size:.78rem; box-shadow:0 1px 5px rgba(0,0,0,.15);";
       let h = "";
       if (!sonOk || !notifOk) {
         h += '<button type="button" data-s58="activer" style="flex:1 1 100%; padding:16px; border-radius:14px; border:none; background:#b3141b; color:#fff; font-weight:900; font-size:1.2rem; box-shadow:0 6px 18px rgba(0,0,0,.3);">🔔 Activer la sonnerie</button>';
@@ -20783,8 +20855,8 @@ body.mode-section-admin #tw90-dispo{display:none!important}
       if (coupe) {
         h += '<button type="button" data-s58="reactiver" style="' + pill + ' background:#475569; color:#fff;">😴 Sonnerie coupée sur ce téléphone' + (coupe - Date.now() < 7 * 24 * 3600e3 ? " (jusqu'à " + hm58(coupe) + ")" : "") + ' · toucher pour réactiver</button>';
       } else {
-        if (sonOk && notifOk) h += '<button type="button" data-s58="tester" style="' + pill + ' background:#178a46; color:#fff;">🔔 Sonnerie active</button>';
-        h += '<button type="button" data-s58="couper" style="' + pill + ' background:#fff; color:#111; border:1.5px solid #cfd4da;">😴 Couper sur ce téléphone</button>';
+        if (sonOk && notifOk) h += '<button type="button" data-s58="tester" style="' + pill62 + ' background:#178a46; color:#fff;">🔔 Sonnerie active</button>';
+        h += '<button type="button" data-s58="couper" style="' + pill62 + ' background:#fff; color:#111; border:1.5px solid #cfd4da;">😴 Couper sur ce téléphone</button>';
         if (choix58) h += '<div style="flex:1 1 100%; display:flex; flex-wrap:wrap; gap:6px; align-items:center; background:#fff; color:#111; border-radius:12px; padding:8px;">'
           + '<button type="button" data-s58="c7" style="' + pill + ' background:#1d4f86; color:#fff;">Jusqu\'à 7 h</button>'
           + '<button type="button" data-s58="c1h" style="' + pill + ' background:#1d4f86; color:#fff;">Pendant 1 h</button>'
@@ -20794,6 +20866,8 @@ body.mode-section-admin #tw90-dispo{display:none!important}
           + '<div style="flex:1 1 100%; font-size:.8rem; color:#555">Seulement ce téléphone : les autres appareils connectés à l\'admin continuent de sonner. Le bandeau rouge reste affiché si l\'app est ouverte.</div></div>';
       }
       if (z._h !== h) { z.innerHTML = h; z._h = h; }
+      // v143 (62) : la petite pastille « 📸 Captures » (0 nouvelle) reste sur cette ligne
+      try { const c62 = document.getElementById("btn-captures-uber-accueil"); if (c62 && c62.dataset.petit62 === "1" && c62.parentNode !== z) z.appendChild(c62); } catch (_) {}
     } catch (e) { console.warn("v46 bouton sonnerie", e); }
   }
   document.addEventListener("visibilitychange", () => { if (!document.hidden) setTimeout(majBoutonActiver, 400); });

@@ -7,7 +7,7 @@
 // n'est utilisée que s'il n'y a pas de réseau. Une mise à jour sur GitHub arrive donc tout de suite.
 // Les données (Supabase) ne passent JAMAIS par ce cache : c'est la page qui les gère.
 // Changer VERSION à chaque modification de ce fichier (les anciennes copies sont effacées).
-const VERSION = "taxiwal-v142";
+const VERSION = "taxiwal-v143";
 const ATTENTE_RESEAU_PAGE_MS = 1500; // v142 (57) : copie du téléphone affichée après 1,5 s max (avant 10 s = écran blanc sur 4G faible) ; la copie est mise à jour en arrière-plan et la page est prévenue (bandeau « Nouvelle version »)
 // (avant v142 : 10000 ms) v108q : laisser le temps au réseau mobile de livrer la nouvelle version // v73 : page / script : au-delà de 0,9 s, la copie du téléphone est affichée (mise à jour en arrière-plan)
 const CACHE_PAGES = VERSION + "-pages";
