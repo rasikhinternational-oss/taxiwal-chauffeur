@@ -995,7 +995,10 @@ function ecartTaxiCalc(f, lignes) {
     const tD = n(f.taximetre_debut), tF = n(f.taximetre_fin), pD = n(f.prise_en_charge_debut), pF = n(f.prise_en_charge_fin), kD = n(f.km_en_charge_debut), kF = n(f.km_en_charge_fin);
     if (tD === null || tF === null) return null;
     const auCompteur = (lignes || []).filter(l => l && !["relais", "relais_fin", "prive", "garage"].includes(l.type_course)
-      && !/^(uber|bolt)/.test(String(l.mode_paiement || "")) && !["uber", "bolt"].includes(l.type_course) && (n(l.prix_taximetre) || 0) > 0);
+      && !/^(uber|bolt)/.test(String(l.mode_paiement || "")) && !["uber", "bolt"].includes(l.type_course) && (n(l.prix_taximetre) || 0) > 0
+      // v140 (48) : forfait (prix fixe, 83 lignes réelles avec un prix jusqu'à 195 €) et course annulée (prix convenu gardé par la base)
+      // → le compteur a pu tourner ou non : « course possible », plus « au compteur » (sinon « moins de prises » bloquait une feuille juste)
+      && l.type_course !== "forfait" && l.mode_paiement !== "annulee");
     const coursesEur = Math.round(auCompteur.reduce((s, l) => s + n(l.prix_taximetre), 0) * 100) / 100;
     const kmIdx = (a, b) => { const x = n(a), y = n(b); if (x === null || y === null) return 0; return (x < 1000 && y < 1000) ? ((y - x) % 1000 + 1000) % 1000 : Math.max(0, y - x); };
     const kmCourses = Math.round(auCompteur.reduce((s, l) => s + kmIdx(l.embarquement_index, l.debarquement_index), 0) * 10) / 10;
@@ -1004,8 +1007,24 @@ function ecartTaxiCalc(f, lignes) {
     const kmTicket = (kD !== null && kF !== null) ? Math.round((kF - kD) * 10) / 10 : null;
     const ecartEur = Math.round((ticketEur - coursesEur) * 100) / 100;
     const ecartNb = ticketNb !== null ? ticketNb - auCompteur.length : 0;
+    // v139 (45) : le taximètre peut aussi tourner pendant un forfait, une course Uber/Bolt ou une course sans prix noté
+    // (données réelles : 01/01 17 prises en charge = 15 courses au compteur + 2 forfaits ; 318 € au ticket pour 211,70 €).
+    // « Autres courses possibles » = courses faites sans prix taximètre noté (hors privé, garage, relais, lignes vides).
+    const possibles = (lignes || []).filter(l => l && !auCompteur.includes(l) && !["relais", "relais_fin", "prive", "garage"].includes(l.type_course)
+      && (l.mode_paiement !== "annulee" || (n(l.prix_taximetre) || 0) > 0) && (l.embarquement_lieu || l.debarquement_lieu || l.embarquement_index != null || n(l.sommes_percues) !== null || n(l.prix_taximetre) !== null));
+    const nbAutres = possibles.length;
+    const extra = ecartNb > 0 ? ecartNb : 0;                           // prises en charge en plus des courses au compteur
+    const parPrise = Math.max(150, ...possibles.map(l => n(l.prix_taximetre) || 0)); // v140 (48) : forfait noté plus cher que 150 €
+    const tolSansAutre = Math.max(5, Math.round(coursesEur * 5) / 100); // suppléments (bagages, attente…) : 5 € ou 5 %
+    let raison = null;
+    if (ticketNb !== null && ecartNb < 0) raison = "moins_de_prises";                 // le ticket a compté moins de courses que noté
+    else if (ticketNb !== null && ecartNb > nbAutres) raison = "course_oubliee";      // le ticket a compté une course qui n'est pas sur la feuille
+    else if (ecartEur < -1) raison = "trop_declare";                                  // plus d'euros notés que comptés par le taximètre
+    else if (extra === 0 && ecartEur > tolSansAutre) raison = "euros_manquants";      // aucune autre course n'explique l'écart
+    else if (extra > 0 && ecartEur > extra * parPrise) raison = "euros_manquants";         // écart trop grand pour les forfaits / autres courses
+    else if (ticketNb === null && ecartEur > Math.max(tolSansAutre, nbAutres * parPrise)) raison = "euros_manquants";
     return { ticketEur, ticketNb, coursesEur, coursesNb: auCompteur.length, kmTicket, kmCourses, ecartEur, ecartNb, liste: auCompteur,
-             probleme: Math.abs(ecartEur) > 1 || ecartNb !== 0 };
+             nbAutres, raison, probleme: raison !== null };
   } catch (e) { console.warn("ecartTaxiCalc", e); return null; }
 }
 // v133 (35) : voitures marquées « Pas de taximètre » dans l'admin (vehicules.sans_taximetre) → mêmes règles que les plaques « TL »
@@ -1720,6 +1739,9 @@ async function tenterClotureAuto(id) {
   // v97 : une question de l'aide à la saisie est ouverte → on attend la réponse du chauffeur
   if (window.TWAideSaisie && TWAideSaisie.questionOuverte()) { planifierClotureAuto(id, 3000); return; }
   if (!etatCompletude(ligne, null, feuilleActuelle).complet) return;
+  // v47 : pas de clôture automatique s'il reste un problème (plusieurs modes sans détail, index / heures) — le bouton « Clôturer » explique
+  try { if (window.TWFinJournee47 && TWFinJournee47.problemesCourse && TWFinJournee47.problemesCourse(ligne).length) return; } catch (_) {}
+  try { if (problemesStricts(ligne).some(x => !/^Le lieu/.test(x.probleme))) return; } catch (_) {}
   if (uberPaiementAConfirmer(ligne)) return;
   const err = await cloturerLigneEnBase(ligne);
   if (err) { console.warn("Clôture auto impossible :", err.message); return; }
@@ -2336,9 +2358,10 @@ input:not([type=checkbox]):not([type=radio]):not([type=file]), select{ min-heigh
     </div>
     <div class="note-sans-taximetre" id="note-sans-taximetre" style="display:none">🚘 Véhicule sans taximètre (location avec chauffeur) : pas de ticket à remplir, seulement le compteur voiture et les heures. Les courses se notent au forfait dans « Sommes perçues ».</div>
 
+    <div class="fond-caisse-50" id="fond-caisse-50" style="margin:10px 0 6px;padding:8px 10px;border-radius:8px;background:#eef7ee;border:1px solid #9cc79c;font-size:15px;">💶 <b>Fond de caisse (toujours dans la voiture) : 60 €</b> — 40 € en billets + 20 € en pièces. Il n'entre pas dans la recette.</div>
     <div class="lib-compteur"><b>Recettes de la feuille</b> €<small>Recettes — somme des courses (pas sur le ticket)</small></div>
     <div class="grille3">
-      <div><label>Début</label><input type="text" inputmode="decimal" autocomplete="off" class="champ-compteur" data-mode="dec" id="recettes-debut"></div>
+      <div><label>Début</label><input type="text" inputmode="decimal" autocomplete="off" class="champ-compteur" data-mode="dec" id="recettes-debut"><small class="aide-fond-caisse-50" style="display:block;margin-top:3px;font-size:12px;color:#8a5a00;line-height:1.3;">Ne pas mettre le fond de caisse ici : il est fixé à 60 € (ligne au-dessus). Cette case reste à 0.</small></div>
       <div><label>Fin (auto)</label><input type="text" inputmode="decimal" autocomplete="off" class="champ-compteur" data-mode="dec" id="recettes-fin" readonly title="Calculé automatiquement avec les courses"></div>
       <div><label>Total</label><input class="total-ro" type="text" id="recettes-total" disabled></div>
     </div>
@@ -5696,6 +5719,9 @@ function detailMixte(l) {
 function texteMixte(l) { const d = detailMixte(l); return d ? MODES_MIXTE.filter(([k]) => d[k] > 0).map(([k, n]) => n + " " + formatEuro(d[k])).join(" + ") : ""; }
 function estTexteMixteMachine(t) { return /^(cash|carte|qr):[\d.,]+(;(cash|carte|qr):[\d.,]+)*$/.test(String(t || "").trim()); }
 // Totaux cash / carte / QR des courses comptées dans la recette (part cash des mixtes incluse)
+// v50 — Fond de caisse fixe (40 € billets + 20 € pièces), jamais dans la recette ni « à remettre »
+var FOND_CAISSE_EUR = 60; // 40 € en billets + 20 € en pièces
+function fondCaisse50() { try { var v = Number(FOND_CAISSE_EUR); return isFinite(v) ? v : 60; } catch (e) { return 60; } }
 function totauxParMode(lignes) {
   const t = { cash: 0, carte: 0, qr: 0 };
   (lignes || []).forEach(l => {
@@ -5797,6 +5823,8 @@ async function afficherCaisse() {
       <div class="cp-montant">${formatEuro(especesDansCaisse)}</div>
       <div class="cp-label">${modes.cash.nb} course(s) payée(s) en espèces${modes.uber_cash.nb ? " + " + modes.uber_cash.nb + " Uber payée(s) en cash" : ""}${modes.bolt_cash.nb ? " + " + modes.bolt_cash.nb + " Bolt payée(s) en cash" : ""}</div>
     </div>
+    <div class="caisse-ligne caisse-fond-50"><span>💶 Fond de caisse (toujours dans la voiture) : ${formatEuro(fondCaisse50())} — 40 € en billets + 20 € en pièces. Il n'entre pas dans la recette.</span></div>
+    <div class="caisse-ligne caisse-fond-50"><span>Total en caisse avec le fond <small>(espèces des courses + ${formatEuro(fondCaisse50())})</small></span><b>${formatEuro(Math.round(((Number(especesDansCaisse) || 0) + fondCaisse50()) * 100) / 100)}</b></div>
     ${(modes.uber_cash.nb || modes.bolt_cash.nb) ? `<div class="caisse-ligne caisse-a-remettre"><span>💶 dont espèces ${formatEuro(modes.cash.total)}${modes.uber_cash.nb ? " + Uber cash " + formatEuro(modes.uber_cash.total) : ""}${modes.bolt_cash.nb ? " + Bolt cash " + formatEuro(modes.bolt_cash.total) : ""}</span><b>${formatEuro(especesDansCaisse)}</b></div>` : ""}`;
   const vG = (() => { try { return totauxVueGlobale(lignes); } catch (e) { return {}; } })();
   Object.values(modes).forEach(m => {
@@ -6952,6 +6980,7 @@ function construireLigneHtml(ligne, numeroAffiche) {
     btnCloturer.addEventListener("click", async () => {
       await completerPaiementAvantCloture();
       if (bloquerSiObligatoire(ligne, div)) return;   // v116 : bloqué tant qu'une case obligatoire est vide
+      try { if (window.TWFinJournee47 && TWFinJournee47.bloquerCloture(ligne)) return; } catch (e) { console.warn("[c47]", e); }   // v47 : plusieurs modes sans détail
       if (await bloquerDistance(ligne, div)) return;   // v122 : distance ↔ index
       // Même règle que la clôture automatique : prix OU motif « pas de prix », sommes OU motif/texte
       const st = etatCompletude(ligne, null, feuilleActuelle);
@@ -7956,6 +7985,7 @@ function rendrePanneauSignature() {
     m.forEach(item => z.appendChild(creerLigneManque(item)));
   }
   majEtatBoutonSignature(m);
+  try { if (window.TWFinJournee47) TWFinJournee47.resume(); } catch (_) {}   // v47 : résumé avant signature
 }
 // Après chaque enregistrement : on enlève seulement ce qui est rempli (sans casser la saisie en cours)
 function rafraichirPanneauSignature() {
@@ -7972,6 +8002,7 @@ function rafraichirPanneauSignature() {
   majEtatBoutonSignature(m);
 }
 document.getElementById("btn-signer").addEventListener("click", async () => {
+  try { if (window.TWFinJournee47 && TWFinJournee47.bloquer()) return; } catch (e) { console.warn("[c47]", e); }   // v47 : fin de journée guidée
   // v116 : une course ouverte avec une case obligatoire vide bloque la signature (case en rouge + aide)
   for (const l of (lignesActuelles || [])) { if (!l.cloturee && !ligneVide(l) && !estLigneRelais(l) && bloquerSiObligatoire(l)) return; }
   if (feuilleActuelle && bloquerDebutApresCourse(feuilleActuelle.heure_debut)) return;   // v120
@@ -8006,6 +8037,7 @@ document.getElementById("chk-fin-journee").addEventListener("change", (e) => {
 document.getElementById("btn-signer-annuler").addEventListener("click", () => { document.getElementById("etape-signature").style.display = "none"; });
 document.getElementById("btn-signer-confirmer").addEventListener("click", async () => {
   if (manquesSignature().length || !document.getElementById("chk-fin-journee").checked) return;
+  try { if (window.TWFinJournee47 && TWFinJournee47.bloquer()) { document.getElementById("etape-signature").style.display = "none"; return; } } catch (e) { console.warn("[c47]", e); }   // v47
   document.getElementById("etape-signature").style.display = "none";
   await terminerPauseSiEnCours("clôture");
 
@@ -8640,6 +8672,7 @@ document.getElementById("btn-imprimer-fr").addEventListener("click", async () =>
         <tr><td>Recette (somme des sommes perçues) : <b>${esc(formatEuro(recetteDesLignes(lignesF)))}</b></td>
             <td>Total pourboires (hors recette) : <b>${esc(formatEuro(totalPbF))}</b></td></tr>
         ${(() => { const tm = totauxParMode(lignesF); return `<tr><td>Total cash à remettre : <b>${esc(formatEuro(tm.cash))}</b></td><td>Total carte : <b>${esc(formatEuro(tm.carte))}</b>${tm.qr > 0 ? " · QR : <b>" + esc(formatEuro(tm.qr)) + "</b>" : ""}</td></tr>`; })()}
+        <tr><td colspan="2">💶 Fond de caisse (toujours dans la voiture) : <b>${esc(formatEuro(fondCaisse50()))}</b> — 40 € en billets + 20 € en pièces. Il n'entre pas dans la recette ni dans le cash à remettre.</td></tr>
         <tr><td></td><td>Uber reçu en cash (hors recette) : <b>${esc(formatEuro(Math.round((lignesF || []).reduce((t, l) => t + ((l && l.mode_paiement === "uber_cash" && !estPriveOuGarage(l.type_course)) ? (montantUberCash(l) || 0) : 0), 0) * 100) / 100))}</b></td></tr>
         <tr><td></td><td>Bolt reçu en cash (hors recette) : <b>${esc(formatEuro(Math.round((lignesF || []).reduce((t, l) => t + ((l && l.mode_paiement === "bolt_cash" && !estPriveOuGarage(l.type_course)) ? (montantUberCash(l) || 0) : 0), 0) * 100) / 100))}</b></td></tr>
         ${(() => { const v = totauxVueGlobale(lignesF); return `<tr><td>Uber (en ligne + cash) : <b>${esc(formatEuro(v.uber))}</b> — hors recette${v.nbBolt ? "<br>Bolt (en ligne + cash) : <b>" + esc(formatEuro(v.bolt)) + "</b> — hors recette" : ""}</td>
@@ -10070,10 +10103,18 @@ async function bloquerEcartTaximetre() {
       + (r.ecartEur > 0 ? " Il manque " + eur(r.ecartEur) : r.ecartEur < 0 ? " Il y a " + eur(-r.ecartEur) + " de trop" : "")
       + (r.ecartNb > 0 ? " / " + r.ecartNb + " course(s)" : r.ecartNb < 0 ? " / " + (-r.ecartNb) + " course(s) de trop" : "") + "."
       + (r.kmTicket !== null ? "\nKm en charge : ticket " + r.kmTicket + " km, courses " + r.kmCourses + " km." : "")
+      + ({ moins_de_prises: "\nLe ticket compte MOINS de courses que tes courses au compteur : une course a un prix taximètre en trop ?", course_oubliee: "\nLe ticket compte une course qui n'est pas sur ta feuille : une course oubliée ?", trop_declare: "\nTu as noté plus d'euros que le taximètre n'a compté : un prix mal tapé ?", euros_manquants: "\nIl manque trop d'euros : un prix taximètre oublié ou mal tapé ?" }[r.raison] || "")
       + "\nVérifie : une course oubliée ? un forfait où le compteur a tourné ? une course normale mal notée ?"
       + "\n\nCourses au compteur :\n" + (r.liste.length ? r.liste.map(l => "• " + String(l.embarquement_heure || "").slice(0, 5) + " " + String(l.embarquement_lieu || "").split(",")[0] + " → " + String(l.debarquement_lieu || "").split(",")[0] + " : " + l.prix_taximetre + " €").join("\n") : "(aucune)");
     try { sonAlerte(); } catch (_) {}
-    const ok = await confirmerIndexResponsabilite(msg, "Je confirme : mes courses sont bien notées. J'en prends l'entière responsabilité.", "✏️ Corriger");
+    // v139 (44) : BLOQUANT — plus de « Je confirme » pour ce contrôle, sauf si l'admin a débloqué la feuille
+    let debloque44 = false; try { debloque44 = !!(window.TWControleTicket && await window.TWControleTicket.debloque()); } catch (_) {}
+    if (!debloque44) {
+      try { await window.TWControleTicket.fenetre("⛔ Signature impossible", "Signature impossible : le ticket ne correspond pas à tes courses. Corrige les courses ou le ticket. Si le ticket est vraiment juste, appelle la centrale.\n\n" + msg.replace(/^⛔ /, "")); } catch (_) { try { afficherToast("⛔ Signature impossible : le ticket ne correspond pas à tes courses. Corrige les courses ou le ticket. Si le ticket est vraiment juste, appelle la centrale."); } catch (__) {} }
+      try { const t = document.getElementById("taxi-fin"); if (t) t.scrollIntoView({ block: "center" }); } catch (_) {}
+      return true;
+    }
+    const ok = await confirmerIndexResponsabilite("🔓 La centrale a autorisé la signature malgré l'écart.\n\n" + msg, "Je confirme : mes courses sont bien notées. J'en prends l'entière responsabilité.", "✏️ Corriger");
     if (!ok) { try { const t = document.getElementById("taxi-fin"); if (t) { t.scrollIntoView({ block: "center" }); } } catch (_) {} return true; }
     if (derniere) {
       const note = (String(derniere.note_chauffeur || "").trim() + " [⚑ Écart taximètre confirmé par le chauffeur : ticket " + eur(r.ticketEur) + " / courses " + eur(r.coursesEur) + " → " + eur(r.ecartEur) + (r.ecartNb ? ", " + r.ecartNb + " course(s)" : "") + " " + jeton + "]").trim();
@@ -10084,6 +10125,494 @@ async function bloquerEcartTaximetre() {
   } catch (e) { console.warn("bloquerEcartTaximetre", e); return false; }
 }
 ["taxi-fin", "prise-fin", "kmcharge-fin"].forEach(id => { try { const el = document.getElementById(id); if (el) el.addEventListener("change", () => setTimeout(() => { try { const a = ["taxi-fin", "prise-fin"].every(x => { const e = document.getElementById(x); return e && e.value !== ""; }); if (a) bloquerEcartTaximetre(); } catch (_) {} }, 1500)); } catch (_) {} });
+</script>
+<script>
+// v139 (44) : CONTRÔLE OBLIGATOIRE DU TICKET (voitures avec taximètre seulement)
+// 1) Début = fin de la dernière feuille SIGNÉE de la même voiture (tous chauffeurs) — bloquant (sauf déblocage admin ou lecture impossible)
+// 2) Valeurs impossibles — toujours bloquant : Rec. globale = nombre de courses, fin < début, plus de 3000 € sur une journée,
+//    « Recettes de la feuille — Début » différent de 0
+// 3) Écart taximètre à la signature — bloquant (voir bloquerEcartTaximetre), sauf déblocage admin
+(function () {
+  try {
+    var TICKET = [
+      { d: "prise-debut", f: "prise-fin", cd: "prise_en_charge_debut", cf: "prise_en_charge_fin", nom: "Courses (ticket)" },
+      { d: "chutes-debut", f: "chutes-fin", cd: "chutes_debut", cf: "chutes_fin", nom: "Nbre chutes (ticket)" },
+      { d: "taxi-debut", f: "taxi-fin", cd: "taximetre_debut", cf: "taximetre_fin", nom: "Rec. globale (ticket)", euros: true },
+      { d: "kmcharge-debut", f: "kmcharge-fin", cd: "km_en_charge_debut", cf: "km_en_charge_fin", nom: "Dist. charge (ticket)" },
+      { d: "kmtotaux-debut", f: "kmtotaux-fin", cd: "index_km_totaux_debut", cf: "index_km_totaux_fin", nom: "Dist. totale (ticket)" }
+    ];
+    var COLS_FIN = TICKET.map(function (l) { return l.cf; });
+    var MAX_JOUR = 3000;
+    function $(id) { return document.getElementById(id); }
+    function num(v) { if (v === null || v === undefined || String(v).trim() === "") return null; var n = Number(String(v).replace(/[\s\u00a0€]/g, "").replace(",", ".")); return isFinite(n) ? n : null; }
+    function fr(n, euros) { if (n === null) return "—"; var s = (Math.round(n * 100) / 100).toLocaleString("fr-BE", { minimumFractionDigits: euros ? 2 : 0, maximumFractionDigits: 2 }); return euros ? s + " €" : s; }
+    function brut(n) { return String(Math.round(n * 100) / 100); }
+    function feuille() { try { return (typeof feuilleActuelle !== "undefined") ? feuilleActuelle : null; } catch (e) { return null; } }
+    function actif() { try { var f = feuille(); return !!(f && f.id && !f.verrouillee && !f.signee && !feuilleSansTaximetre(f)); } catch (e) { return false; } }
+    function egal(a, b, euros) { return Math.abs(a - b) <= (euros ? 0.0101 : 0.0001); }
+
+    // ---------- lecture de la dernière feuille signée + déblocage admin ----------
+    var etat = { feuille: null, prec: null, lu: false, debloque: false, quand: 0 };
+    function cle(id) { return "taxiwal_c44b_" + id; }
+    function lire(k) { try { return JSON.parse(localStorage.getItem(k) || "null"); } catch (e) { return null; } }
+    function ecrireLS(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} }
+    var enCours = null;
+    async function charger(force) {
+      var f = feuille(); if (!f || !f.id) return;
+      if (etat.feuille !== f.id) {
+        var c = lire(cle(f.id));
+        etat = { feuille: f.id, prec: null, lu: false, debloque: f.controle_ticket_debloque === true, quand: 0 };
+        if (c && c.vehicule === f.vehicule_id) { etat.prec = c.prec; etat.lu = !!c.lu; etat.debloque = etat.debloque || c.debloque === true; }
+      }
+      if (!force && etat.quand > Date.now() - 60000) return;
+      if (navigator.onLine === false || typeof supabase === "undefined") return;
+      if (enCours) return enCours;
+      enCours = (async function () {
+        var fid = f.id, lu = false, prec = {};
+        // v140 (48) : a) SOURCE PRINCIPALE = RPC derniers_compteurs_vehicule (SECURITY DEFINER : voit les feuilles de TOUS les chauffeurs,
+        // signées ou non si les compteurs de fin sont remplis). Avant : lecture directe limitée par la sécurité (RLS) aux feuilles
+        // du chauffeur lui-même → la relève d'un autre chauffeur (ex. Nasser 01/01 après Jean-Louis) était comparée à une vieille feuille et BLOQUÉE.
+        try {
+          var r2 = await supabase.rpc("derniers_compteurs_vehicule", { p_vehicule: f.vehicule_id, p_feuille: fid });
+          if (!r2.error) {
+            var v = Array.isArray(r2.data) ? (r2.data[0] || null) : (r2.data || null);
+            lu = true;
+            if (v) COLS_FIN.forEach(function (c) { if (num(v[c]) !== null) prec[c] = { v: num(v[c]), date: v.date_service || null }; });
+          }
+        } catch (e) { console.warn("c44 rpc", e); }
+        // b) repli si la RPC ne répond pas : mes propres feuilles signées (avertissement seulement : d'autres chauffeurs ont pu rouler entre-temps)
+        if (!lu) {
+          try {
+            var r = await supabase.from("feuilles_route").select("id,date_service,signee,created_at," + COLS_FIN.join(","))
+              .eq("vehicule_id", f.vehicule_id).eq("signee", true).neq("id", fid)
+              .order("date_service", { ascending: false }).order("created_at", { ascending: false }).limit(10);
+            if (!r.error && Array.isArray(r.data)) {
+              var avant = (r.data || []).filter(function (x) { return !f.date_service || !x.date_service || String(x.date_service) < String(f.date_service) || (String(x.date_service) === String(f.date_service) && (!f.created_at || !x.created_at || String(x.created_at) < String(f.created_at))); });
+              COLS_FIN.forEach(function (c) { for (var i = 0; i < avant.length; i++) { if (num(avant[i][c]) !== null) { prec[c] = { v: num(avant[i][c]), date: avant[i].date_service }; break; } } });
+              if (Object.keys(prec).length && etat.feuille === fid && !etat.lu) { etat.prec = prec; }   // lu reste false → avertissement orange, jamais bloquant
+            }
+          } catch (e) { console.warn("c44 lecture feuilles", e); }
+        }
+        // c) déblocage admin (colonne peut ne pas exister encore → false, sans erreur)
+        var deb = null;
+        try {
+          var r3 = await supabase.from("feuilles_route").select("controle_ticket_debloque").eq("id", fid).maybeSingle();
+          if (!r3.error && r3.data) deb = r3.data.controle_ticket_debloque === true; else if (r3.error) deb = false;
+        } catch (e) {}
+        var ff = feuille();
+        if (ff && ff.id === fid) {
+          if (lu) { etat.prec = prec; etat.lu = true; }
+          if (deb !== null) { etat.debloque = deb; try { ff.controle_ticket_debloque = deb; } catch (_) {} }
+          etat.quand = Date.now();
+          ecrireLS(cle(fid), { vehicule: f.vehicule_id, prec: etat.prec, lu: etat.lu, debloque: etat.debloque });
+        }
+      })();
+      try { await enCours; } finally { enCours = null; }
+      peindre();
+    }
+
+    // ---------- règles ----------
+    function valeur(id, f, col) { var el = $(id); if (el && el.value !== "") return num(el.value); return f ? num(f[col]) : null; }
+    // renvoie { id: [ {texte, bloque, reprendre} ] }
+    function controles(surcharge) {
+      var out = {}, f = feuille(); if (!f || !actif()) return out;
+      function add(id, o) { (out[id] = out[id] || []).push(o); }
+      function val(id, col) { if (surcharge && id in surcharge) return surcharge[id]; return valeur(id, f, col); }
+      // 1) continuité
+      TICKET.forEach(function (l) {
+        var v = val(l.d, l.cd); if (v === null) return;
+        var p = etat.prec && etat.prec[l.cf]; if (!p || p.v === null || p.v === undefined) return;
+        if (egal(v, p.v, l.euros)) return;
+        var bloque = etat.lu && !etat.debloque;
+        // v140 (48) : « Dist. totale » compte aussi les km roulés ENTRE deux feuilles (trajet de relève : +1, +3, +13, +31, +60 km dans les vraies données)
+        // → plus grand que la fin précédente = normal ; seulement plus petit = bloquant ; plus de 100 km d'écart = avertissement orange.
+        if (l.cd === "index_km_totaux_debut" && v > p.v) {
+          if (v - p.v <= 100) return;
+          bloque = false;
+        }
+        add(l.d, { texte: "La feuille précédente de cette voiture finit à " + fr(p.v, l.euros) + ". Tu as tapé " + fr(v, l.euros) + ". Recopie exactement le ticket."
+          + (etat.debloque ? " (La centrale a autorisé : avertissement seulement.)" : ""), bloque: bloque, reprendre: p.v, euros: l.euros, regle: 1 });
+      });
+      // 2) valeurs impossibles
+      [["taxi-debut", "taximetre_debut", "prise-debut", "prise_en_charge_debut"], ["taxi-fin", "taximetre_fin", "prise-fin", "prise_en_charge_fin"]].forEach(function (q) {
+        var r = val(q[0], q[1]), c = val(q[2], q[3]);
+        if (r !== null && c !== null && r > 0 && egal(r, c, false)) add(q[0], { texte: "Tu as mis le nombre de courses dans la case Recette (" + fr(c) + "). Recopie la ligne « Rec. globale » du ticket.", bloque: true, regle: 2 });
+      });
+      TICKET.forEach(function (l) {
+        var d = val(l.d, l.cd), fi = val(l.f, l.cf); if (d === null || fi === null) return;
+        if (fi < d - 0.0001) add(l.f, { texte: l.nom + " : la fin (" + fr(fi, l.euros) + ") ne peut pas être plus petite que le début (" + fr(d, l.euros) + ").", bloque: true, regle: 2 });
+        else if (l.euros && fi - d > MAX_JOUR) add(l.f, { texte: l.nom + " : " + fr(fi - d, true) + " sur une journée, c'est impossible (plus de " + MAX_JOUR + " €). Recopie exactement le ticket.", bloque: true, regle: 2 });
+      });
+      var rd = val("recettes-debut", "recettes_debut");
+      if (rd !== null && Math.abs(rd) > 0.0001) add("recettes-debut", { texte: "Cette case reste à 0 : c'est la recette de tes courses, pas le ticket.", bloque: true, reprendre: 0, euros: true, zero: true, regle: 2 });
+      return out;
+    }
+    function bloquants(surcharge) { var o = controles(surcharge), l = []; Object.keys(o).forEach(function (id) { o[id].forEach(function (x) { if (x.bloque) l.push({ id: id, x: x }); }); }); return l; }
+
+    // ---------- affichage (case rouge + message + bouton) ----------
+    var IDS = ["recettes-debut"]; TICKET.forEach(function (l) { IDS.push(l.d, l.f); });
+    function zoneMsg(id) {
+      var z = $("c44-msg-" + id); if (z) return z;
+      var inp = $(id); if (!inp) return null;
+      var g = inp.closest(".grille3") || inp.parentNode;
+      z = document.createElement("div"); z.id = "c44-msg-" + id; z.className = "c44-msg";
+      z.style.cssText = "display:none;margin:4px 0 8px;padding:9px 10px;border-radius:10px;font-weight:700;font-size:.95rem;line-height:1.35;";
+      g.insertAdjacentElement("afterend", z);
+      return z;
+    }
+    function peindre(surcharge) {
+      try {
+        var o = actif() ? controles(surcharge) : {};
+        IDS.forEach(function (id) {
+          var inp = $(id); if (!inp) return;
+          var l = o[id] || [], z = zoneMsg(id);
+          var bloq = l.some(function (x) { return x.bloque; });
+          if (!l.length) {
+            if (inp.dataset.c44) { inp.style.borderColor = ""; inp.style.background = ""; inp.style.color = ""; delete inp.dataset.c44; }
+            if (z) { z.style.display = "none"; z.innerHTML = ""; }
+            return;
+          }
+          inp.dataset.c44 = "1";
+          inp.style.borderColor = bloq ? "#b3141b" : "#b86e00"; inp.style.background = bloq ? "#fde8e8" : "#fff4e0"; inp.style.color = bloq ? "#b3141b" : "";
+          if (!z) return;
+          var sig = JSON.stringify(l.map(function (x) { return x.texte; }));
+          if (z.dataset.sig === sig && z.style.display !== "none") return;
+          z.dataset.sig = sig; z.innerHTML = "";
+          z.style.display = "block"; z.style.background = bloq ? "#fde8e8" : "#fff4e0"; z.style.color = bloq ? "#b3141b" : "#8a5a00"; z.style.border = "1px solid " + (bloq ? "#b3141b" : "#b86e00");
+          l.forEach(function (x) {
+            var t = document.createElement("div"); t.textContent = (x.bloque ? "⛔ " : "⚠️ ") + x.texte; z.appendChild(t);
+            if (x.reprendre !== undefined && x.reprendre !== null) {
+              var b = document.createElement("button"); b.type = "button";
+              b.textContent = x.zero ? "Remettre 0" : "Reprendre " + fr(x.reprendre, x.euros);
+              b.style.cssText = "margin-top:6px;padding:10px 14px;border:none;border-radius:10px;background:#1a5fb4;color:#fff;font-weight:800;font-size:1rem;";
+              b.addEventListener("click", function (e) {
+                e.preventDefault(); e.stopPropagation();
+                try { inp.value = x.zero ? "0" : brut(x.reprendre); inp.dispatchEvent(new Event("input", { bubbles: true })); inp.dispatchEvent(new Event("change", { bubbles: true })); } catch (er) { console.warn("c44 reprendre", er); }
+              });
+              z.appendChild(b);
+            }
+          });
+        });
+      } catch (e) { console.warn("c44 peindre", e); }
+    }
+
+    // ---------- fenêtre simple (sans « je confirme ») ----------
+    function fenetre(titre, texte) {
+      return new Promise(function (resolve) {
+        try {
+          try { sonAlerte(); } catch (_) {}
+          var fond = document.createElement("div");
+          fond.style.cssText = "position:fixed;inset:0;z-index:100003;background:rgba(0,0,0,.55);display:flex;align-items:center;justify-content:center;padding:12px;";
+          var b = document.createElement("div");
+          b.style.cssText = "background:#fff;color:#111;width:100%;max-width:470px;border-radius:18px;padding:18px;font:17px/1.4 -apple-system,Arial,sans-serif;max-height:85vh;overflow:auto;";
+          var h = document.createElement("div"); h.style.cssText = "font-weight:800;font-size:1.15rem;margin-bottom:8px;color:#b3141b;"; h.textContent = titre;
+          var t = document.createElement("div"); t.style.cssText = "white-space:pre-wrap;"; t.textContent = texte;
+          var ok = document.createElement("button"); ok.type = "button"; ok.textContent = "✏️ Corriger";
+          ok.style.cssText = "display:block;width:100%;margin-top:14px;padding:15px;border:none;border-radius:12px;font-weight:800;font-size:1.05rem;background:#1a5fb4;color:#fff;";
+          ok.onclick = function (e) { e.stopPropagation(); fond.remove(); resolve(); };
+          b.appendChild(h); b.appendChild(t); b.appendChild(ok); fond.appendChild(b); document.body.appendChild(fond);
+        } catch (e) { console.warn("c44 fenetre", e); resolve(); }
+      });
+    }
+    function montrerBloquants(l, titre) {
+      try {
+        var premier = $(l[0].id); if (premier) { premier.scrollIntoView({ block: "center" }); }
+        return fenetre(titre, l.map(function (b) { return "• " + b.x.texte; }).join("\n"));
+      } catch (e) { return Promise.resolve(); }
+    }
+
+    // ---------- 1+2 : une valeur fausse n'est PAS enregistrée (écouteur avant tous les autres) ----------
+    window.addEventListener("change", function (e) {
+      try {
+        var t = e.target; if (!t || IDS.indexOf(t.id) < 0 || !actif()) return;
+        var sur = {}; sur[t.id] = num(t.value);
+        var l = (controles(sur)[t.id] || []).filter(function (x) { return x.bloque; });
+        peindre(sur);
+        if (!l.length) return;
+        e.stopImmediatePropagation();        // pas d'enregistrement, pas de question « Je confirme »
+        try { sonAlerte(); } catch (_) {}
+        var er = $("erreur"); if (er) { er.style.color = "var(--rouge)"; er.textContent = "⛔ Non enregistré : " + l[0].x.texte; }
+      } catch (err) { console.warn("c44 change", err); }
+    }, true);
+
+    // ---------- impossible d'ajouter une course (= commencer) ni de signer ----------
+    window.addEventListener("click", function (e) {
+      try {
+        var b = e.target && e.target.closest ? e.target.closest("#btn-ajouter-ligne, #btn-signer") : null; if (!b || !actif()) return;
+        var l = bloquants();
+        if (!l.length) return;
+        e.preventDefault(); e.stopImmediatePropagation();
+        peindre();
+        montrerBloquants(l, b.id === "btn-signer" ? "⛔ Signature impossible : le ticket est faux" : "⛔ Impossible de commencer : le ticket est faux");
+        charger(true);
+      } catch (err) { console.warn("c44 clic", err); }
+    }, true);
+
+    window.TWControleTicket = {
+      debloque: async function () { try { await charger(true); } catch (e) {} return etat.debloque === true; },
+      bloquants: function () { try { return bloquants(); } catch (e) { return []; } },
+      fenetre: fenetre, recharger: function () { return charger(true); }
+    };
+
+    // « Recettes de la feuille — Début » pré-rempli à 0 si vide (jamais caché)
+    function zeroRecettes() {
+      try {
+        var f = feuille(), inp = $("recettes-debut"); if (!f || !inp || !actif() || inp.disabled) return;
+        if (inp.value === "" && (f.recettes_debut === null || f.recettes_debut === undefined || f.recettes_debut === "") && document.activeElement !== inp) {
+          inp.value = "0"; inp.dispatchEvent(new Event("change", { bubbles: true }));
+        }
+      } catch (e) {}
+    }
+    var derniere = null;
+    setInterval(function () {
+      try {
+        var f = feuille(); if (!f) return;
+        if (f.id !== derniere) { derniere = f.id; charger(true); }
+        else charger(false);
+        zeroRecettes(); peindre();
+      } catch (e) {}
+    }, 2000);
+    window.addEventListener("online", function () { try { charger(true); } catch (e) {} });
+  } catch (e) { console.warn("[c44]", e); }
+})();
+</script>
+<script>
+// v47 : FIN DE JOURNÉE GUIDÉE + contrôle à la clôture + « La centrale a modifié ta feuille »
+// Réutilise les règles existantes : etatCompletude (cases obligatoires), problemesStricts (index / heures / nuit),
+// manquesSignatureDetail (compteurs ticket + tableau de bord + heures, déjà sans ticket pour les voitures sans taximètre).
+(function () {
+  try {
+    function f47() { try { return (typeof feuilleActuelle !== "undefined") ? feuilleActuelle : null; } catch (e) { return null; } }
+    function lignes47() { try { return (typeof lignesActuelles !== "undefined" && Array.isArray(lignesActuelles)) ? lignesActuelles : []; } catch (e) { return []; } }
+    function maj1(s) { s = String(s || ""); return s.charAt(0).toUpperCase() + s.slice(1); }
+    function heureC(v) { var m = String(v || "").match(/^(\d{1,2}):(\d{2})/); return m ? m[1].padStart(2, "0") + ":" + m[2] : ""; }
+    function nomCourse(l, nums) {
+      var n = (nums && nums.get(l.id)) || l.n_ordre || "?";
+      var h = heureC(l.embarquement_heure);
+      var de = "", a = "";
+      try { de = lieuCourt(l.embarquement_lieu); a = lieuCourt(l.debarquement_lieu); } catch (e) {}
+      return "Course n° " + n + (h ? " (" + h + ")" : "") + (de && de !== "—" ? " — " + de + (a && a !== "—" ? " → " + a : "") : "");
+    }
+    // Contrôle en plus des règles existantes : paiement « plusieurs modes » sans détail
+    function problemesCourse47(l) {
+      var out = [];
+      try {
+        if (l && l.mode_paiement === "mixte" && !detailMixte(l))
+          out.push({ champ: "mode_paiement", quoi: "paiement en plusieurs modes sans le détail (cash / carte / QR)", comment: "touche « plusieurs modes » et tape chaque montant : le total doit faire les sommes perçues." });
+      } catch (e) { console.warn("[c47] course", e); }
+      return out;
+    }
+    var ETAPES = { a: "a) Courses clôturées", b: "b) Cases des courses", c: "c) Heures et index dans l'ordre", d: "d) Compteurs de fin", e: "e) Heure de fin" };
+    // Liste de tous les problèmes, dans l'ordre des étapes. { etape, titre, quoi, comment, ligneId, champ, idHtml, cloturee }
+    function problemes47(opts) {
+      opts = opts || {};
+      var out = [], f = f47() || {};
+      try {
+        var ls = lignes47().filter(function (l) { return l && !estLigneRelais(l) && !ligneVide(l); });
+        var nums = numerosCourses(lignes47());
+        var t = null; try { t = trierLignesChrono(lignes47(), f); } catch (e) { t = null; }
+        // a) courses pas clôturées
+        ls.forEach(function (l) {
+          if (!l.cloturee) out.push({ etape: "a", titre: nomCourse(l, nums), quoi: "pas encore clôturée", comment: "ouvre la course, complète-la et touche « Clôturer ».", ligneId: l.id, champ: null });
+        });
+        // b) cases obligatoires (mêmes règles que la clôture) + plusieurs modes
+        ls.forEach(function (l) {
+          var st = null; try { st = etatCompletude(l, t, f); } catch (e) { st = null; }
+          ((st && st.paires) || []).forEach(function (p) {
+            out.push({ etape: "b", titre: nomCourse(l, nums), quoi: "il manque : " + p[1], comment: (typeof AIDES_OBLIGATOIRES !== "undefined" && AIDES_OBLIGATOIRES[p[0]]) || "remplis cette case.", ligneId: l.id, champ: p[0], cloturee: !!l.cloturee });
+          });
+          problemesCourse47(l).forEach(function (p) { out.push({ etape: "b", titre: nomCourse(l, nums), quoi: p.quoi, comment: p.comment, ligneId: l.id, champ: p.champ, cloturee: !!l.cloturee }); });
+        });
+        // c) index / heures / nuit (règle existante, sans les adresses : même choix que la signature actuelle)
+        ls.forEach(function (l) {
+          var pbs = []; try { pbs = problemesStricts(l) || []; } catch (e) { pbs = []; }
+          pbs.filter(function (x) { return !/^Le lieu/.test(x.probleme) && !/total est/.test(x.probleme); }).forEach(function (x) {
+            out.push({ etape: "c", titre: nomCourse(l, nums), quoi: x.probleme, comment: x.correction, ligneId: l.id, champ: x.champ, cloturee: !!l.cloturee });
+          });
+          // paiement mixte dont le total ne correspond pas → étape b
+          pbs.filter(function (x) { return /total est/.test(x.probleme); }).forEach(function (x) {
+            out.push({ etape: "b", titre: nomCourse(l, nums), quoi: x.probleme, comment: x.correction, ligneId: l.id, champ: x.champ, cloturee: !!l.cloturee });
+          });
+        });
+        // d) / e) cases de la feuille (ticket seulement si la voiture a un taximètre — règle existante)
+        var autoFin = false; try { autoFin = !f.heure_fin && feuilleDuJour(); } catch (e) {}
+        (manquesSignatureDetail() || []).forEach(function (m) {
+          if (!m || m.ligneId) return;
+          if (m.cle === "heure_fin" && (autoFin || opts.sansHeureFin)) return;   // remplie automatiquement à la signature (heure réelle)
+          out.push({ etape: m.cle === "heure_fin" || m.cle === "heure_debut" ? "e" : "d", titre: "Feuille", quoi: "case vide : " + m.libelle, comment: (m.cle === "heure_fin" || m.cle === "heure_debut") ? "tape l'heure exacte." : "tape le chiffre exact (ticket du taximètre ou compteur du tableau de bord).", idHtml: m.idHtml });
+        });
+      } catch (e) { console.warn("[c47] problèmes", e); }
+      var ordre = "abcde";
+      return out.sort(function (x, y) { return ordre.indexOf(x.etape) - ordre.indexOf(y.etape); });
+    }
+    // Une course déjà clôturée ne peut plus être changée par le chauffeur : si l'admin a débloqué (changement 44), ses problèmes ne bloquent plus
+    function bloquants47(liste) {
+      var deb = false; try { deb = (f47() || {}).controle_ticket_debloque === true; } catch (e) {}
+      return liste.filter(function (p) { return !(p.cloturee && deb); });
+    }
+    function corriger47(p) {
+      try {
+        if (p.idHtml) { allerAuChamp(p.idHtml); return; }
+        if (!p.ligneId) return;
+        allerALaCourse(p.ligneId);
+        if (!p.champ) return;
+        setTimeout(function () {
+          try {
+            var el = document.querySelector('.ligne-course[data-ligne-id="' + p.ligneId + '"]');
+            if (!el) return;
+            var cible = null;
+            if (p.champ === "payeur") cible = el.querySelector(".bloc-payeur");
+            if (!cible) cible = el.querySelector('[data-wrap-champ="' + p.champ + '"]');
+            if (cible && !cible.offsetParent && p.champ === "motif_sans_prix") { var lien = el.querySelector(".lien-pas-de-prix"); if (lien) lien.click(); }
+            if (!cible) return;
+            document.querySelectorAll(".champ-obligatoire-rouge").forEach(function (x) { x.classList.remove("champ-obligatoire-rouge"); });
+            cible.classList.add("champ-obligatoire-rouge");
+            try { cible.scrollIntoView({ block: "center", behavior: "smooth" }); } catch (_) {}
+            var inp = cible.querySelector("input:not([type=checkbox]):not([type=hidden])");
+            if (inp && inp.offsetParent) setTimeout(function () { try { inp.focus({ preventScroll: true }); } catch (_) {} }, 400);
+            setTimeout(function () { cible.classList.remove("champ-obligatoire-rouge"); }, 15000);
+          } catch (e) { console.warn("[c47] corriger", e); }
+        }, 450);
+      } catch (e) { console.warn("[c47] corriger", e); }
+    }
+    // Fenêtre guidée : un problème à la fois, gros texte
+    function ouvrirGuide47(liste, debut) {
+      try {
+        var ancien = document.getElementById("fenetre-fin-journee-47"); if (ancien) ancien.remove();
+        var i = Math.max(0, Math.min(debut || 0, liste.length - 1));
+        var fond = document.createElement("div");
+        fond.id = "fenetre-fin-journee-47";
+        fond.style.cssText = "position:fixed;inset:0;z-index:100000;background:rgba(0,0,0,.5);display:flex;align-items:center;justify-content:center;padding:14px;";
+        var boite = document.createElement("div");
+        boite.style.cssText = "background:#fff;color:#111;max-width:460px;width:100%;border-radius:16px;padding:18px;box-shadow:0 10px 40px rgba(0,0,0,.35);font:18px/1.4 -apple-system,Arial,sans-serif;max-height:90vh;overflow:auto;";
+        fond.appendChild(boite);
+        var btn = "display:block;width:100%;margin-top:10px;padding:16px;border-radius:12px;font-weight:800;font-size:1.1rem;";
+        function fermer() { try { fond.remove(); } catch (_) {} }
+        function dessiner() {
+          var p = liste[i];
+          boite.innerHTML = "";
+          var h = document.createElement("div");
+          h.style.cssText = "font-weight:900;font-size:1.25rem;color:#b3141b;";
+          h.textContent = "⛔ Signature impossible : " + liste.length + " problème" + (liste.length > 1 ? "s" : "") + " à corriger";
+          var et = document.createElement("div");
+          et.style.cssText = "margin-top:8px;font-size:.95rem;color:#555;font-weight:700;";
+          et.textContent = "Problème " + (i + 1) + " sur " + liste.length + " · Étape " + (ETAPES[p.etape] || "");
+          var ti = document.createElement("div");
+          ti.style.cssText = "margin-top:12px;font-weight:900;font-size:1.2rem;";
+          ti.textContent = p.titre;
+          var q = document.createElement("div");
+          q.style.cssText = "margin-top:6px;font-size:1.2rem;font-weight:700;color:#b3141b;";
+          q.textContent = maj1(p.quoi);
+          var c = document.createElement("div");
+          c.style.cssText = "margin-top:8px;font-size:1.05rem;";
+          c.textContent = p.cloturee ? "Cette course est déjà clôturée : appelle la centrale pour la corriger." : "👉 " + maj1(p.comment);
+          [h, et, ti, q, c].forEach(function (x) { boite.appendChild(x); });
+          var bC = document.createElement("button");
+          bC.type = "button"; bC.textContent = p.cloturee ? "👁️ Voir la course" : "✏️ Corriger";
+          bC.style.cssText = btn + "border:none;background:#1f8a4c;color:#fff;font-size:1.25rem;";
+          bC.addEventListener("click", function (ev) { ev.stopPropagation(); fermer(); corriger47(p); });
+          boite.appendChild(bC);
+          var rang = document.createElement("div"); rang.style.cssText = "display:flex;gap:8px;";
+          var bP = document.createElement("button"); bP.type = "button"; bP.textContent = "◀ Précédent";
+          var bS = document.createElement("button"); bS.type = "button"; bS.textContent = "Suivant ▶";
+          [bP, bS].forEach(function (b) { b.style.cssText = btn + "flex:1;border:2px solid #999;background:#fff;color:#111;"; rang.appendChild(b); });
+          bP.disabled = i === 0; bP.style.opacity = i === 0 ? ".4" : "1";
+          bS.disabled = i >= liste.length - 1; bS.style.opacity = i >= liste.length - 1 ? ".4" : "1";
+          bP.addEventListener("click", function (ev) { ev.stopPropagation(); if (i > 0) { i--; dessiner(); } });
+          bS.addEventListener("click", function (ev) { ev.stopPropagation(); if (i < liste.length - 1) { i++; dessiner(); } });
+          boite.appendChild(rang);
+          var bF = document.createElement("button"); bF.type = "button"; bF.textContent = "Fermer";
+          bF.style.cssText = btn + "border:1px solid #ccc;background:#eee;color:#111;font-weight:700;";
+          bF.addEventListener("click", function (ev) { ev.stopPropagation(); fermer(); });
+          boite.appendChild(bF);
+        }
+        fond.addEventListener("click", function (ev) { if (ev.target === fond) fermer(); });
+        dessiner();
+        document.body.appendChild(fond);
+      } catch (e) { console.warn("[c47] guide", e); }
+    }
+    // Appelé au début de « Signer » et de « Confirmer la signature » : true = bloqué (fenêtre guidée ouverte)
+    function bloquerFinJournee47(opts) {
+      try {
+        var f = f47(); if (!f || f.verrouillee) return false;
+        var liste = bloquants47(problemes47(opts));
+        if (!liste.length) return false;
+        try { sonAlerte(); } catch (_) {}
+        ouvrirGuide47(liste, 0);
+        return true;
+      } catch (e) { console.warn("[c47] fin de journée", e); return false; }
+    }
+    // Clôture d'une course (bouton) : contrôle en plus — true = bloqué
+    function bloquerClotureCourse47(ligne) {
+      try {
+        var pbs = problemesCourse47(ligne);
+        if (!pbs.length) return false;
+        var nums = numerosCourses(lignes47());
+        try { sonAlerte(); } catch (_) {}
+        ouvrirGuide47(pbs.map(function (p) { return { etape: "b", titre: nomCourse(ligne, nums), quoi: p.quoi, comment: p.comment, ligneId: ligne.id, champ: p.champ }; }), 0);
+        return true;
+      } catch (e) { console.warn("[c47] clôture", e); return false; }
+    }
+    // Résumé clair avant la signature
+    function majResume47() {
+      try {
+        var etape = document.getElementById("etape-signature"), z = document.getElementById("signature-manque");
+        if (!etape || !z) return;
+        var r = document.getElementById("resume-fin-47");
+        if (!r) { r = document.createElement("div"); r.id = "resume-fin-47"; etape.insertBefore(r, z); }
+        var ls = lignes47().filter(function (l) { return l && !estLigneRelais(l) && !ligneVide(l); });
+        var tot = totauxLignesLocales(lignes47()), tm = totauxParMode(lignes47());
+        r.style.cssText = "border:2px solid #1f8a4c;background:#eefaf2;border-radius:12px;padding:12px;margin-bottom:10px;color:#111;font-size:1.1rem;line-height:1.6;";
+        r.innerHTML = '<div style="font-weight:900;font-size:1.2rem;">📋 Résumé de ta journée</div>'
+          + '<div>🚕 Nombre de courses : <b>' + ls.length + '</b></div>'
+          + '<div>💶 Recette : <b>' + esc(formatEuro(tot.recette || 0)) + '</b></div>'
+          + '<div>💵 Cash à remettre : <b>' + esc(formatEuro(tm.cash || 0)) + '</b></div>'
+          + '<div>💳 Carte : <b>' + esc(formatEuro(tm.carte || 0)) + '</b></div>'
+          + (tm.qr > 0 ? '<div>📱 Bancontact / QR : <b>' + esc(formatEuro(tm.qr)) + '</b></div>' : '');
+      } catch (e) { console.warn("[c47] résumé", e); }
+    }
+
+    // ---------- Mise à jour en direct : message quand la centrale change la feuille ----------
+    var derniereAction47 = 0;
+    function noterAction() { derniereAction47 = Date.now(); }
+    ["input", "change", "click"].forEach(function (t) { document.addEventListener(t, noterAction, true); });
+    try {
+      if (window.TWHL && typeof window.TWHL.ecrire === "function" && !window.TWHL.__c47) {
+        var ecrireOrig = window.TWHL.ecrire;
+        window.TWHL.ecrire = function () { noterAction(); return ecrireOrig.apply(this, arguments); };
+        window.TWHL.__c47 = true;
+      }
+    } catch (e) { console.warn("[c47] TWHL", e); }
+    var CHAMPS_EMPREINTE = ["embarquement_heure", "debarquement_heure", "index_depart", "embarquement_index", "debarquement_index", "embarquement_lieu", "debarquement_lieu", "prix_taximetre", "sommes_percues", "mode_paiement", "type_course", "remarque_exploitant"];
+    function empreinte47() {
+      try {
+        var f = f47(); if (!f) return "";
+        return f.id + "|" + lignes47().map(function (l) { return l.id + ":" + CHAMPS_EMPREINTE.map(function (c) { return l[c] == null ? "" : String(l[c]); }).join("~"); }).sort().join("|");
+      } catch (e) { return ""; }
+    }
+    var empreinteVue = null;
+    function verifierChangementCentrale() {
+      try {
+        var e = empreinte47(); if (!e) return;
+        var idF = e.split("|")[0];
+        if (empreinteVue && empreinteVue.split("|")[0] === idF && empreinteVue !== e && Date.now() - derniereAction47 > 30000 && !(f47() || {}).verrouillee) {
+          try { afficherToast("🔄 La centrale a modifié ta feuille"); } catch (_) {}
+        }
+        empreinteVue = e;
+      } catch (err) { console.warn("[c47] changement", err); }
+    }
+    // Après chaque chargement des courses (temps réel existant « feuille-route-<id> » + mise à jour toutes les 15 s)
+    try {
+      if (typeof chargerLignes === "function" && !window.__c47ChargerLignes) {
+        var chargerOrig = chargerLignes;
+        window.__c47ChargerLignes = true;
+        chargerLignes = async function () { var r = await chargerOrig.apply(this, arguments); try { verifierChangementCentrale(); } catch (_) {} return r; };
+      }
+    } catch (e) { console.warn("[c47] chargerLignes", e); }
+    // Repli : la mise à jour automatique existante toutes les 15 s (setInterval rechargerSilencieusement) reste en place.
+    window.TWFinJournee47 = { problemes: problemes47, bloquer: bloquerFinJournee47, bloquerCloture: bloquerClotureCourse47, problemesCourse: problemesCourse47, resume: majResume47, guide: ouvrirGuide47 };
+  } catch (e) { console.warn("[c47]", e); }
+})();
 </script>
 </body>
 </html>

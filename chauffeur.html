@@ -6813,6 +6813,333 @@ window.twImprimerTrajetsPrives=async function(opts){
     d.style.cssText = "text-align:center;color:#999;font-size:.75rem;padding:10px 0 100px"; document.body.appendChild(d); }
   poserVersion();
 })();
-</script></body>
+</script>
+<script>
+/* v141 (49) — 🗺️ CENTRALE Taxi Wal, côté SOCIÉTÉS PARTENAIRES. Bloc SÉPARÉ : aucune fonction existante réécrite.
+   Seulement pour role = 'partenaire' (et 'chauffeur_partenaire' pour « client absent ») ; chauffeurs Taxi Wal : rien ne change.
+   Si le SQL 49 n'est pas appliqué, ce bloc ne montre rien. Si ce bloc plante, le reste de l'app continue. */
+(function () {
+  "use strict";
+  try {
+    var sb = function () { try { return (typeof supabase !== "undefined" && supabase) ? supabase : null; } catch (_) { return null; } };
+    var e = function (v) { return String(v == null ? "" : v).replace(/[&<>"']/g, function (c) { return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]; }); };
+    var eur = function (n) { return (Number(n) || 0).toFixed(2).replace(".", ",") + " €"; };
+    var f1 = function (x) { return (Math.round((Number(x) || 0) * 10) / 10).toFixed(1).replace(".", ","); };
+    var vol = function (a, b) { var R = 6371, r = function (x) { return x * Math.PI / 180; }; var h = Math.pow(Math.sin(r(b[0] - a[0]) / 2), 2) + Math.cos(r(a[0])) * Math.cos(r(b[0])) * Math.pow(Math.sin(r(b[1] - a[1]) / 2), 2); return 2 * R * Math.asin(Math.sqrt(h)); };
+    var VERT = "#178a46", ROUGE = "#c81e2c";
+    var role = null, uid = null, actif = false, decalage = 0, affichees = new Set(), props = [], ctxA = null, boucle = null;
+
+    function toast(t, rouge) {
+      try { var d = document.createElement("div"); d.textContent = t; d.style.cssText = "position:fixed; left:50%; transform:translateX(-50%); bottom:calc(env(safe-area-inset-bottom,0px) + 90px); z-index:2147483000; max-width:92vw; padding:12px 16px; border-radius:12px; font-weight:800; color:#fff; background:" + (rouge ? ROUGE : VERT) + "; box-shadow:0 6px 18px rgba(0,0,0,.3);"; document.body.appendChild(d); setTimeout(function () { try { d.remove(); } catch (_) {} }, 5000); } catch (_) {}
+    }
+    function fenetre(titre, html, boutons) {
+      var fond = document.createElement("div");
+      fond.className = "tw3-dlg c49-dlg";   // classe reconnue par la mise à jour auto (v108q) : pas de rechargement pendant la fenêtre
+      fond.style.cssText = "position:fixed; inset:0; z-index:2147482000; background:rgba(0,0,0,.55); display:flex; align-items:center; justify-content:center; padding:12px;";
+      fond.innerHTML = '<div style="background:#fff; color:#111; border-radius:16px; padding:16px; width:100%; max-width:520px; max-height:90vh; overflow:auto;"><div style="font-weight:900; font-size:1.15rem; margin-bottom:8px;">' + titre + '</div><div class="c49-corps">' + html + '</div><div class="c49-msg" style="color:' + ROUGE + '; font-weight:700; min-height:1em; margin-top:6px;"></div><div class="c49-btns" style="display:flex; gap:8px; margin-top:10px; flex-wrap:wrap;"></div></div>';
+      var zone = fond.querySelector(".c49-btns");
+      (boutons || []).forEach(function (b) {
+        var x = document.createElement("button"); x.type = "button"; x.textContent = b.t;
+        x.style.cssText = "flex:" + (b.flex || 1) + "; min-width:120px; padding:14px; border-radius:12px; border:none; font-weight:900; font-size:1.05rem; background:" + (b.bg || "#e3e3e0") + "; color:" + (b.fg || "#111") + ";";
+        x.addEventListener("click", async function () { if (x.disabled) return; x.disabled = true; try { var r = b.fn ? await b.fn(fond) : null; if (r) fond.querySelector(".c49-msg").textContent = r; else fond.remove(); } catch (err) { fond.querySelector(".c49-msg").textContent = "⚠️ " + ((err && err.message) || err); } x.disabled = false; });
+        zone.appendChild(x);
+      });
+      document.body.appendChild(fond); return fond;
+    }
+
+    // ---------- Son (débloqué au premier toucher) ----------
+    var ctx = function () { try { ctxA = ctxA || new (window.AudioContext || window.webkitAudioContext)(); } catch (_) { ctxA = null; } return ctxA; };
+    ["touchstart", "pointerdown", "keydown"].forEach(function (t) { document.addEventListener(t, function () { if (!actif) return; try { var c = ctx(); if (c && c.state === "suspended") c.resume().catch(function () {}); } catch (_) {} }, { capture: true, passive: true }); });
+    function sonner() {
+      try {
+        var c = ctx(); if (!c) return; if (c.state === "suspended") c.resume().catch(function () {});
+        [0, 0.3, 0.6, 0.9].forEach(function (dt, i) { var t = c.currentTime + dt, o = c.createOscillator(), g = c.createGain(); o.type = "square"; o.frequency.value = i % 2 ? 1320 : 990; g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(0.6, t + 0.02); g.gain.setValueAtTime(0.6, t + 0.2); g.gain.exponentialRampToValueAtTime(0.0001, t + 0.26); o.connect(g).connect(c.destination); o.start(t); o.stop(t + 0.28); });
+      } catch (_) {}
+      try { if (navigator.vibrate) navigator.vibrate([500, 150, 500, 150, 500]); } catch (_) {}
+    }
+
+    // ---------- Courses proposées par la Centrale (gros écran + minuteur + 2 gros boutons) ----------
+    function restant(p) { var t = Date.parse(p.expire_a || ""); return t ? Math.round((t - (Date.now() + decalage)) / 1000) : 0; }
+    function rendrePropositions() {
+      try {
+        var z = document.getElementById("c49-props");
+        var L = props.filter(function (p) { return restant(p) > 0; });
+        if (!L.length) { if (z) z.remove(); clearInterval(boucle); boucle = null; return; }
+        if (!z) { z = document.createElement("div"); z.id = "c49-props"; z.className = "tw3-dlg"; document.body.appendChild(z); }
+        z.style.cssText = "position:fixed; inset:0; z-index:2147481000; background:rgba(0,0,0,.6); overflow:auto; padding:12px; display:flex; flex-direction:column; align-items:center;";
+        z.innerHTML = L.map(function (p) {
+          var q = ""; try { q = new Date(p.date_heure).toLocaleString("fr-BE", { weekday: "short", day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" }); } catch (_) {}
+          var cash = p.paiement !== "app";
+          return '<div style="background:#fff; color:#111; border-radius:16px; padding:16px; margin:8px 0; width:100%; max-width:520px;">'
+            + '<div style="font-size:1.2rem; font-weight:900; color:' + VERT + ';">📡 Course proposée par la Centrale</div>'
+            + '<div style="font-size:2rem; font-weight:900; margin:6px 0;">' + eur(p.prix_centrale) + '</div>'
+            + '<div style="font-weight:800;">🕐 ' + e(q) + "</div>"
+            + '<div style="margin-top:6px; font-size:1.05rem;">📍 ' + e(p.adresse_depart || "?") + "<br>🏁 " + e(p.adresse_arrivee || "?") + "</div>"
+            + '<div style="margin-top:6px; color:#444;">🚕 ' + f1(p.km_approche) + " km d'approche" + (p.base_nom ? " depuis " + e(p.base_nom) : "") + (p.passagers ? " · " + e(p.passagers) + " passager(s)" : "") + "</div>" + (p.vehicule ? '<div style="color:#444;">🚗 Voiture : <b>' + e(p.vehicule) + "</b></div>" : "")
+            + '<div style="margin-top:8px; padding:8px; border-radius:10px; background:' + (cash ? "#fff3c4" : "#e8f6ee") + '; font-weight:800;">' + (cash ? "💵 Le client paie en CASH au chauffeur. En cas d'absence du client, Taxi Wal n'est pas responsable." : "📱 Payé via l'app (encaissé par Taxi Wal)") + "</div>"
+            + '<div style="margin-top:8px; font-weight:900; font-size:1.1rem;">⏱️ <span class="c49-rest" data-id="' + e(p.course_id) + '"></span></div>'
+            + '<div style="display:flex; gap:8px; margin-top:12px;"><button type="button" class="c49-oui" data-id="' + e(p.course_id) + '" style="flex:1; padding:20px 8px; border:none; border-radius:14px; background:' + VERT + '; color:#fff; font-weight:900; font-size:1.25rem;">✅ J\'accepte</button><button type="button" class="c49-non" data-id="' + e(p.course_id) + '" style="flex:1; padding:20px 8px; border:none; border-radius:14px; background:' + ROUGE + '; color:#fff; font-weight:900; font-size:1.25rem;">❌ Je refuse</button></div></div>';
+        }).join("");
+        z.querySelectorAll(".c49-oui").forEach(function (b) { b.addEventListener("click", function () { repondre(b.dataset.id, true, b); }); });
+        z.querySelectorAll(".c49-non").forEach(function (b) { b.addEventListener("click", function () { refuser(b.dataset.id); }); });
+        majRestants();
+        if (!boucle) boucle = setInterval(function () { majRestants(); if (!props.some(function (p) { return restant(p) > 0; })) rendrePropositions(); }, 1000);
+      } catch (err) { console.warn("v49 propositions", err); }
+    }
+    function majRestants() {
+      try { document.querySelectorAll(".c49-rest").forEach(function (s) { var p = props.find(function (x) { return x.course_id === s.dataset.id; }); var r = p ? restant(p) : 0; s.textContent = r > 0 ? "Réponds dans " + Math.floor(r / 60) + ":" + String(r % 60).padStart(2, "0") : "Temps écoulé"; s.style.color = r > 30 ? "#111" : ROUGE; }); } catch (_) {}
+    }
+    async function repondre(id, oui, motif) {
+      try {
+        var r = await sb().rpc("partenaire_centrale_repondre", { p_course: id, p_accepte: !!oui, p_motif: typeof motif === "string" ? motif : null });
+        if (r.error) { toast("⚠️ " + r.error.message, true); await charger(); return; }
+        props = props.filter(function (p) { return p.course_id !== id; }); rendrePropositions();
+        if (r.data === "expiree") toast("⌛ Trop tard : le temps de réponse est écoulé.", true);
+        else if (r.data === "refusee") toast("Course refusée.");
+        else if (r.data === "acceptee_attente_acompte") toast("✅ Acceptée ! Elle te sera attribuée dès le paiement du client.");
+        else { toast("✅ Course acceptée ! Attribue un chauffeur dans tes courses."); try { if (typeof chargerCourses === "function") chargerCourses(); } catch (_) {} }
+      } catch (err) { toast("⚠️ " + ((err && err.message) || err), true); }
+    }
+    function refuser(id) {
+      fenetre("❌ Refuser cette course ?", '<label style="font-size:.9rem; color:#555;">Motif (facultatif)</label><input class="c49-motif" style="width:100%; box-sizing:border-box; padding:12px; border-radius:10px; border:1px solid #cfcfcd; font-size:1rem;" placeholder="ex. pas de voiture libre">',
+        [{ t: "Retour" }, { t: "❌ Je refuse", bg: ROUGE, fg: "#fff", flex: 2, fn: async function (f) { await repondre(id, false, f.querySelector(".c49-motif").value.trim()); return null; } }]);
+    }
+    async function charger() {
+      var r = await sb().rpc("partenaire_centrale_propositions");
+      if (r.error) { if (/function|does not exist|PGRST202|schema cache/i.test(r.error.message || "") || r.error.code === "PGRST202") actif = false; return false; }
+      var L = r.data || [];
+      if (L[0] && L[0].maintenant) { var m = Date.parse(L[0].maintenant); if (m) decalage = m - Date.now(); }
+      var nouvelles = L.filter(function (p) { return !affichees.has(p.course_id + (p.proposee_a || "")); });
+      nouvelles.forEach(function (p) { affichees.add(p.course_id + (p.proposee_a || "")); });
+      props = L; rendrePropositions();
+      if (nouvelles.length) sonner();
+      return true;
+    }
+
+    // ---------- Conditions de partenariat (acceptation obligatoire) ----------
+    var cond = { texte: "", version: null, accepte: null };
+    async function chargerConditions() {
+      try {
+        var R = await Promise.all([sb().from("centrale_parametres").select("cle, valeur").in("cle", ["conditions_partenariat", "conditions_version"]), sb().from("centrale_acceptations").select("*").eq("partenaire_id", uid).maybeSingle()]);
+        (R[0].data || []).forEach(function (x) { if (x.cle === "conditions_partenariat") cond.texte = x.valeur || ""; if (x.cle === "conditions_version") cond.version = x.valeur; });
+        cond.accepte = R[1].data || null;
+      } catch (_) {}
+      return cond;
+    }
+    var condOk = function () { return !!(cond.accepte && (cond.accepte.version || null) === (cond.version || null)); };
+    function ouvrirConditions() {
+      var f = fenetre("📜 Conditions de partenariat — Centrale Taxi Wal",
+        '<div style="margin:0 0 10px; padding:12px; border-radius:12px; background:#e8f6ee; border:1px solid #9fd3b3; font-size:.98rem; line-height:1.45;"><b>🤝 Bienvenue chez Taxi Wal</b><br>Taxi Wal est une plateforme belge, créée par une société de taxi pour les sociétés et chauffeurs de taxi. Notre commission est de 10 % seulement, bien moins que les grandes plateformes internationales. Elle sert uniquement à faire fonctionner et améliorer le système, et à faire connaître le service auprès des clients. Notre objectif : rendre le métier accessible à tous, avec plus de courses pour vous et des prix justes pour les clients.</div>'
+          + '<div style="white-space:pre-wrap; font-size:.92rem; line-height:1.45; border:1px solid #e3e3e0; border-radius:10px; padding:10px; max-height:50vh; overflow:auto;">' + e(cond.texte || "Conditions non disponibles.") + "</div>"
+        + (condOk() ? '<div style="margin-top:8px; color:' + VERT + '; font-weight:800;">✅ Acceptées le ' + e(new Date(cond.accepte.accepte_at).toLocaleString("fr-BE")) + "</div>"
+          : '<label style="display:flex; gap:10px; align-items:flex-start; margin-top:10px; font-weight:800;"><input type="checkbox" class="c49-cc" style="width:26px; height:26px; flex:none;">J\'ai lu et j\'accepte les conditions de partenariat au nom de ma société.</label>')
+        + '<div style="margin:8px 0; padding:10px; border-radius:10px; background:#fff3c4; border:1px solid #e0b000; font-weight:800; font-size:.95rem; line-height:1.4;">📍 Indiquez votre point de départ EXACT : notre système s\'en sert pour calculer les kilomètres d\'approche et le prix. Soyez honnête : chaque point de départ est vérifié par Taxi Wal.</div>',
+        condOk() ? [{ t: "Fermer" }] : [{ t: "Plus tard" }, { t: "✅ J'accepte", bg: VERT, fg: "#fff", flex: 2, fn: async function (fd) {
+          if (!fd.querySelector(".c49-cc").checked) return "Coche la case pour accepter.";
+          var r = await sb().rpc("partenaire_centrale_accepter_conditions"); if (r.error) return "⚠️ " + r.error.message;
+          await chargerConditions(); majBouton(); toast("✅ Conditions acceptées. Indique maintenant ton point de départ EXACT."); setTimeout(function () { try { ouvrirPoints(); } catch (_) {} }, 400); return null; } }]);
+      return f;
+    }
+
+    // ---------- v141 (53) Mes véhicules (table vehicules_partenaires : chaque société ne voit que les siens) ----------
+    var CATS53 = [["standard", "Standard"], ["confort", "Confort"], ["premium", "Premium"], ["black", "Black"], ["van", "Van"]];
+    async function ouvrirVehicules() {
+      try {
+        var r = await sb().from("vehicules_partenaires").select("id, plaque, marque, modele, places, statut, motif, categorie_centrale, taxi_certifie_at, actif_centrale").eq("partenaire_id", uid).order("created_at", { ascending: true });
+        if (r.error) { toast("⚠️ " + r.error.message, true); return; }
+        var L = r.data || [];
+        var etats = {};   // v141 (54) : feu vert / orange / rouge (documents) — seulement pour SES voitures
+        try { await Promise.all(L.map(function (v) { return sb().rpc("centrale_etat_vehicule", { p_vehicule: v.id }).then(function (x) { if (x && !x.error && x.data && x.data[0]) etats[v.id] = x.data[0]; }, function () {}); })); } catch (_) {}
+        var feu = function (v) { var x = etats[v.id]; if (!x) return ""; return '<div style="margin-top:3px; font-size:.85rem; font-weight:800; color:' + (x.etat === "vert" ? VERT : x.etat === "orange" ? "#b86e00" : ROUGE) + ';">' + (x.etat === "vert" ? "🟢 En ordre" : x.etat === "orange" ? "🟠 Échéance proche" : "🔴 BLOQUÉ : plus de courses avec cette voiture") + " — " + e(x.detail || "") + "</div>"; };
+        var st53 = function (v) { return v.statut === "approuve" ? "✅ vérifié" : v.statut === "refuse" ? "❌ refusé" + (v.motif ? " (" + e(v.motif) + ")" : "") : v.statut === "suspendu" ? "⛔ suspendu" : "⏳ en attente de vérification"; };
+        var f = fenetre("🚗 Mes véhicules (Centrale)",
+          '<div style="margin:0 0 8px; padding:10px; border-radius:10px; background:#fff3c4; border:1px solid #e0b000; font-weight:800; font-size:.95rem; line-height:1.4;">Seulement des véhicules autorisés comme taxi (plaque / licence taxi) avec un taximètre conforme. Jamais de voiture privée. Chaque voiture est vérifiée par Taxi Wal avant de recevoir des courses. Envoie pour chaque voiture dans « Mon dossier » : immatriculation taxi, assurance transport de personnes (carte verte), contrôle technique, licence taxi. Un document manquant ou expiré = voiture bloquée.</div>'
+          + (L.map(function (v) { return '<div style="display:flex; gap:8px; align-items:center; padding:8px 0; border-bottom:1px solid #eee;' + (v.actif_centrale === false ? " opacity:.55;" : "") + '"><div style="flex:1;"><b>' + e(v.plaque) + "</b> · " + e((CATS53.find(function (c) { return c[0] === v.categorie_centrale; }) || [0, "catégorie à choisir"])[1]) + " · " + e([v.marque, v.modele].filter(Boolean).join(" ") || "—") + " · " + e(v.places || "?") + " pl.<br><small>" + st53(v) + (v.actif_centrale === false ? " · inactif" : "") + "</small>" + feu(v) + '</div><button type="button" class="c49-veh-mod" data-id="' + e(v.id) + '" style="width:auto; padding:8px 12px; border-radius:10px; border:1px solid #cfcfcd; background:#f7f7f5; font-weight:800;">✏️</button></div>'; }).join("") || "<div>Aucun véhicule enregistré.</div>")
+          + '<button type="button" class="c49-veh-add" style="margin-top:10px; width:100%; padding:14px; border-radius:12px; border:none; background:' + VERT + '; color:#fff; font-weight:900; font-size:1.05rem;">+ Ajouter un véhicule</button>',
+          [{ t: "Fermer" }]);
+        f.querySelector(".c49-veh-add").addEventListener("click", function () { f.remove(); formVehicule(null); });
+        f.querySelectorAll(".c49-veh-mod").forEach(function (b) { b.addEventListener("click", function () { var v = L.find(function (x) { return x.id === b.dataset.id; }); f.remove(); formVehicule(v || null); }); });
+      } catch (err) { toast("⚠️ " + ((err && err.message) || err), true); }
+    }
+    function formVehicule(v) {
+      v = v || {};
+      var S = "width:100%; box-sizing:border-box; padding:12px; border-radius:10px; border:1px solid #cfcfcd; font-size:1rem;";
+      var L = function (t) { return '<label style="display:block; font-size:.85rem; color:#555; margin:8px 0 3px;">' + t + "</label>"; };
+      fenetre(v.id ? "✏️ Modifier le véhicule" : "+ Nouveau véhicule",
+        L("Catégorie (obligatoire)") + '<select class="c49-vc" style="' + S + '"><option value="">— choisir —</option>' + CATS53.map(function (c) { return '<option value="' + c[0] + '"' + (v.categorie_centrale === c[0] ? " selected" : "") + ">" + c[1] + "</option>"; }).join("") + "</select>"
+        + L("Plaque d'immatriculation (obligatoire)") + '<input class="c49-vp" style="' + S + ' text-transform:uppercase;" value="' + e(v.plaque || "") + '" placeholder="ex. TXAA123">'
+        + L("Marque") + '<input class="c49-vma" style="' + S + '" value="' + e(v.marque || "") + '">'
+        + L("Modèle") + '<input class="c49-vmo" style="' + S + '" value="' + e(v.modele || "") + '">'
+        + L("Places passagers") + '<input class="c49-vpl" type="number" min="1" max="9" style="' + S + '" value="' + e(v.places || 4) + '">'
+        + '<label style="display:flex; gap:10px; align-items:center; margin-top:10px;"><input type="checkbox" class="c49-va"' + (v.actif_centrale === false ? "" : " checked") + ' style="width:24px; height:24px; flex:none;">Véhicule disponible pour la Centrale</label>'
+        + '<label style="display:flex; gap:10px; align-items:flex-start; margin-top:10px; font-weight:800;"><input type="checkbox" class="c49-vcert" style="width:26px; height:26px; flex:none;">Je certifie que ce véhicule est autorisé comme taxi (licence/plaque taxi) et équipé d\'un taximètre conforme.</label>'
+        + '<div style="font-size:.85rem; color:#555; margin-top:6px;">Après chaque enregistrement, le véhicule repasse « en attente de vérification » par Taxi Wal.</div>',
+        [{ t: "Annuler" }, { t: "💾 Enregistrer", bg: VERT, fg: "#fff", flex: 2, fn: async function (fd) {
+          var cat = fd.querySelector(".c49-vc").value, pl = fd.querySelector(".c49-vp").value.replace(/\s+/g, "").toUpperCase();
+          if (!cat) return "Choisis la catégorie.";
+          if (pl.length < 4) return "La plaque d'immatriculation est obligatoire.";
+          if (!fd.querySelector(".c49-vcert").checked) return "Coche la case : véhicule autorisé taxi avec taximètre conforme.";
+          var r = await sb().rpc("partenaire_centrale_vehicule", { p_id: v.id || null, p_categorie: cat, p_plaque: pl, p_marque: fd.querySelector(".c49-vma").value.trim() || null, p_modele: fd.querySelector(".c49-vmo").value.trim() || null, p_places: parseInt(fd.querySelector(".c49-vpl").value, 10) || 4, p_certifie: true, p_actif: fd.querySelector(".c49-va").checked });
+          if (r.error) return "⚠️ " + r.error.message;
+          toast("✅ Véhicule enregistré — en attente de vérification par Taxi Wal"); setTimeout(function () { try { ouvrirVehicules(); } catch (_) {} }, 300); return null; } }]);
+    }
+
+    // ---------- Mes points de départ (liste commune + autre adresse) + siège social ----------
+    async function ouvrirPoints() {
+      try {
+        var R = await Promise.all([sb().from("centrale_points_depart").select("*").eq("actif", true).order("ville").order("nom"), sb().from("centrale_bases").select("*").eq("partenaire_id", uid), sb().from("centrale_societes").select("*").eq("partenaire_id", uid).maybeSingle()]);
+        var pts = R[0].data || [], mes = R[1].data || [], siege = (R[2].data && R[2].data.siege_social) || "";
+        var choisis = new Set(mes.filter(function (b) { return b.point_id; }).map(function (b) { return b.point_id; }));
+        var autres = mes.filter(function (b) { return !b.point_id; }).map(function (b) { return { nom: b.nom, adresse: b.adresse, lat: b.lat, lon: b.lon, ville: b.ville }; });
+        var S = "width:100%; box-sizing:border-box; padding:12px; border-radius:10px; border:1px solid #cfcfcd; font-size:1rem;";
+        var f = fenetre("🗺️ Mes points de départ (Centrale)",
+          '<label style="font-size:.85rem; color:#555;">🏠 Adresse du siège social</label><input class="c49-sg" style="' + S + '" value="' + e(siege) + '">'
+          + '<div style="margin:8px 0; padding:10px; border-radius:10px; background:#fff3c4; border:1px solid #e0b000; font-weight:800; font-size:.95rem; line-height:1.4;">📍 Indiquez votre point de départ EXACT : notre système s\'en sert pour calculer les kilomètres d\'approche et le prix. Soyez honnête : chaque point de départ est vérifié par Taxi Wal.</div>'
+          + '<div style="font-weight:800; margin:12px 0 4px;">🚉 D\'où partent tes taxis ? (un ou plusieurs)</div>'
+          + '<div style="font-size:.85rem; color:#555; margin-bottom:4px;">Le prix et les km d\'approche sont calculés depuis le point de départ le plus proche du client.</div>'
+          + (pts.map(function (p) { return '<label style="display:flex; gap:10px; align-items:center; padding:8px 0; border-bottom:1px solid #eee; font-size:1rem;"><input type="checkbox" class="c49-pt" value="' + e(p.id) + '"' + (choisis.has(p.id) ? " checked" : "") + ' style="width:24px; height:24px; flex:none;"><span><b>' + e(p.nom) + "</b>" + (p.ville ? " · " + e(p.ville) : "") + "</span></label>"; }).join("") || "<div>Aucun point dans la liste.</div>")
+          + '<div style="font-weight:800; margin:12px 0 4px;">✏️ Autre adresse (n\'importe quelle commune)</div><div style="font-size:.85rem; color:#555; margin-bottom:4px;">Utilisable tout de suite pour ta société. Elle reste privée : seuls ta société et Taxi Wal la voient. Taxi Wal la vérifie.</div><div class="c49-autres"></div>'
+          + '<input class="c49-a-adr" style="' + S + '" placeholder="Adresse exacte (rue, n°, code postal, ville)"><button type="button" class="c49-a-add" style="margin-top:6px; width:100%; padding:12px; border-radius:10px; border:1px solid #cfcfcd; background:#f7f7f5; font-weight:800;">+ Ajouter cette adresse</button><div class="c49-a-msg" style="font-size:.85rem; color:#555;"></div>',
+          [{ t: "Annuler" }, { t: "💾 Enregistrer", bg: VERT, fg: "#fff", flex: 2, fn: async function (fd) {
+            var ids = Array.prototype.slice.call(fd.querySelectorAll(".c49-pt:checked")).map(function (x) { return x.value; });
+            if (!ids.length && !autres.length) return "Choisis au moins un point de départ.";
+            var r = await sb().rpc("partenaire_centrale_mes_points", { p_points: ids, p_autres: autres, p_siege: fd.querySelector(".c49-sg").value.trim() || null });
+            if (r.error) return "⚠️ " + r.error.message; toast("✅ Points de départ enregistrés (" + r.data + ")"); return null; } }]);
+        var dessiner = function () { f.querySelector(".c49-autres").innerHTML = autres.map(function (a, i) { return '<div style="display:flex; gap:6px; align-items:center; padding:4px 0;"><span style="flex:1;">📍 ' + e(a.adresse) + '</span><button type="button" data-i="' + i + '" class="c49-a-del" style="width:auto; padding:6px 10px; border-radius:8px; border:1px solid #e0b4b4; background:#fdecee;">✕</button></div>'; }).join(""); f.querySelectorAll(".c49-a-del").forEach(function (b) { b.addEventListener("click", function () { autres.splice(parseInt(b.dataset.i, 10), 1); dessiner(); }); }); };
+        dessiner();
+        f.querySelector(".c49-a-add").addEventListener("click", async function () {
+          var m = f.querySelector(".c49-a-msg"), adr = f.querySelector(".c49-a-adr").value.trim();
+          if (!adr) { m.textContent = "Tape l'adresse."; return; }
+          m.textContent = "Recherche…";
+          try {
+            var rr = await fetch("https://photon.komoot.io/api/?lang=fr&limit=8&lat=50.45&lon=3.95&q=" + encodeURIComponent(adr));
+            var d = await rr.json(); var feats = (d && d.features) || [];
+            var cp = (adr.match(/\b(\d{4})\b/) || [])[1];
+            var sa = function (t) { return String(t || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase(); };
+            var vt = sa((adr.split(",").pop() || "").replace(/\d{4}/, "").trim());   // v141 (52) : même règle que geocoderAdresseTarif (code postal, sinon commune)
+            var ft = (cp && feats.find(function (x) { return x.properties && String(x.properties.postcode || "") === cp; }))
+              || (vt && feats.find(function (x) { var p = x.properties || {}; return [p.city, p.town, p.village, p.locality, p.district].some(function (v) { return v && sa(v) === vt; }); }))
+              || feats[0];
+            if (!ft) { m.textContent = "Adresse introuvable : vérifie l'orthographe et le code postal."; return; }
+            var pr = ft.properties || {};
+            autres.push({ nom: adr, adresse: adr, lat: ft.geometry.coordinates[1], lon: ft.geometry.coordinates[0], ville: pr.city || pr.town || pr.village || null });
+            f.querySelector(".c49-a-adr").value = ""; m.textContent = "Ajoutée : " + [pr.street, pr.housenumber, pr.postcode, pr.city || pr.town || pr.village].filter(Boolean).join(" "); dessiner();
+          } catch (err) { m.textContent = "Recherche impossible (réseau) : réessaie."; }
+        });
+      } catch (err) { toast("⚠️ " + ((err && err.message) || err), true); }
+    }
+
+    // ---------- Mes courses Centrale : « client absent / a annulé » ----------
+    function maPosition() {
+      return new Promise(function (res) {
+        try { if (!navigator.geolocation) return res(null); navigator.geolocation.getCurrentPosition(function (p) { res([p.coords.latitude, p.coords.longitude]); }, function () { res(null); }, { enableHighAccuracy: true, timeout: 8000, maximumAge: 0 }); }
+        catch (_) { res(null); }
+      });
+    }
+    async function adresseDe(pos) {
+      try { var r = await fetch("https://photon.komoot.io/reverse?lang=fr&lat=" + pos[0] + "&lon=" + pos[1]); var d = await r.json(); var p = (d.features && d.features[0] && d.features[0].properties) || {}; var t = [[p.street || p.name, p.housenumber].filter(Boolean).join(" "), [p.postcode, p.city || p.town || p.village].filter(Boolean).join(" ")].filter(Boolean).join(", "); return t || null; } catch (_) { return null; }
+    }
+    async function declarerAbsent(c) {
+      var f = fenetre("🚫 Client absent / a annulé", '<div>' + e(c.adresse_depart || "?") + " → " + e(c.adresse_arrivee || "?") + '</div><div class="c49-pos" style="margin:8px 0; color:#555;">📍 Recherche de ta position…</div>'
+        + '<label style="display:flex; gap:8px; align-items:center; padding:6px 0; font-size:1rem;"><input type="radio" name="c49-m" value="absent" checked style="width:22px; height:22px;">Le client n\'est pas là (absent)</label>'
+        + '<label style="display:flex; gap:8px; align-items:center; padding:6px 0; font-size:1rem;"><input type="radio" name="c49-m" value="annule" style="width:22px; height:22px;">Le client a annulé</label>'
+        + '<label style="font-size:.85rem; color:#555;">Ton adresse exacte</label><input class="c49-adr" style="width:100%; box-sizing:border-box; padding:12px; border-radius:10px; border:1px solid #cfcfcd; font-size:1rem;">'
+        + '<label style="font-size:.85rem; color:#555; display:block; margin-top:8px;">Km parcourus depuis ton point de départ</label><input class="c49-km" inputmode="decimal" style="width:100%; box-sizing:border-box; padding:12px; border-radius:10px; border:1px solid #cfcfcd; font-size:1.1rem;" value="' + e(f1(c.km_approche).replace(",", ".")) + '">'
+        + '<div style="font-size:.85rem; color:#555; margin-top:6px;">' + (c.paiement === "app" ? "Payé via l'app : tu reçois une indemnité au km (plafonnée à ce que le client a payé)." : "Client en cash : Taxi Wal n'est pas responsable de l'absence du client.") + "</div>",
+        [{ t: "Retour" }, { t: "📤 Envoyer maintenant", bg: ROUGE, fg: "#fff", flex: 2, fn: async function (fd) {
+          var km = parseFloat(String(fd.querySelector(".c49-km").value).replace(",", "."));
+          if (!(km >= 0 && km <= 500)) return "Km invalides.";
+          var adr = fd.querySelector(".c49-adr").value.trim();
+          if (!adr && !pos) return "Tape ton adresse exacte.";
+          var m = fd.querySelector('input[name="c49-m"]:checked');
+          var r = await sb().rpc("partenaire_centrale_client_absent", { p_course: c.course_id, p_lat: pos ? pos[0] : null, p_lon: pos ? pos[1] : null, p_motif: m ? m.value : "absent", p_adresse: adr || (pos ? "GPS " + pos[0].toFixed(5) + ", " + pos[1].toFixed(5) : null), p_km: Math.round(km * 10) / 10 });
+          if (r.error) return "⚠️ " + r.error.message;
+          toast("📤 Envoyé à la Centrale. Indemnité calculée : " + eur(r.data)); ouvrirMesCourses(); return null; } }]);
+      var pos = await maPosition();
+      try {
+        var zp = f.querySelector(".c49-pos");
+        if (!pos) { zp.textContent = "📍 Position non disponible : tape ton adresse."; return; }
+        zp.textContent = "📍 Position trouvée (" + pos[0].toFixed(5) + ", " + pos[1].toFixed(5) + ")";
+        if (c.base_lat != null && c.base_lon != null) { var kmAuto = vol([c.base_lat, c.base_lon], pos) * 1.3; f.querySelector(".c49-km").value = (Math.round(kmAuto * 10) / 10).toFixed(1); }
+        var a = await adresseDe(pos); if (a && !f.querySelector(".c49-adr").value) f.querySelector(".c49-adr").value = a;
+      } catch (_) {}
+    }
+    async function ouvrirMesCourses() {
+      try {
+        var r = await sb().rpc("partenaire_centrale_mes_courses");
+        if (r.error) { toast("⚠️ " + r.error.message, true); return; }
+        var L = r.data || [];
+        var f = fenetre("📋 Mes courses de la Centrale", L.length ? L.map(function (c, i) {
+          var q = ""; try { q = new Date(c.date_heure).toLocaleString("fr-BE", { weekday: "short", day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" }); } catch (_) {}
+          return '<div style="border:1px solid #e3e3e0; border-radius:12px; padding:10px; margin:6px 0;"><b>' + e(q) + "</b> · " + eur(c.prix_centrale) + " · " + (c.paiement === "app" ? "📱 payé via l'app" : "💵 cash au chauffeur") + "<br>" + e(c.adresse_depart || "?") + " → " + e(c.adresse_arrivee || "?")
+            + (c.client_absent_at ? '<div style="color:' + ROUGE + '; font-weight:800; margin-top:4px;">🚫 Déclaré client absent / annulé · indemnité ' + eur(c.indemnite) + "</div>" : '<button type="button" class="c49-abs" data-i="' + i + '" style="margin-top:8px; width:100%; padding:14px; border:none; border-radius:12px; background:' + ROUGE + '; color:#fff; font-weight:900; font-size:1.05rem;">🚫 Client absent / a annulé</button>') + "</div>";
+        }).join("") : "<div>Aucune course de la Centrale en cours.</div>", [{ t: "Fermer" }]);
+        f.querySelectorAll(".c49-abs").forEach(function (b) { b.addEventListener("click", function () { f.remove(); declarerAbsent(L[parseInt(b.dataset.i, 10)]); }); });
+      } catch (err) { toast("⚠️ " + ((err && err.message) || err), true); }
+    }
+
+    // ---------- Signaler un problème (incident) ----------
+    async function ouvrirIncident() {
+      var L = [];
+      try { var r = await sb().rpc("partenaire_centrale_mes_courses"); L = (r && r.data) || []; } catch (_) {}
+      var S = "width:100%; box-sizing:border-box; padding:12px; border-radius:10px; border:1px solid #cfcfcd; font-size:1rem;";
+      fenetre("⚠️ Signaler un problème", '<label style="font-size:.85rem; color:#555;">Course concernée</label><select class="c49-ic" style="' + S + '"><option value="">— Aucune / autre —</option>' + L.map(function (c) { var q = ""; try { q = new Date(c.date_heure).toLocaleString("fr-BE", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" }); } catch (_) {} return '<option value="' + e(c.course_id) + '">' + e(q + " · " + (c.adresse_depart || "?")) + "</option>"; }).join("") + "</select>"
+        + '<label style="font-size:.85rem; color:#555; display:block; margin-top:8px;">Que s\'est-il passé ? (accident, dommage, litige, objet perdu…)</label><textarea class="c49-id" rows="5" style="' + S + '"></textarea>',
+        [{ t: "Annuler" }, { t: "📤 Envoyer", bg: ROUGE, fg: "#fff", flex: 2, fn: async function (f) {
+          var d = f.querySelector(".c49-id").value.trim(); if (!d) return "Décris le problème.";
+          var r = await sb().rpc("partenaire_centrale_signaler", { p_course: f.querySelector(".c49-ic").value || null, p_description: d });
+          if (r.error) return "⚠️ " + r.error.message; toast("📤 Problème signalé à la Centrale (" + new Date().toLocaleString("fr-BE") + ")."); return null; } }]);
+    }
+
+    // ---------- Bouton « 🗺️ Centrale » (partenaires seulement) ----------
+    function majBouton() {
+      try {
+        var b = document.getElementById("c49-bouton");
+        if (!b) {
+          b = document.createElement("button"); b.id = "c49-bouton"; b.type = "button";
+          b.style.cssText = "position:fixed; right:10px; bottom:calc(env(safe-area-inset-bottom,0px) + 140px); z-index:9000; width:auto; padding:12px 16px; border-radius:24px; border:none; color:#fff; font-weight:900; box-shadow:0 6px 18px rgba(0,0,0,.3);";
+          b.addEventListener("click", ouvrirMenu); document.body.appendChild(b);
+        }
+        var ok = role !== "partenaire" || condOk();
+        b.textContent = ok ? "🗺️ Centrale" : "📜 Centrale : conditions à accepter";
+        b.style.background = ok ? VERT : ROUGE;
+      } catch (_) {}
+    }
+    function ouvrirMenu() {
+      var btn = function (cls, t, bg) { return '<button type="button" class="' + cls + '" style="width:100%; margin:5px 0; padding:16px; border-radius:12px; border:none; background:' + (bg || "#f0f0ee") + '; color:' + (bg ? "#fff" : "#111") + '; font-weight:900; font-size:1.05rem; text-align:left;">' + t + "</button>"; };
+      var f = fenetre("🗺️ Centrale Taxi Wal", (role === "partenaire" ? btn("c49-m-cond", condOk() ? "📜 Conditions de partenariat (acceptées)" : "📜 Lire et accepter les conditions", condOk() ? null : ROUGE) + btn("c49-m-pts", "🚉 Mes points de départ / siège social") + btn("c49-m-veh", "🚗 Mes véhicules (plaque taxi + taximètre)") : "")
+        + btn("c49-m-crs", "📋 Mes courses Centrale (client absent / annulé)") + btn("c49-m-inc", "⚠️ Signaler un problème"), [{ t: "Fermer" }]);
+      var on = function (c, fn) { var x = f.querySelector("." + c); if (x) x.addEventListener("click", function () { f.remove(); fn(); }); };
+      on("c49-m-inc", ouvrirIncident);
+      on("c49-m-cond", ouvrirConditions); on("c49-m-pts", ouvrirPoints); on("c49-m-veh", ouvrirVehicules); on("c49-m-crs", ouvrirMesCourses);
+    }
+
+    // ---------- Démarrage ----------
+    async function demarrer(essai) {
+      try {
+        var c = sb(); if (!c) { if ((essai || 0) < 10) setTimeout(function () { demarrer((essai || 0) + 1); }, 3000); return; }
+        var u = await c.auth.getUser(); var user = u && u.data && u.data.user;
+        if (!user) { if ((essai || 0) < 10) setTimeout(function () { demarrer((essai || 0) + 1); }, 3000); return; }
+        var p = await c.from("profils").select("role").eq("id", user.id).maybeSingle();
+        role = p && p.data && p.data.role; uid = user.id;
+        if (role !== "partenaire" && role !== "chauffeur_partenaire") return;   // chauffeurs Taxi Wal, clients, admin : rien
+        var test = await c.rpc("partenaire_centrale_mes_courses");
+        if (test.error) return;   // SQL 49 pas appliqué : rien n'est montré
+        actif = true;
+        if (role === "partenaire") {
+          await chargerConditions();
+          majBouton();
+          if (!condOk()) setTimeout(function () { try { if (!document.querySelector(".c49-dlg")) ouvrirConditions(); } catch (_) {} }, 1500);
+          await charger();
+          setInterval(function () { if (actif && !document.hidden) charger().catch(function () {}); }, 15000);
+          document.addEventListener("visibilitychange", function () { if (!document.hidden && actif) charger().catch(function () {}); });
+        } else majBouton();
+      } catch (err) { console.warn("v49 Centrale partenaire", err); }
+    }
+    setTimeout(function () { demarrer(0); }, 2500);
+  } catch (err) { console.warn("v49 Centrale désactivée (erreur)", err); }
+})();
+</script>
+</body>
 
 </html>

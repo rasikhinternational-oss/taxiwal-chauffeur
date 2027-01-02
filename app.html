@@ -10903,6 +10903,72 @@ const TWA_DATA = [
   } catch (e) { console.warn("textes v135", e); }
 })();
 </script>
+<script>
+/* v141 (54) — Centrale : « Votre taxi » + « Signaler ». Bloc SÉPARÉ, visible SEULEMENT pour les courses confiées à une société partenaire.
+   Si le SQL 49 n'est pas appliqué ou s'il n'y a aucune course de la centrale : rien n'est affiché. */
+(function () {
+  "use strict";
+  try {
+    var e = function (v) { return String(v == null ? "" : v).replace(/[&<>"']/g, function (c) { return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]; }); };
+    var sb = function () { try { return (typeof supabase !== "undefined" && supabase && supabase.rpc) ? supabase : null; } catch (_) { return null; } };
+    var fermes = {}, enCours = false, demarre = false;
+    function toast(t, rouge) { try { var d = document.createElement("div"); d.textContent = t; d.style.cssText = "position:fixed; left:50%; transform:translateX(-50%); bottom:calc(env(safe-area-inset-bottom,0px) + 90px); z-index:2147483000; max-width:92vw; padding:12px 16px; border-radius:12px; font-weight:800; color:#fff; background:" + (rouge ? "#b3141b" : "#178a46") + ";"; document.body.appendChild(d); setTimeout(function () { try { d.remove(); } catch (_) {} }, 5000); } catch (_) {} }
+    function signaler(c) {
+      var f = document.createElement("div");
+      f.style.cssText = "position:fixed; inset:0; z-index:2147482000; background:rgba(0,0,0,.45); display:flex; align-items:flex-end; justify-content:center;";
+      f.innerHTML = '<div style="background:#fff; color:#111; width:100%; max-width:520px; border-radius:16px 16px 0 0; padding:16px; box-sizing:border-box;"><div style="font-weight:900; font-size:1.1rem; margin-bottom:8px;">🚨 Signaler un problème de véhicule</div>'
+        + '<label style="display:flex; gap:10px; align-items:center; padding:8px 0;"><input type="radio" name="tw54m" value="pas_un_taxi" style="width:22px; height:22px;">Ce n\'est pas un taxi</label>'
+        + '<label style="display:flex; gap:10px; align-items:center; padding:8px 0;"><input type="radio" name="tw54m" value="plaque_differente" style="width:22px; height:22px;">La plaque est différente (' + e(c.plaque || "?") + ')</label>'
+        + '<label style="display:flex; gap:10px; align-items:center; padding:8px 0;"><input type="radio" name="tw54m" value="autre" style="width:22px; height:22px;">Autre problème</label>'
+        + '<input class="tw54d" placeholder="Détail (ex. plaque vue)" style="width:100%; box-sizing:border-box; padding:12px; border-radius:10px; border:1px solid #cfcfcd; font-size:1rem; margin-top:6px;">'
+        + '<div class="tw54e" style="color:#b3141b; font-weight:700; min-height:1.2em; margin-top:6px;"></div>'
+        + '<div style="display:flex; gap:8px; margin-top:8px;"><button type="button" class="tw54n" style="flex:1; padding:14px; border-radius:12px; border:1px solid #cfcfcd; background:#f7f7f5; font-weight:800;">Annuler</button><button type="button" class="tw54o" style="flex:2; padding:14px; border-radius:12px; border:none; background:#b3141b; color:#fff; font-weight:900;">🚨 Envoyer à Taxi Wal</button></div></div>';
+      document.body.appendChild(f);
+      f.querySelector(".tw54n").addEventListener("click", function () { f.remove(); });
+      f.querySelector(".tw54o").addEventListener("click", async function () {
+        var m = f.querySelector('input[name="tw54m"]:checked'); if (!m) { f.querySelector(".tw54e").textContent = "Choisis le problème."; return; }
+        var b = this; b.disabled = true;
+        try {
+          var r = await sb().rpc("client_centrale_signaler_vehicule", { p_course: c.course_id, p_motif: m.value, p_detail: f.querySelector(".tw54d").value.trim() || null });
+          if (r.error) { f.querySelector(".tw54e").textContent = r.error.message; b.disabled = false; return; }
+          f.remove(); toast("✅ Signalement envoyé. Taxi Wal vous recontacte au plus vite.");
+        } catch (err) { f.querySelector(".tw54e").textContent = "Réseau indisponible : réessayez."; b.disabled = false; }
+      });
+    }
+    function afficher(L) {
+      var z = document.getElementById("tw54-taxi");
+      L = (L || []).filter(function (c) { return !fermes[c.course_id]; });
+      if (!L.length) { if (z) z.remove(); return; }
+      if (!z) { z = document.createElement("div"); z.id = "tw54-taxi"; z.style.cssText = "position:fixed; left:8px; right:8px; bottom:calc(env(safe-area-inset-bottom,0px) + 8px); z-index:2147481000; max-width:560px; margin:0 auto;"; document.body.appendChild(z); }
+      z.innerHTML = L.map(function (c) {
+        var q = ""; try { q = new Date(c.date_heure).toLocaleString("fr-BE", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" }); } catch (_) {}
+        return '<div style="background:#fff; color:#111; border:2px solid #178a46; border-radius:14px; padding:12px; margin-top:6px; box-shadow:0 6px 18px rgba(0,0,0,.25);">'
+          + '<div style="display:flex; gap:6px; align-items:flex-start;"><div style="flex:1;"><div style="font-weight:900;">🚕 Votre taxi — ' + e(q) + "</div>"
+          + "<div>" + e(c.vehicule || "Véhicule") + ", plaque <b style=\"font-size:1.1rem; letter-spacing:1px;\">" + e(c.plaque || "?") + "</b></div>"
+          + "<div>Société : <b>" + e(c.societe || "?") + "</b></div>"
+          + (c.verifie ? '<div style="color:#178a46; font-weight:800;">✅ Véhicule taxi vérifié par Taxi Wal</div>' : '<div style="color:#b86e00; font-weight:800;">⏳ Vérification du véhicule en cours par Taxi Wal</div>')
+          + '<div style="font-size:.85rem; color:#555;">Vérifiez la plaque à l\'arrivée.</div></div>'
+          + '<button type="button" class="tw54x" data-id="' + e(c.course_id) + '" aria-label="Fermer" style="width:auto; padding:4px 10px; border-radius:8px; border:1px solid #cfcfcd; background:#f7f7f5;">✕</button></div>'
+          + '<button type="button" class="tw54s" data-id="' + e(c.course_id) + '" style="margin-top:8px; width:100%; padding:12px; border-radius:10px; border:1px solid #e0b4b4; background:#fdecee; color:#b3141b; font-weight:900;">🚨 Signaler : ce n\'est pas un taxi / plaque différente</button></div>';
+      }).join("");
+      z.querySelectorAll(".tw54x").forEach(function (b) { b.addEventListener("click", function () { fermes[b.dataset.id] = true; afficher(L); }); });
+      z.querySelectorAll(".tw54s").forEach(function (b) { b.addEventListener("click", function () { var c = L.find(function (x) { return x.course_id === b.dataset.id; }); if (c) signaler(c); }); });
+    }
+    async function charger() {
+      if (enCours || document.hidden) return; enCours = true;
+      try {
+        var c = sb(); if (!c) return;
+        var u = await c.auth.getUser(); if (!(u && u.data && u.data.user)) return;
+        var r = await c.rpc("client_centrale_mon_taxi");
+        if (r.error) return;   // SQL pas appliqué : rien
+        afficher(r.data || []);
+      } catch (_) {} finally { enCours = false; }
+    }
+    function demarrer() { if (demarre) return; demarre = true; charger(); setInterval(charger, 60000); document.addEventListener("visibilitychange", function () { if (!document.hidden) charger(); }); }
+    setTimeout(demarrer, 4000);
+  } catch (err) { console.warn("v54 Centrale client", err); }
+})();
+</script>
 </body>
 
 </html>

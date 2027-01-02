@@ -2920,11 +2920,19 @@ function frNum(v) {
   return isNaN(n) ? null : n;
 }
 function frIdx(v) { return (typeof formatIndex === "function") ? formatIndex(v) : String(v ?? ""); }
+// v139 (45) : même règle « après minuit » que l'app chauffeur (apresMinuit v126) et que la base (SQL 45)
+function apresMinuitFA(m, debut) {
+  try {
+    if (debut === null || debut === undefined || m === null || m === undefined) return false;
+    if (!(m < debut - 60 || (debut >= 12 * 60 && m < 12 * 60))) return false;
+    return (m + 1440 - debut) <= 16 * 60;
+  } catch (e) { return false; }
+}
 function frCleLigne(l, feuille) {
   // Course faite sans heure d'embarquement : classée à son heure de débarquement (même règle que la base)
   const m = frMinutes(l.embarquement_heure) ?? frMinutes(l.debarquement_heure);
   const debut = frMinutes(feuille && feuille.heure_debut);
-  if (m !== null) return [0, m + (debut !== null && m < debut - 120 ? 1440 : 0)];
+  if (m !== null) return [0, m + (apresMinuitFA(m, debut) ? 1440 : 0)];
   const ds = feuille && feuille.date_service;
   const base = ds ? new Date(ds + "T00:00:00").getTime() : 0;
   const dh = l.courses && l.courses.date_heure;
@@ -11072,7 +11080,7 @@ function vfMinutesAbs(h, feuille) {
   const m = frMinutes(h);
   if (m === null) return null;
   const d = frMinutes(feuille && feuille.heure_debut);
-  return (d !== null && m < d - 120) ? m + 1440 : m;
+  return apresMinuitFA(m, d) ? m + 1440 : m;
 }
 // feuille, lignes, opts : { sansTaximetre, gpsKm(minDebut, minFin) → km|null }
 // Retour : [{ id, gravite: "corriger"|"verifier"|"info", ligne (n° ou null), message, fix: { table, id, champ, valeur, libelle } | null }]
@@ -12918,7 +12926,10 @@ function ecartTaxiCalc(f, lignes) {
     const tD = n(f.taximetre_debut), tF = n(f.taximetre_fin), pD = n(f.prise_en_charge_debut), pF = n(f.prise_en_charge_fin), kD = n(f.km_en_charge_debut), kF = n(f.km_en_charge_fin);
     if (tD === null || tF === null) return null;
     const auCompteur = (lignes || []).filter(l => l && !["relais", "relais_fin", "prive", "garage"].includes(l.type_course)
-      && !/^(uber|bolt)/.test(String(l.mode_paiement || "")) && !["uber", "bolt"].includes(l.type_course) && (n(l.prix_taximetre) || 0) > 0);
+      && !/^(uber|bolt)/.test(String(l.mode_paiement || "")) && !["uber", "bolt"].includes(l.type_course) && (n(l.prix_taximetre) || 0) > 0
+      // v140 (48) : forfait (prix fixe, 83 lignes réelles avec un prix jusqu'à 195 €) et course annulée (prix convenu gardé par la base)
+      // → le compteur a pu tourner ou non : « course possible », plus « au compteur » (sinon « moins de prises » bloquait une feuille juste)
+      && l.type_course !== "forfait" && l.mode_paiement !== "annulee");
     const coursesEur = Math.round(auCompteur.reduce((s, l) => s + n(l.prix_taximetre), 0) * 100) / 100;
     const kmIdx = (a, b) => { const x = n(a), y = n(b); if (x === null || y === null) return 0; return (x < 1000 && y < 1000) ? ((y - x) % 1000 + 1000) % 1000 : Math.max(0, y - x); };
     const kmCourses = Math.round(auCompteur.reduce((s, l) => s + kmIdx(l.embarquement_index, l.debarquement_index), 0) * 10) / 10;
@@ -12927,8 +12938,24 @@ function ecartTaxiCalc(f, lignes) {
     const kmTicket = (kD !== null && kF !== null) ? Math.round((kF - kD) * 10) / 10 : null;
     const ecartEur = Math.round((ticketEur - coursesEur) * 100) / 100;
     const ecartNb = ticketNb !== null ? ticketNb - auCompteur.length : 0;
+    // v139 (45) : le taximètre peut aussi tourner pendant un forfait, une course Uber/Bolt ou une course sans prix noté
+    // (données réelles : 01/01 17 prises en charge = 15 courses au compteur + 2 forfaits ; 318 € au ticket pour 211,70 €).
+    // « Autres courses possibles » = courses faites sans prix taximètre noté (hors privé, garage, relais, lignes vides).
+    const possibles = (lignes || []).filter(l => l && !auCompteur.includes(l) && !["relais", "relais_fin", "prive", "garage"].includes(l.type_course)
+      && (l.mode_paiement !== "annulee" || (n(l.prix_taximetre) || 0) > 0) && (l.embarquement_lieu || l.debarquement_lieu || l.embarquement_index != null || n(l.sommes_percues) !== null || n(l.prix_taximetre) !== null));
+    const nbAutres = possibles.length;
+    const extra = ecartNb > 0 ? ecartNb : 0;                           // prises en charge en plus des courses au compteur
+    const parPrise = Math.max(150, ...possibles.map(l => n(l.prix_taximetre) || 0)); // v140 (48) : forfait noté plus cher que 150 €
+    const tolSansAutre = Math.max(5, Math.round(coursesEur * 5) / 100); // suppléments (bagages, attente…) : 5 € ou 5 %
+    let raison = null;
+    if (ticketNb !== null && ecartNb < 0) raison = "moins_de_prises";                 // le ticket a compté moins de courses que noté
+    else if (ticketNb !== null && ecartNb > nbAutres) raison = "course_oubliee";      // le ticket a compté une course qui n'est pas sur la feuille
+    else if (ecartEur < -1) raison = "trop_declare";                                  // plus d'euros notés que comptés par le taximètre
+    else if (extra === 0 && ecartEur > tolSansAutre) raison = "euros_manquants";      // aucune autre course n'explique l'écart
+    else if (extra > 0 && ecartEur > extra * parPrise) raison = "euros_manquants";         // écart trop grand pour les forfaits / autres courses
+    else if (ticketNb === null && ecartEur > Math.max(tolSansAutre, nbAutres * parPrise)) raison = "euros_manquants";
     return { ticketEur, ticketNb, coursesEur, coursesNb: auCompteur.length, kmTicket, kmCourses, ecartEur, ecartNb, liste: auCompteur,
-             probleme: Math.abs(ecartEur) > 1 || ecartNb !== 0 };
+             nbAutres, raison, probleme: raison !== null };
   } catch (e) { console.warn("ecartTaxiCalc", e); return null; }
 }
 function texteRecetteEnteteFA(feuille, lignes) {
@@ -12939,8 +12966,34 @@ function texteRecetteEnteteFA(feuille, lignes) {
   // v138 (42) : écart taximètre en rouge (écran seulement, pas à l'impression)
   let ecart = "";
   try { if (!feuilleSansTaximetreFA(feuille)) { const r = ecartTaxiCalc(feuille, lignes); if (r && r.probleme) ecart = ` · <span style="color:#b3141b; font-weight:800;">⚠️ Écart taximètre : ticket ${esc(eurosFr(r.ticketEur))}${r.ticketNb !== null ? " (" + r.ticketNb + " courses)" : ""} / courses ${esc(eurosFr(r.coursesEur))} (${r.coursesNb}) → ${esc(eurosFr(r.ecartEur))}</span>`; } } catch (e) {}
-  return ` · Recette : <b>${esc(eurosFr(recette))}</b> · <span style="color:#8a5a00;">💶 Pourboires : <b>${esc(eurosFr(pb))}</b> (hors recette)</span>` + ecart;
+  // v139 (44) : déblocage admin du contrôle ticket (écran seulement)
+  let deblo = "";
+  try { if (!feuilleSansTaximetreFA(feuille) && feuille.id) { FEUILLES_C44.set(feuille.id, feuille); const on = feuille.controle_ticket_debloque === true;
+    deblo = ` <button type="button" class="btn-c44" data-c44="${esc(feuille.id)}" style="margin-left:6px; padding:4px 9px; border-radius:8px; border:1px solid ${on ? "#b86e00" : "#1f8a4c"}; background:#fff; color:${on ? "#b86e00" : "#1f8a4c"}; font-weight:800; cursor:pointer;">${on ? "🔒 Retirer l'autorisation" : "🔓 Autoriser la signature malgré l'écart ticket"}</button>`; } } catch (e) {}
+  return ` · Recette : <b>${esc(eurosFr(recette))}</b> · <span style="color:#8a5a00;">💶 Pourboires : <b>${esc(eurosFr(pb))}</b> (hors recette)</span>` + ecart + deblo;
 }
+// v139 (44) : bouton « 🔓 Autoriser la signature malgré l'écart ticket » / « 🔒 Retirer l'autorisation »
+const FEUILLES_C44 = new Map();
+document.addEventListener("click", async (e) => {
+  try {
+    const b = e.target && e.target.closest ? e.target.closest(".btn-c44") : null; if (!b) return;
+    e.preventDefault(); e.stopPropagation();
+    const f = FEUILLES_C44.get(b.dataset.c44); if (!f) return;
+    const val = !(f.controle_ticket_debloque === true);
+    b.disabled = true;
+    const { data, error } = await supabase.from("feuilles_route").update({ controle_ticket_debloque: val }).eq("id", f.id).select("id, controle_ticket_debloque").maybeSingle();
+    b.disabled = false;
+    if (error || !data) {
+      const m = error && /controle_ticket_debloque/.test(error.message || "") ? "la colonne n'existe pas encore (appliquer 44-controle-ticket.sql)" : (error ? error.message : "feuille introuvable");
+      toastAdmin("❌ Pas enregistré : " + m, "#b3141b"); return;
+    }
+    f.controle_ticket_debloque = data.controle_ticket_debloque === true;
+    const on = f.controle_ticket_debloque;
+    b.textContent = on ? "🔒 Retirer l'autorisation" : "🔓 Autoriser la signature malgré l'écart ticket";
+    b.style.color = b.style.borderColor = on ? "#b86e00" : "#1f8a4c";
+    toastAdmin(on ? "🔓 Le chauffeur peut signer malgré l'écart ticket" : "🔒 Contrôle ticket de nouveau obligatoire");
+  } catch (err) { console.warn("bouton c44", err); try { toastAdmin("❌ Erreur : réessaie.", "#b3141b"); } catch (_) {} }
+}, true);
 
 // ================== 🔁 RELAIS DU GÉRANT (« Je prends le relais ») ==================
 // Le gérant saute dans la voiture d'un chauffeur entre deux rendez-vous, sans fermer / ouvrir de feuille :
@@ -14315,7 +14368,7 @@ function construireFeuilleAdmin(feuille, lignes, dateChoisie, chauffeur, numeroF
       if (error) return { ok: false, message: error.message };
       if (!data) return { ok: false, message: "course introuvable" };
       Object.assign(l, data);
-      if ("embarquement_heure" in maj && !feuille.ordre_manuel) lignes = trierLignesChrono(lignes, feuille);
+      if ("embarquement_heure" in maj && !feuille.ordre_manuel) { try { lignes = trierLignesChrono(lignes, feuille); } catch (exT) { console.warn("tri", exT); } }
       try { majTotauxFA(); } catch (e) { console.warn(e); }
       return { ok: true };
     },
@@ -14557,6 +14610,9 @@ function construireFeuilleAdmin(feuille, lignes, dateChoisie, chauffeur, numeroF
   aRegrouper.forEach(el => blocService.appendChild(el));
   corps.insertBefore(blocService, titreCourses);
   div.appendChild(corps);
+  // v46 : « ➕ Ajouter une course » bien visible juste au-dessus des courses (suit aussi le plein écran)
+  let btn46FA = null;
+  try { if (typeof fa46BoutonAjouter === "function") { btn46FA = fa46BoutonAjouter(feuille, lignes); corps.insertBefore(btn46FA, alertesPbFA.parentNode === corps ? alertesPbFA : zoneOrdre); } } catch (e) { btn46FA = null; console.warn("v46 bouton ajouter", e); }
 
   // Plein écran : affiche uniquement le titre + total + courses, sans l'identité/véhicule/
   // compteurs, pour avoir toute la place à l'écran pour corriger les courses.
@@ -14585,6 +14641,7 @@ function construireFeuilleAdmin(feuille, lignes, dateChoisie, chauffeur, numeroF
       corps.appendChild(totalPercuDiv);
       corps.appendChild(controleCaisseDiv);
       corps.appendChild(rentaDivFA);
+      try { if (btn46FA) corps.appendChild(btn46FA); } catch (e) {}
       corps.appendChild(alertesPbFA);
       corps.appendChild(zoneOrdre);
       corps.appendChild(conteneurLignes);
@@ -14604,6 +14661,7 @@ function construireFeuilleAdmin(feuille, lignes, dateChoisie, chauffeur, numeroF
     overlay.appendChild(totalPercuDiv);
     overlay.appendChild(controleCaisseDiv);
     overlay.appendChild(rentaDivFA);
+    try { if (btn46FA) overlay.appendChild(btn46FA); } catch (e) {}
     overlay.appendChild(alertesPbFA);
     overlay.appendChild(zoneOrdre);
     overlay.appendChild(conteneurLignes);
@@ -15021,6 +15079,8 @@ function construireLigneAdmin(ligne, numeroAffiche, ctx) {
     actionsLigneFA.appendChild(btnRouvrir);
   }
   actionsLigneFA.appendChild(btnSupprimer);
+  // v46 : « ✏️ Modifier » (tous les champs dans une seule fenêtre) et « 🗑️ Retirer », en premier dans les actions
+  try { if (typeof fa46BoutonsLigne === "function") fa46BoutonsLigne(ligne, ctx).reverse().forEach(bt => actionsLigneFA.insertBefore(bt, actionsLigneFA.firstChild)); } catch (e) { console.warn("v46 boutons ligne", e); }
   div.appendChild(entete);
   // Anomalies (index qui recule, débarquement = embarquement, heures manquantes) : ligne en rouge + raison
   if (ctx.anomalies && ctx.anomalies.length) {
@@ -15154,12 +15214,20 @@ function construireLigneAdmin(ligne, numeroAffiche, ctx) {
     }
     if (champ === "embarquement_index" && ligne.index_depart != null) input.placeholder = "≥ " + formatIndex(ligne.index_depart);
     input.addEventListener("change", async (e) => {
+     // v139 (45) : tout le chemin de modification en try/catch, sans confirm()/alert() natifs (fermaient l'app sur iPhone)
+     try {
       let valeur = estCheckbox ? e.target.checked : (e.target.value || null);
       if (type === "number" && typeof valeur === "string") valeur = valeur.replace(",", ".");
       // Même contrôle que l'app chauffeur, mais la direction peut forcer
       if (CHAMPS_INDEX.includes(champ) || champ === "embarquement_heure" || champ === "debarquement_heure") {
-        const nouveaux = nouveauxProblemesSaisie(ctx.lignes, ctx.feuille, ligne, champ, valeur);
-        if (nouveaux.length && !confirm("⚠️ " + nouveaux.join("\n⚠️ ") + "\n\nEnregistrer quand même (correction de la direction) ?")) {
+        let nouveaux = [];
+        try { nouveaux = nouveauxProblemesSaisie(ctx.lignes, ctx.feuille, ligne, champ, valeur) || []; } catch (exCtl) { console.warn("contrôle saisie", exCtl); nouveaux = []; }
+        let forcer = true;
+        if (nouveaux.length) {
+          await new Promise(r => setTimeout(r, 350));   // laisser le sélecteur d'heure se fermer avant la question
+          forcer = await confirmerDansPageFA("⚠️ " + nouveaux.join("\n⚠️ ") + "\n\nEnregistrer quand même (correction de la direction) ?", "✅ Enregistrer quand même", "Annuler", "#b86e00");
+        }
+        if (!forcer) {
           const ancienne = ligne[champ];
           e.target.value = CHAMPS_INDEX.includes(champ) ? formatIndex(ancienne) : (ancienne ? String(ancienne).slice(0, 5) : "");
           return;
@@ -15250,7 +15318,7 @@ function construireLigneAdmin(ligne, numeroAffiche, ctx) {
       }
       const { data: ligneServeur, error } = await supabase
         .from("lignes_feuille_route").update(majFA).eq("id", ligne.id).select("*").maybeSingle();
-      if (error) { alert("Erreur : " + error.message); return; }
+      if (error) { toastAdmin("❌ Pas enregistré : " + error.message, "#b3141b"); return; }
       if (ligneServeur) {
         Object.assign(ligne, ligneServeur);
         if (CHAMPS_INDEX.includes(champ)) e.target.value = formatIndex(ligne[champ]);
@@ -15273,7 +15341,11 @@ function construireLigneAdmin(ligne, numeroAffiche, ctx) {
         toastAdmin("✅ Enregistré — choisis maintenant le mode de paiement", "#b36b00");
       } else toastAdmin("✅ Course corrigée");
       // Recette / totaux de la feuille remis à jour tout de suite (recalculés aussi dans la base)
-      if (ctx.onModif) ctx.onModif();
+      try { if (ctx.onModif) ctx.onModif(); } catch (exM) { console.warn("onModif", exM); }
+     } catch (exChange) {
+      console.warn("modification course", exChange);
+      try { toastAdmin("⚠️ Modification non terminée : " + (exChange && exChange.message ? exChange.message : "erreur") + ". Recharge la feuille et réessaie.", "#b3141b"); } catch (_) {}
+     }
     });
     wrap.appendChild(lab); wrap.appendChild(input);
     if (type === "time") {
@@ -20125,6 +20197,999 @@ body.mode-section-admin #tw90-dispo{display:none!important}
     };
     rendre();
   } catch (e) { console.warn("assurance nc", e); }
+})();
+</script>
+<script>
+// ================== v46 : ÉDITION SIMPLE DES FEUILLES PAR L'ADMIN + ALARME NOUVELLE DEMANDE CLIENT ==================
+// Tout est protégé (try/catch) : si une fonction manque, rien d'existant n'est cassé.
+(function () {
+  "use strict";
+  const attendre = ms => new Promise(r => setTimeout(r, ms));
+  const e46 = v => { try { return esc(v); } catch (_) { return String(v == null ? "" : v).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c])); } };
+  const toast46 = (t, c) => { try { toastAdmin(t, c); } catch (_) { console.log(t); } };
+  const hh = v => { const m = /^(\d{1,2}):(\d{2})/.exec(String(v || "")); return m ? m[1].padStart(2, "0") + ":" + m[2] : ""; };
+  const nb = v => { const t = String(v == null ? "" : v).trim().replace(/\s/g, "").replace(",", "."); if (t === "") return null; const n = Number(t); return isFinite(n) ? n : NaN; };
+  const MODES = [["", "—"], ["cash", "💵 Cash"], ["carte", "💳 Carte"], ["qr", "📱 QR"], ["facture", "🧾 Facture"], ["cheque_social", "Chèque social"], ["uber", "Uber en ligne"], ["uber_cash", "Uber cash"], ["bolt", "Bolt en ligne"], ["bolt_cash", "Bolt cash"], ["annulee", "❌ Annulée"]];
+  const TYPES = [["", "—"], ["normale", "Normale"], ["forfait", "Forfait"], ["uber", "Uber"], ["bolt", "Bolt"], ["navette_aeroport", "Navette aéroport"], ["medical", "Médical"], ["Taxi vert", "Taxi vert"], ["Assurances", "🛡️ Assurances"], ["prive", "🚗 Privé"], ["garage", "🔧 Garage"]];
+  const options = (liste, val) => { const v = val == null ? "" : String(val); const l = liste.slice(); if (v && !l.some(o => o[0] === v)) l.push([v, v]); return l.map(o => `<option value="${e46(o[0])}" ${o[0] === v ? "selected" : ""}>${e46(o[1])}</option>`).join(""); };
+
+  // ---------- Recharger la feuille + totaux tout de suite (sans recharger la page) ----------
+  async function fa46Recharger(feuilleId) {
+    try {
+      if (feuilleId) feuillesDepliees.add(feuilleId);
+      for (let i = 0; i < 60 && typeof chargementFeuillesEnCours !== "undefined" && chargementFeuillesEnCours; i++) await attendre(100);
+      // v140 (48) : garder la position de défilement (avant : retour en haut après chaque ajout / modification)
+      const ov = document.getElementById("overlay-plein-ecran-fa"), gr = document.querySelector(".feuille-en-grand");
+      const pos = { win: window.scrollY, ov: ov ? ov.scrollTop : null, gr: gr ? gr.scrollTop : null };
+      await chargerFeuillesAdmin();
+      setTimeout(() => { try {
+        const ov2 = document.getElementById("overlay-plein-ecran-fa"), gr2 = document.querySelector(".feuille-en-grand");
+        if (ov2 && pos.ov != null) ov2.scrollTop = pos.ov; if (gr2 && pos.gr != null) gr2.scrollTop = pos.gr;
+        if (!ov2 && !gr2) window.scrollTo(0, pos.win);
+      } catch (_) {} }, 30);
+    } catch (e) { console.warn("v46 recharger", e); }
+  }
+  window.fa46Recharger = fa46Recharger;
+
+  // ---------- Avertissements (jamais bloquants pour l'admin) ----------
+  function avertissements(feuille, lignes, brouillon) {
+    try {
+      const autres = (lignes || []).filter(l => l && l.id !== brouillon.id);
+      const liste = autres.concat([brouillon]);
+      const triees = trierLignesChrono(liste, feuille || {});
+      const idx = triees.indexOf(brouillon);
+      return idx < 0 ? [] : (problemesLigne(triees, idx, feuille || {}) || []);
+    } catch (e) { console.warn("v46 contrôles", e); return []; }
+  }
+
+  // ---------- Fenêtre unique « Ajouter / Modifier la course » : tous les champs, un seul Enregistrer ----------
+  async function fa46OuvrirFenetreCourse(feuille, lignes, ligne) {
+    try {
+      if (!feuille || !feuille.id) { toast46("Feuille introuvable", "#b3141b"); return; }
+      if (!lignes) { const { data } = await supabase.from("lignes_feuille_route").select("*").eq("feuille_route_id", feuille.id); lignes = data || []; }
+      const L = ligne || {};
+      let idxDepartAuto = null;
+      if (!ligne) {
+        try {
+          const tr = trierLignesChrono(lignes, feuille);
+          for (let i = tr.length - 1; i >= 0; i--) { const d = frNum(tr[i].debarquement_index); if (d !== null) { idxDepartAuto = d; break; } }
+          if (idxDepartAuto === null) idxDepartAuto = indexDebutFeuille(feuille);
+        } catch (_) {}
+      }
+      const st = "width:100%; box-sizing:border-box; padding:10px; border-radius:8px; border:1px solid #cfcfcd; font-size:1rem; background:#fff; color:#111;";
+      const champ = (lib, html) => `<label style="display:block; font-size:.78rem; color:#555; margin:8px 0 3px;">${lib}</label>${html}`;
+      const txt = (cl, val, ph, mode) => `<input type="text" ${mode ? `inputmode="${mode}"` : ""} class="${cl}" style="${st}" placeholder="${e46(ph || "")}" value="${e46(val == null ? "" : val)}">`;
+      const deux = (a, b) => `<div style="display:flex; gap:8px;"><div style="flex:1; min-width:0;">${a}</div><div style="flex:1; min-width:0;">${b}</div></div>`;
+      const fond = document.createElement("div");
+      fond.className = "fa46-fond fenetre-edition-admin";
+      fond.style.cssText = "position:fixed; inset:0; z-index:100000; background:rgba(0,0,0,.55); display:flex; align-items:center; justify-content:center; padding:12px;";
+      fond.innerHTML = `<div style="background:#fff; color:#111; border-radius:14px; padding:16px; width:100%; max-width:520px; max-height:92vh; overflow-y:auto;">
+        <div style="font-weight:800; font-size:1.1rem;">${ligne ? "✏️ Modifier la course" : "➕ Ajouter une course"}</div>
+        <div style="font-size:.82rem; color:#555;">Feuille de <b>${e46((feuille.profils && feuille.profils.nom) || "chauffeur")}</b>${feuille.date_service ? " du " + e46(new Date(feuille.date_service + "T12:00:00").toLocaleDateString("fr-BE")) : ""}${feuille.signee ? " · feuille signée (l'admin peut quand même modifier)" : ""}</div>
+        ${deux(champ("🕐 Heure départ (embarquement)", `<input type="time" class="f46-he" style="${st}" value="${e46(hh(L.embarquement_heure))}">`), champ("🕐 Heure arrivée (débarquement)", `<input type="time" class="f46-hd" style="${st}" value="${e46(hh(L.debarquement_heure))}">`))}
+        ${champ("📍 Adresse de départ", txt("f46-le", L.embarquement_lieu, "ex : Gare de Mons"))}
+        ${champ("🏁 Adresse d'arrivée", txt("f46-ld", L.debarquement_lieu, "ex : Rue de Nimy 10, Mons"))}
+        ${champ("Index départ (fin de la course d'avant)", txt("f46-id", ligne ? L.index_depart : idxDepartAuto, "", "decimal"))}
+        ${deux(champ("Index km embarquement", txt("f46-ie", L.embarquement_index, "", "decimal")), champ("Index km débarquement", txt("f46-idb", L.debarquement_index, "", "decimal")))}
+        ${deux(champ("Prix taximètre (€)", txt("f46-px", L.prix_taximetre, "", "decimal")), champ("Sommes perçues (€)", txt("f46-sp", L.sommes_percues, "", "decimal")))}
+        ${deux(champ("Montant reçu (€)", txt("f46-mr", L.montant_recu, "", "decimal")), champ("Pourboire (€)", txt("f46-pb", L.pourboire, "", "decimal")))}
+        ${deux(champ("Mode de paiement", `<select class="f46-mp" style="${st}">${options(MODES, L.mode_paiement)}</select>`), champ("Type de course", `<select class="f46-tc" style="${st}">${options(TYPES, L.type_course)}</select>`))}
+        ${champ("N° de dossier / payeur (facultatif)", txt("f46-nd", L.numero_dossier, ""))}
+        ${champ("Note (facultatif)", txt("f46-nt", L.note_chauffeur, ""))}
+        <label style="display:flex; gap:8px; align-items:center; margin-top:10px; font-size:.92rem;"><input type="checkbox" class="f46-ar" ${L.aller_retour ? "checked" : ""}> Aller-retour</label>
+        <label style="display:flex; gap:8px; align-items:center; margin-top:6px; font-size:.92rem;"><input type="checkbox" class="f46-cl" ${ligne ? (L.cloturee ? "checked" : "") : "checked"}> Course terminée (clôturée)</label>
+        <div class="f46-avert" style="display:none; margin-top:12px; padding:10px; border-radius:8px; background:#fff6e0; color:#7a4a00; font-size:.86rem; white-space:pre-wrap;"></div>
+        <div class="f46-err" style="display:none; margin-top:10px; padding:10px; border-radius:8px; background:#fdecec; color:#8a1f1f; font-weight:600; white-space:pre-wrap;"></div>
+        <div style="display:flex; gap:8px; margin-top:14px; position:sticky; bottom:0; background:#fff; padding-top:6px;">
+          <button type="button" class="f46-annuler" style="flex:1; padding:13px; border-radius:10px; border:none; background:#e3e3e0; color:#111; font-weight:700;">Annuler</button>
+          <button type="button" class="f46-ok" style="flex:2; padding:13px; border-radius:10px; border:none; background:var(--vert, #1f8a4c); color:#fff; font-weight:800;">💾 Enregistrer</button>
+        </div></div>`;
+      document.body.appendChild(fond);
+      const q = c => fond.querySelector(c);
+      const fermer = () => { try { fond.remove(); } catch (_) {} };
+      q(".f46-annuler").addEventListener("click", fermer);
+      fond.addEventListener("click", ev => { if (ev.target === fond) fermer(); });
+      const lire = () => {
+        const v = {
+          embarquement_heure: q(".f46-he").value || null, debarquement_heure: q(".f46-hd").value || null,
+          embarquement_lieu: q(".f46-le").value.trim() || null, debarquement_lieu: q(".f46-ld").value.trim() || null,
+          index_depart: nb(q(".f46-id").value), embarquement_index: nb(q(".f46-ie").value), debarquement_index: nb(q(".f46-idb").value),
+          prix_taximetre: nb(q(".f46-px").value), sommes_percues: nb(q(".f46-sp").value), montant_recu: nb(q(".f46-mr").value), pourboire: nb(q(".f46-pb").value),
+          mode_paiement: q(".f46-mp").value || null, type_course: q(".f46-tc").value || null,
+          numero_dossier: q(".f46-nd").value.trim() || null, note_chauffeur: q(".f46-nt").value.trim() || null,
+          aller_retour: q(".f46-ar").checked, cloturee: q(".f46-cl").checked
+        };
+        return v;
+      };
+      const majAvert = () => {
+        try {
+          const v = lire();
+          const brouillon = Object.assign({}, L, v, { id: L.id || "__nouvelle_v46__" });
+          ["index_depart", "embarquement_index", "debarquement_index"].forEach(k => { if (Number.isNaN(brouillon[k])) brouillon[k] = null; });
+          const av = avertissements(feuille, lignes, brouillon);
+          const z = q(".f46-avert");
+          if (av.length) { z.textContent = "⚠️ À vérifier (tu peux enregistrer quand même) :\n• " + av.join("\n• "); z.style.display = "block"; } else z.style.display = "none";
+        } catch (e) { console.warn("v46 avert", e); }
+      };
+      let minut = null;
+      fond.addEventListener("input", () => { clearTimeout(minut); minut = setTimeout(majAvert, 300); });
+      fond.addEventListener("change", majAvert);
+      majAvert();
+      q(".f46-ok").addEventListener("click", async ev => {
+        const btn = ev.currentTarget;
+        const zErr = q(".f46-err");
+        try {
+          const v = lire();
+          const mauvais = Object.keys(v).filter(k => Number.isNaN(v[k]));
+          if (mauvais.length) { zErr.textContent = "Chiffre invalide dans : " + mauvais.join(", ").replace(/_/g, " ") + " (chiffres seulement)."; zErr.style.display = "block"; return; }
+          if (v.pourboire !== null && v.pourboire < 0) { zErr.textContent = "Le pourboire ne peut pas être négatif."; zErr.style.display = "block"; return; }
+          btn.disabled = true; btn.textContent = "Enregistrement…"; zErr.style.display = "none";
+          let res;
+          if (ligne && ligne.id) {
+            res = await supabase.from("lignes_feuille_route").update(v).eq("id", ligne.id).select("id");
+          } else {
+            const prochain = (lignes || []).reduce((m, l) => Math.max(m, Number(l.n_ordre) || 0), 0) + 1;
+            let cond = null; try { cond = relaisEnCours(lignes, feuille) || null; } catch (_) {}
+            res = await supabase.from("lignes_feuille_route").insert(Object.assign({ feuille_route_id: feuille.id, n_ordre: prochain, conducteur: cond }, v)).select("id");
+          }
+          if (res.error || !(res.data && res.data.length)) {
+            btn.disabled = false; btn.textContent = "Réessayer";
+            zErr.textContent = "Pas enregistré : " + (res.error ? res.error.message : "la base n'a rien modifié (droits ?)"); zErr.style.display = "block";
+            return;
+          }
+          fermer();
+          toast46(ligne ? "✅ Course modifiée" : "✅ Course ajoutée");
+          await fa46Recharger(feuille.id);
+        } catch (e) {
+          console.warn("v46 enregistrer", e);
+          btn.disabled = false; btn.textContent = "Réessayer";
+          zErr.textContent = "Erreur : " + (e && e.message ? e.message : e); zErr.style.display = "block";
+        }
+      });
+    } catch (e) { console.warn("v46 fenêtre", e); toast46("Impossible d'ouvrir la fenêtre", "#b3141b"); }
+  }
+  window.fa46OuvrirFenetreCourse = fa46OuvrirFenetreCourse;
+
+  async function fa46Retirer(ligne, feuille) {
+    try {
+      const resume = `${hh(ligne.embarquement_heure) || "--:--"} · ${ligne.embarquement_lieu || "?"} → ${ligne.debarquement_lieu || "?"}`;
+      const msg = ligne.course_id
+        ? "Retirer cette course de la feuille ?\n\n" + resume + "\n\n⚠️ Elle est liée à une vraie réservation : la réservation sera aussi supprimée."
+        : "Retirer cette course de la feuille ?\n\n" + resume;
+      if (!(await confirmerDansPageFA(msg, "🗑️ Oui, retirer", "Annuler", "var(--rouge, #b3141b)"))) return;
+      const { error } = await supabase.from("lignes_feuille_route").delete().eq("id", ligne.id);
+      if (error) { toast46("Erreur : " + error.message, "#b3141b"); return; }
+      toast46("🗑️ Course retirée");
+      await fa46Recharger(feuille && feuille.id);
+    } catch (e) { console.warn("v46 retirer", e); toast46("Erreur pendant le retrait", "#b3141b"); }
+  }
+
+  const styleBtn = (bg, col, bord) => `width:auto; padding:7px 11px; border-radius:8px; border:1px solid ${bord}; background:${bg}; color:${col}; font-weight:800;`;
+  window.fa46BoutonAjouter = function (feuille, lignes) {
+    const b = document.createElement("button");
+    b.type = "button"; b.className = "btn-fa46-ajouter";
+    b.textContent = "➕ Ajouter une course";
+    b.style.cssText = "display:block; width:100%; margin:8px 0; padding:13px; border-radius:10px; border:none; background:var(--vert, #1f8a4c); color:#fff; font-weight:800; font-size:1rem;";
+    b.addEventListener("click", ev => { ev.stopPropagation(); fa46OuvrirFenetreCourse(feuille, lignes, null); });
+    return b;
+  };
+  window.fa46BoutonsLigne = function (ligne, ctx) {
+    const feuille = (ctx && ctx.feuille) || {}, lignes = (ctx && ctx.lignes) || [ligne];
+    const bM = document.createElement("button");
+    bM.type = "button"; bM.textContent = "✏️ Modifier"; bM.style.cssText = styleBtn("#eef4fb", "#1d4f86", "#9dbde0");
+    bM.addEventListener("click", ev => { ev.stopPropagation(); fa46OuvrirFenetreCourse(feuille, lignes, ligne); });
+    const bR = document.createElement("button");
+    bR.type = "button"; bR.textContent = "🗑️ Retirer"; bR.style.cssText = styleBtn("#fdecee", "#b3141b", "#e0b4b4");
+    bR.addEventListener("click", ev => { ev.stopPropagation(); fa46Retirer(ligne, feuille); });
+    return [bM, bR];
+  };
+
+  // ---------- Mise à jour en direct des feuilles ouvertes (Realtime + repli 20 s) ----------
+  let rtOk = false, minutFeuille = null, essais = 0, repli = null;
+  const feuilleOuverte = () => { try { return !!(feuillePleinEcranId || (feuillesDepliees && feuillesDepliees.size)); } catch (_) { return false; } };
+  const concerne = fid => { try { if (!fid) return feuilleOuverte(); return feuillePleinEcranId === fid || feuillesDepliees.has(fid); } catch (_) { return false; } };
+  function tenterRafraichir() {
+    try {
+      const z = document.getElementById("section-feuilles");
+      if (!z || !z.classList.contains("visible") || document.hidden) return;
+      const occupe = document.querySelector(".fa46-fond, .modale-relais-fa, .modale-confirmer-fa")
+        || (typeof saisieEnCoursFeuilles === "function" && saisieEnCoursFeuilles())
+        || (typeof derniereActiviteFeuilles !== "undefined" && Date.now() - derniereActiviteFeuilles < 4000);
+      if (occupe) { if (essais++ < 40) minutFeuille = setTimeout(tenterRafraichir, 3000); return; }
+      essais = 0;
+      rafraichirFeuillesSiPossible(true);
+    } catch (e) { console.warn("v46 rafraîchir", e); }
+  }
+  function planifier(fid) { if (!concerne(fid)) return; clearTimeout(minutFeuille); essais = 0; minutFeuille = setTimeout(tenterRafraichir, 700); }
+  function demarrerRepli() { if (repli) return; repli = setInterval(() => { if (!rtOk && feuilleOuverte()) planifier(null); }, 20000); }
+  function abonnerFeuilles() {
+    try {
+      supabase.channel("admin-feuilles-v46")
+        .on("postgres_changes", { event: "*", schema: "public", table: "lignes_feuille_route" }, p => { try { planifier((p.new && p.new.feuille_route_id) || (p.old && p.old.feuille_route_id) || null); } catch (_) {} })
+        .on("postgres_changes", { event: "*", schema: "public", table: "feuilles_route" }, p => { try { planifier((p.new && p.new.id) || (p.old && p.old.id) || null); } catch (_) {} })
+        .subscribe(s => { rtOk = s === "SUBSCRIBED"; if (!rtOk) demarrerRepli(); });
+      setTimeout(() => { if (!rtOk) demarrerRepli(); }, 10000);
+    } catch (e) { console.warn("v46 realtime feuilles", e); demarrerRepli(); }
+  }
+
+  // ================== ALARME « NOUVELLE DEMANDE CLIENT » ==================
+  let ctxA = null, sonDebloque = false, boucle = null, clignote = null, titreOrigine = document.title;
+  const vues = new Set(); let baseFaite = false; const enAlarme = new Map();
+  const T0_ALARME = Date.now();   // v140 (48) : ouverture de la page
+  function contexte() { try { ctxA = ctxA || new (window.AudioContext || window.webkitAudioContext)(); } catch (_) { ctxA = null; } return ctxA; }
+  function debloquerSon() {
+    try {
+      const c = contexte(); if (!c) return;
+      if (c.state === "suspended") c.resume().catch(() => {});
+      const buf = c.createBuffer(1, 1, 22050), s = c.createBufferSource();
+      s.buffer = buf; s.connect(c.destination); s.start(0);
+      setTimeout(() => { sonDebloque = c.state === "running"; majBoutonActiver(); }, 200);
+    } catch (e) { console.warn("v46 son", e); }
+  }
+  ["touchstart", "pointerdown", "click", "keydown"].forEach(t => document.addEventListener(t, () => { if (!sonDebloque) debloquerSon(); }, { capture: true, passive: true }));
+  function sonner() {
+    try {
+      const c = contexte(); if (!c) return;
+      if (c.state === "suspended") c.resume().catch(() => {});
+      [0, 0.32, 0.64].forEach((dt, i) => {
+        const t = c.currentTime + dt, o = c.createOscillator(), g = c.createGain();
+        o.type = "square"; o.frequency.value = i === 1 ? 1175 : 880;
+        g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(0.6, t + 0.02); g.gain.setValueAtTime(0.6, t + 0.22); g.gain.exponentialRampToValueAtTime(0.0001, t + 0.28);
+        o.connect(g).connect(c.destination); o.start(t); o.stop(t + 0.3);
+      });
+    } catch (_) {}
+    try { if (navigator.vibrate) navigator.vibrate([400, 150, 400, 150, 400]); } catch (_) {}
+  }
+  function notifSysteme(c) {
+    try {
+      if (!("Notification" in window) || Notification.permission !== "granted") return;
+      const titre = "🚨 NOUVELLE DEMANDE CLIENT — réponds vite !";
+      const corps = `${c.client_nom || "Client"} · ${c.adresse_depart || "?"} → ${c.adresse_arrivee || "?"}`;
+      const opts = { body: corps, tag: "v46-demande-" + c.id, requireInteraction: true, renotify: true };
+      if (navigator.serviceWorker && navigator.serviceWorker.ready) {
+        navigator.serviceWorker.getRegistration().then(r => { if (r && r.showNotification) r.showNotification(titre, opts); else new Notification(titre, opts); }).catch(() => { try { new Notification(titre, opts); } catch (_) {} });
+      } else new Notification(titre, opts);
+    } catch (_) {}
+  }
+  function afficherBandeau() {
+    try {
+      let b = document.getElementById("fa46-alarme");
+      if (!enAlarme.size) { if (b) b.remove(); return; }
+      if (!b) { b = document.createElement("div"); b.id = "fa46-alarme"; document.body.appendChild(b); }
+      b.style.cssText = "position:fixed; inset:0; z-index:200000; background:rgba(179,20,27,.97); color:#fff; display:flex; flex-direction:column; align-items:center; justify-content:center; padding:20px; text-align:center; overflow-y:auto;";
+      const quand = d => { try { return d ? new Date(d).toLocaleString("fr-BE", { weekday: "short", day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" }) : "heure non indiquée"; } catch (_) { return ""; } };
+      b.innerHTML = `<div style="font-size:2.2rem;">🚨</div><div style="font-size:1.5rem; font-weight:900; margin:6px 0 14px;">NOUVELLE DEMANDE CLIENT${enAlarme.size > 1 ? "S (" + enAlarme.size + ")" : ""}</div>`
+        + [...enAlarme.values()].map(c => `<div style="background:#fff; color:#111; border-radius:12px; padding:12px 14px; margin:6px 0; width:100%; max-width:480px; text-align:left;">
+            <div style="font-weight:900;">${e46(c.client_nom || "Client")}${c.client_telephone ? " · " + e46(c.client_telephone) : ""}${c.numero_reservation ? " · " + e46(c.numero_reservation) : ""}</div>
+            <div style="margin-top:4px;">📍 ${e46(c.adresse_depart || "?")}<br>🏁 ${e46(c.adresse_arrivee || "?")}</div>
+            <div style="margin-top:4px; color:#b3141b; font-weight:800;">🕐 ${e46(quand(c.date_heure))}</div></div>`).join("")
+        + `<button type="button" class="fa46-vu" style="margin-top:16px; width:100%; max-width:480px; padding:18px; border:none; border-radius:12px; background:#fff; color:#b3141b; font-weight:900; font-size:1.2rem;">✅ J'ai vu</button>`;
+      b.querySelector(".fa46-vu").addEventListener("click", arreterAlarme);
+    } catch (e) { console.warn("v46 bandeau", e); }
+  }
+  function arreterAlarme() {
+    try {
+      enAlarme.clear(); clearInterval(boucle); boucle = null; clearInterval(clignote); clignote = null;
+      document.title = titreOrigine; afficherBandeau();
+      try { if (navigator.vibrate) navigator.vibrate(0); } catch (_) {}
+      try { if (typeof chargerCoursesAdmin === "function") chargerCoursesAdmin(false); } catch (_) {}
+    } catch (e) { console.warn("v46 stop", e); }
+  }
+  function declencher(c) {
+    try {
+      if (!c || !c.id || vues.has(c.id)) return;
+      vues.add(c.id);
+      if (c.type_service === "sortie_groupe_paiement") return;
+      enAlarme.set(c.id, c);
+      afficherBandeau(); notifSysteme(c); sonner();
+      if (!boucle) boucle = setInterval(() => { if (enAlarme.size) sonner(); else { clearInterval(boucle); boucle = null; } }, 3000);
+      if (!clignote) { titreOrigine = document.title.startsWith("🚨") ? titreOrigine : document.title; let on = false; clignote = setInterval(() => { on = !on; document.title = on ? "🚨 NOUVELLE DEMANDE !" : titreOrigine; }, 1000); }
+    } catch (e) { console.warn("v46 alarme", e); }
+  }
+  window.fa46ArreterAlarme = arreterAlarme;
+  const COLS = "id, client_nom, client_telephone, adresse_depart, adresse_arrivee, date_heure, numero_reservation, type_service, origine, created_at";
+  async function verifierDemandes() {
+    try {
+      const depuis = new Date(Date.now() - 6 * 3600e3).toISOString();
+      const { data, error } = await supabase.from("courses").select(COLS).eq("origine", "client").gte("created_at", depuis);
+      if (error || !Array.isArray(data)) return;
+      // v140 (48) : au premier passage, seules les demandes créées AVANT l'ouverture de la page sont marquées « vues »
+      // (avant : une demande arrivée pendant le chargement était marquée vue et ne sonnait jamais)
+      if (!baseFaite) { data.forEach(c => { const t = Date.parse(c.created_at || ""); if (!(t > T0_ALARME)) vues.add(c.id); }); baseFaite = true; data.forEach(declencher); return; }
+      data.forEach(declencher);
+    } catch (e) { console.warn("v46 vérif demandes", e); }
+  }
+  function abonnerDemandes() {
+    try {
+      supabase.channel("admin-demandes-v46")
+        .on("postgres_changes", { event: "INSERT", schema: "public", table: "courses", filter: "origine=eq.client" }, p => { try { if (baseFaite) declencher(p.new); else setTimeout(() => { if (baseFaite) declencher(p.new); }, 3000); } catch (_) {} })
+        .subscribe();
+    } catch (e) { console.warn("v46 realtime demandes", e); }
+    setInterval(verifierDemandes, 15000);
+  }
+
+  // ---------- Bouton « 🔔 Activer la sonnerie » ----------
+  function majBoutonActiver() {
+    try {
+      const notifOk = !("Notification" in window) || Notification.permission === "granted" || Notification.permission === "denied";
+      let b = document.getElementById("fa46-activer");
+      const besoin = !sonDebloque || !notifOk;
+      if (!besoin) { if (b) b.remove(); return; }
+      if (!b) {
+        b = document.createElement("button"); b.id = "fa46-activer"; b.type = "button";
+        b.textContent = "🔔 Activer la sonnerie";
+        b.style.cssText = "position:fixed; left:10px; bottom:calc(env(safe-area-inset-bottom,0px) + 10px); z-index:9000; width:auto; padding:12px 16px; border-radius:24px; border:none; background:#b3141b; color:#fff; font-weight:900; box-shadow:0 6px 18px rgba(0,0,0,.3);";
+        b.addEventListener("click", async ev => {
+          ev.stopPropagation();
+          debloquerSon(); setTimeout(sonner, 250);
+          try { if ("Notification" in window && Notification.permission === "default") await Notification.requestPermission(); } catch (_) {}
+          toast46("🔔 Sonnerie testée. Laisse l'application ouverte pour l'entendre.");
+          setTimeout(majBoutonActiver, 600);
+        });
+        document.body.appendChild(b);
+      }
+    } catch (e) { console.warn("v46 bouton sonnerie", e); }
+  }
+
+  function demarrer() {
+    try { abonnerFeuilles(); } catch (e) { console.warn(e); }
+    try { verifierDemandes(); abonnerDemandes(); } catch (e) { console.warn(e); }
+    try { majBoutonActiver(); setInterval(majBoutonActiver, 5000); } catch (e) { console.warn(e); }
+  }
+  setTimeout(demarrer, 2500);
+})();
+</script>
+
+<script>
+/* v141 (49) — 🗺️ CENTRALE Taxi Wal, phase 1. Bloc SÉPARÉ : ne modifie aucune fonction existante.
+   Réutilise (lecture seule) : supabase, geocoderAdresseTarif, distanceTroncon, twPrixPur, SEUIL_RETOUR_BASE_KM,
+   confirmerDansPageFA, ouvrirSectionAdminPleinEcran. Si ce bloc plante, le reste de l'admin continue normalement.
+   Si le SQL travail/49-centrale.sql n'est pas appliqué : onglet visible avec le message « à activer », rien d'autre. */
+(function () {
+  "use strict";
+  try {
+    var e49 = function (v) { return String(v == null ? "" : v).replace(/[&<>"']/g, function (c) { return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]; }); };
+    var sb = function () { try { return (typeof supabase !== "undefined" && supabase) ? supabase : null; } catch (_) { return null; } };
+    var f1 = function (x) { return (Math.round((Number(x) || 0) * 10) / 10).toFixed(1).replace(".", ","); };
+    var eur = function (x) { return (Number(x) || 0).toFixed(2).replace(".", ",") + " €"; };
+    var sansAcc = function (t) { return String(t || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase(); };
+    var vol = function (a, b) { var R = 6371, r = function (x) { return x * Math.PI / 180; }; var h = Math.pow(Math.sin(r(b[0] - a[0]) / 2), 2) + Math.cos(r(a[0])) * Math.cos(r(b[0])) * Math.pow(Math.sin(r(b[1] - a[1]) / 2), 2); return 2 * R * Math.asin(Math.sqrt(h)); };
+    var confirmer = function (msg, ok, non, coul) {
+      try { if (typeof confirmerDansPageFA === "function") return confirmerDansPageFA(msg, ok, non, coul); } catch (_) {}
+      return Promise.resolve(false);
+    };
+    function toast49(t, rouge) {
+      try {
+        var d = document.createElement("div");
+        d.textContent = t;
+        d.style.cssText = "position:fixed; left:50%; transform:translateX(-50%); bottom:calc(env(safe-area-inset-bottom,0px) + 70px); z-index:150000; max-width:92vw; padding:12px 16px; border-radius:12px; font-weight:800; color:#fff; background:" + (rouge ? "#b3141b" : "#178a46") + "; box-shadow:0 6px 18px rgba(0,0,0,.3);";
+        document.body.appendChild(d); setTimeout(function () { try { d.remove(); } catch (_) {} }, 4500);
+      } catch (_) {}
+    }
+    var MIN_KEY = "tw49_minutes";
+    var minutesMinuteur = function () { try { var n = parseInt(localStorage.getItem(MIN_KEY), 10); return n >= 1 && n <= 60 ? n : 3; } catch (_) { return 3; } };
+    var ETATS_NA = ["en_attente", "prix_envoye", "attente_acompte", "acompte_declare", "confirmee"];
+
+    var st = { etats: {}, docsV: [], alertes54: false, vehicules: [], catChoisie: {}, incidents: [], params: {}, accept: {}, acceptees: [], sql: null, villes: [], points: [], bases: [], zones: [], sieges: {}, partenaires: [], courses: [], classements: {}, exclus: {} };
+
+    // ---------- Onglet + section (même principe que le bloc v79 « Passages en gare ») ----------
+    var nav = document.querySelector("header nav"); if (!nav) return;
+    var btn = document.createElement("button"); btn.dataset.onglet = "centrale"; btn.textContent = "🗺️ Centrale"; nav.appendChild(btn);
+    var sec = document.createElement("section"); sec.id = "section-centrale";
+    var ref = document.getElementById("section-courses"); (ref && ref.parentNode || document.body).appendChild(sec);
+    btn.addEventListener("click", function () {
+      try {
+        document.querySelectorAll("nav button").forEach(function (x) { x.classList.remove("actif"); }); btn.classList.add("actif");
+        document.querySelectorAll("section").forEach(function (s) { s.classList.remove("visible"); }); sec.classList.add("visible");
+        if (typeof ouvrirSectionAdminPleinEcran === "function") ouvrirSectionAdminPleinEcran("centrale");
+        chargerTout();
+      } catch (err) { console.warn("v49 onglet", err); }
+    });
+
+    var S_BTN = function (bg, fg) { return "width:auto; margin:2px; padding:8px 12px; border-radius:10px; border:1px solid #cfcfcd; background:" + (bg || "#f7f7f5") + "; color:" + (fg || "#111") + "; font-weight:700; cursor:pointer;"; };
+    var S_IN = "width:100%; box-sizing:border-box; padding:10px; border-radius:8px; border:1px solid #cfcfcd; font-size:1rem; background:#fff; color:#111;";
+    var carte = function (titre, html) { return '<div style="background:#fff; border:1px solid #e3e3e0; border-radius:14px; padding:12px; margin:10px 0;"><div style="font-weight:900; font-size:1.05rem; margin-bottom:8px;">' + titre + "</div>" + html + "</div>"; };
+
+    // ---------- Détection du SQL 49 ----------
+    async function verifierSQL() {
+      var c = sb(); if (!c) return false;
+      try {
+        var r1 = await c.from("centrale_points_depart").select("id").limit(1);
+        var r2 = await c.from("courses").select("id, statut_centrale").limit(1);
+        var r3 = await c.from("centrale_zones_prioritaires").select("id").limit(1);
+        st.sql = !r1.error && !r2.error && !r3.error;
+      } catch (_) { st.sql = false; }
+      return st.sql;
+    }
+
+    async function chargerTout() {
+      try {
+        sec.innerHTML = '<div style="padding:10px;">Chargement de la Centrale…</div>';
+        if (!(await verifierSQL())) {
+          sec.innerHTML = carte("🗺️ Centrale — à activer", '<div style="line-height:1.5;">La Centrale n\'est pas encore activée dans la base de données.<br>Fais appliquer le fichier <b>travail/49-centrale.sql</b> dans Supabase, puis recharge l\'application.<br><span style="color:#555;">Tout le reste de l\'app fonctionne normalement.</span></div>');
+          return;
+        }
+        var c = sb();
+        var R = await Promise.all([
+          c.from("centrale_villes").select("*").order("nom"),
+          c.from("centrale_points_depart").select("*").order("ville").order("nom"),
+          c.from("centrale_bases").select("*").order("nom"),
+          c.from("centrale_zones_prioritaires").select("*"),
+          c.from("centrale_societes").select("*"),
+          c.from("profils").select("id, nom, societe, actif, statut_partenaire, taux_commission").eq("role", "partenaire").order("created_at", { ascending: true }),
+          c.from("courses").select("*").is("chauffeur_id", null).in("statut", ETATS_NA).gte("date_heure", new Date(Date.now() - 3 * 3600e3).toISOString()).order("date_heure", { ascending: true }).limit(40),
+          c.from("courses").select("id, date_heure, adresse_depart, adresse_arrivee, statut, prix_centrale, centrale_paiement, centrale_partenaire_id, centrale_client_absent_at, centrale_client_absent_lat, centrale_client_absent_lon, centrale_client_absent_motif, centrale_client_absent_adresse, centrale_client_absent_km, centrale_indemnite").eq("statut_centrale", "acceptee").gte("date_heure", new Date(Date.now() - 24 * 3600e3).toISOString()).order("date_heure", { ascending: true }).limit(60)
+        ]);
+        var R2 = await Promise.all([c.from("centrale_parametres").select("*"), c.from("centrale_acceptations").select("*"), c.from("centrale_incidents").select("*").order("created_at", { ascending: false }).limit(50)]);
+        st.incidents = R2[2].error ? [] : (R2[2].data || []);
+        st.incidents.sort(function (a, b) { return ((b.prioritaire && b.statut !== "traite") ? 1 : 0) - ((a.prioritaire && a.statut !== "traite") ? 1 : 0); });
+        try { var RV = await c.from("vehicules_partenaires").select("id, partenaire_id, plaque, marque, modele, places, statut, motif, categorie_centrale, taxi_certifie_at, actif_centrale"); st.vehicules = RV.error ? [] : (RV.data || []); } catch (_) { st.vehicules = []; }   // v141 (53)
+        await chargerEtats54();
+        st.params = {}; (R2[0].data || []).forEach(function (x) { st.params[x.cle] = x.valeur; });
+        st.accept = {}; (R2[1].data || []).forEach(function (x) { st.accept[x.partenaire_id] = x; });
+        var err = R.map(function (x) { return x.error; }).filter(Boolean)[0];
+        if (err) { sec.innerHTML = carte("⚠️ Centrale", "Erreur de chargement : " + e49(err.message)); return; }
+        st.villes = R[0].data || []; st.points = R[1].data || []; st.bases = R[2].data || []; st.zones = R[3].data || [];
+        st.sieges = {}; (R[4].data || []).forEach(function (s) { st.sieges[s.partenaire_id] = s.siege_social || ""; });
+        st.partenaires = R[5].data || []; st.courses = R[6].data || []; st.acceptees = R[7].data || [];
+        rendre();
+      } catch (err) { console.warn("v49 charger", err); sec.innerHTML = carte("⚠️ Centrale", "Erreur : " + e49(err && err.message)); }
+    }
+
+    var partActifs = function () { return st.partenaires.filter(function (p) { return p.actif && (p.statut_partenaire || "approuve") === "approuve"; }); };
+    var nomSociete = function (pid) { if (!pid) return "Taxi Wal"; var p = st.partenaires.find(function (x) { return x.id === pid; }); return p ? (p.societe || p.nom || "Partenaire") : "Partenaire"; };
+    var villeNom = function (id) { var v = st.villes.find(function (x) { return x.id === id; }); return v ? v.nom : "?"; };
+
+    // ---------- Rendu ----------
+    function rendre() {
+      var h = '<div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;"><b style="flex:1; font-size:1.15rem;">🗺️ Centrale Taxi Wal</b>'
+        + '<label style="font-size:.9rem;">⏱️ Minuteur <input type="number" id="c49-min" min="1" max="60" value="' + minutesMinuteur() + '" style="width:64px; padding:6px; border-radius:8px; border:1px solid #cfcfcd;"> min</label>'
+        + '<button type="button" id="c49-maj" style="' + S_BTN() + '">🔄 Actualiser</button></div>';
+      h += carte("📥 Demandes non attribuées (" + st.courses.length + ")", rendreCourses());
+      h += carte("✅ Courses Centrale acceptées (24 h)", rendreAcceptees());
+      h += carte("⚠️ Incidents signalés par les sociétés", rendreIncidents());
+      h += carte("🚗 Véhicules des sociétés (plaque taxi + taximètre, à vérifier)", rendreVehicules());
+      h += carte("🚉 Points de départ communs (stations de taxi)", rendrePoints());
+      h += carte("🏢 Points de départ par société", rendreBases());
+      h += carte("⭐ Zones prioritaires (société proposée en premier)", rendreZones());
+      h += carte("🏙️ Villes / zones servies", rendreVilles());
+      h += carte("📜 Conditions de partenariat & indemnité client absent / annulé", rendreConditions());
+      sec.innerHTML = h;
+      brancher();
+      majMinuteurs();
+    }
+
+    function rendreCourses() {
+      if (!st.courses.length) return '<div style="color:#555;">Aucune demande sans chauffeur pour le moment.</div>';
+      return st.courses.map(function (c) {
+        var quand = ""; try { quand = new Date(c.date_heure).toLocaleString("fr-BE", { weekday: "short", day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" }); } catch (_) {}
+        var etat = "";
+        if (c.statut_centrale === "proposee") etat = '<div style="margin-top:6px; padding:8px; border-radius:10px; background:#fff7e0; border:1px solid #e0b000;">📡 Proposée à <b>' + e49(nomSociete(c.centrale_partenaire_id)) + "</b> à " + eur(c.prix_centrale) + ' · ⏱️ <span class="c49-exp" data-exp="' + e49(c.centrale_expire_a || "") + '">…</span></div>';
+        else if (c.statut_centrale === "refusee") etat = '<div style="margin-top:6px; padding:8px; border-radius:10px; background:#fdecee; border:1px solid #e0b4b4;">❌ Refusée par <b>' + e49(nomSociete(c.centrale_partenaire_id)) + "</b>" + (c.centrale_motif_refus ? " : " + e49(c.centrale_motif_refus) : "") + "</div>";
+        else if (c.statut_centrale === "expiree") etat = '<div style="margin-top:6px; padding:8px; border-radius:10px; background:#fdecee; border:1px solid #e0b4b4;">⌛ Pas de réponse de <b>' + e49(nomSociete(c.centrale_partenaire_id)) + "</b> (expirée)</div>";
+        else if (c.statut_centrale === "acceptee") etat = '<div style="margin-top:6px; padding:8px; border-radius:10px; background:#e8f6ee; border:1px solid #9fd3b3;">✅ Acceptée par <b>' + e49(nomSociete(c.centrale_partenaire_id)) + "</b> — en attente du paiement du client</div>";
+        return '<div class="c49-course" data-id="' + e49(c.id) + '" style="border:1px solid #e3e3e0; border-radius:12px; padding:10px; margin:8px 0;">'
+          + '<div style="font-weight:800;">' + e49(quand) + (c.numero_reservation ? " · " + e49(c.numero_reservation) : "") + " · " + e49(c.client_nom || "Client") + "</div>"
+          + "<div>📍 " + e49(c.adresse_depart || "?") + "<br>🏁 " + e49(c.adresse_arrivee || "?") + "</div>" + etat
+          + (c.statut_centrale === "acceptee" ? "" : '<button type="button" class="c49-classer" style="' + S_BTN("#178a46", "#fff") + ' margin-top:8px;">🔎 Classer les sociétés (km d\'approche)</button>')
+          + '<div class="c49-res"></div></div>';
+      }).join("");
+    }
+
+    function rendreAcceptees() {
+      var L = st.acceptees || [];
+      if (!L.length) return '<div style="color:#555;">Aucune course acceptée par une société.</div>';
+      return L.map(function (c) {
+        var q = ""; try { q = new Date(c.date_heure).toLocaleString("fr-BE", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" }); } catch (_) {}
+        var abs = c.centrale_client_absent_at ? '<div style="color:#b3141b; font-weight:900;">🚫 ' + (c.centrale_client_absent_motif === "annule" ? "CLIENT A ANNULÉ" : "CLIENT ABSENT") + ' — ' + f1(c.centrale_client_absent_km) + ' km déclarés · indemnité chauffeur ' + eur(c.centrale_indemnite) + (c.centrale_client_absent_adresse ? ' · chauffeur à : ' + e49(c.centrale_client_absent_adresse) : '') + ' · déclaré à ' + e49(new Date(c.centrale_client_absent_at).toLocaleTimeString("fr-BE", { hour: "2-digit", minute: "2-digit" })) + (c.centrale_client_absent_lat != null ? ' · <a href="https://www.google.com/maps?q=' + Number(c.centrale_client_absent_lat) + "," + Number(c.centrale_client_absent_lon) + '" target="_blank" rel="noopener">position</a>' : " · position non disponible") + "</div>" : "";
+        return '<div style="border-bottom:1px solid #eee; padding:6px 0;"><b>' + e49(q) + "</b> · " + e49(nomSociete(c.centrale_partenaire_id)) + " · " + eur(c.prix_centrale) + " · " + (c.centrale_paiement === "app" ? "📱 payé via l'app" : c.centrale_paiement === "direct" ? "💵 payé direct" : "paiement ?") + "<br><small>" + e49(c.adresse_depart || "?") + " → " + e49(c.adresse_arrivee || "?") + " · " + e49(c.statut) + "</small>" + abs + "</div>";
+      }).join("");
+    }
+
+    function rendreConditions() {
+      var acc = st.partenaires.map(function (p) { var a = st.accept[p.id]; return "<li>" + e49(p.societe || p.nom || "Partenaire") + " : " + (a ? "✅ acceptées le " + e49(new Date(a.accepte_at).toLocaleString("fr-BE")) + (a.version ? " (version " + e49(a.version) + ")" : "") : '<b style="color:#b3141b;">pas encore acceptées — aucune course ne peut lui être envoyée</b>') + "</li>"; }).join("");
+      return '<div style="display:flex; gap:6px; flex-wrap:wrap;"><div style="flex:1; min-width:120px;">' + lab("Indemnité : prise en charge (€)") + '<input id="c49-ip" inputmode="decimal" style="' + S_IN + '" value="' + e49(st.params.indemnite_prise || "3.10") + '"></div><div style="flex:1; min-width:120px;">' + lab("Indemnité : prix par km (€)") + '<input id="c49-ik" inputmode="decimal" style="' + S_IN + '" value="' + e49(st.params.indemnite_km || "2.50") + '"></div></div>'
+        + '<div style="font-size:.85rem; color:#555; margin-top:4px;">Client absent / annulé : indemnité = prise en charge + km parcourus × prix/km, plafonnée à ce que le client a payé via l\'app (payé direct / cash : Taxi Wal ne doit rien). Le remboursement du client suit ses conditions de réservation habituelles.</div>'
+        + lab("Texte des conditions (affiché aux sociétés, acceptation obligatoire)") + '<textarea id="c49-cond" rows="12" style="' + S_IN + ' font-size:.9rem;">' + e49(st.params.conditions_partenariat || "") + "</textarea>"
+        + lab("Version (change-la pour redemander l'acceptation à toutes les sociétés)") + '<input id="c49-cv" style="' + S_IN + '" value="' + e49(st.params.conditions_version || "") + '">'
+        + '<button type="button" id="c49-cond-save" style="' + S_BTN("#178a46", "#fff") + ' margin-top:8px;">💾 Enregistrer les conditions et l\'indemnité</button>'
+        + '<div style="margin-top:8px; font-weight:800;">Acceptations :</div><ul style="margin:4px 0 0 18px;">' + (acc || "<li>Aucune société partenaire.</li>") + "</ul>";
+    }
+
+    function rendreIncidents() {
+      if (!st.incidents.length) return '<div style="color:#555;">Aucun incident signalé.</div>';
+      return st.incidents.map(function (x) {
+        return '<div style="border-bottom:1px solid #eee; padding:6px 0;' + (x.prioritaire && x.statut !== "traite" ? " background:#fdecee; border-left:5px solid #b3141b; padding-left:6px;" : "") + (x.statut === "traite" ? " opacity:.55;" : "") + '">' + (x.prioritaire ? '<b style="color:#b3141b;">🚨 PRIORITAIRE (client) </b>' : "") + "<b>" + e49(new Date(x.created_at).toLocaleString("fr-BE")) + "</b> · " + e49(x.prioritaire ? "Client" : nomSociete(x.auteur_id)) + (x.course_id ? " · course " + e49(String(x.course_id).slice(0, 8)) : "") + '<div style="white-space:pre-wrap;">' + e49(x.description) + "</div>"
+          + (x.statut === "traite" ? "<small>✅ traité</small>" : '<button type="button" class="c49-inc" data-id="' + e49(x.id) + '" style="' + S_BTN() + '">✅ Marquer traité</button>') + "</div>";
+      }).join("");
+    }
+
+    // ---------- v141 (53) : véhicules (table vehicules_partenaires de novembre) + catégories ----------
+    var CATS = [["standard", "Standard"], ["confort", "Confort"], ["premium", "Premium"], ["black", "Black"], ["van", "Van"]];
+    var nomCat = function (k) { var x = CATS.find(function (c) { return c[0] === k; }); return x ? x[1] : "—"; };
+    var catDepuisCourse = function (c) {
+      var v = sansAcc((c && (c.vehicule_souhaite || c.categorie_vehicule || c.type_vehicule)) || "");
+      if (/(van|trafic|vito|minibus|[78] places)/.test(v)) return "van";
+      if (/black/.test(v)) return "black";
+      if (/(premium|mercedes|classe|bmw|audi|luxe)/.test(v)) return "premium";
+      if (/confort|comfort/.test(v)) return "confort";
+      return "standard";
+    };
+    var vehiculesOk = function (pid, cat, passagers) {
+      return st.vehicules.filter(function (v) {
+        return v.partenaire_id === pid && v.statut === "approuve" && v.actif_centrale !== false && v.taxi_certifie_at && v.categorie_centrale
+          && (cat === "standard" ? (v.categorie_centrale === "standard" || v.categorie_centrale === "confort") : v.categorie_centrale === cat)
+          && (!passagers || !v.places || Number(v.places) >= Number(passagers))
+          && !(st.etats[v.id] && st.etats[v.id].etat === "rouge");   // v141 (54) : voiture en ROUGE = jamais proposée
+      });
+    };
+    // v141 (54) : feu vert / orange / rouge + documents des voitures (documents_partenaires, bucket privé documents-partenaires)
+    var DOCS54 = [["certificat_immatriculation", "Immatriculation (taxi)"], ["assurance_transport", "Assurance transport de personnes / carte verte"], ["controle_technique", "Contrôle technique"], ["licence_vehicule", "Licence taxi du véhicule"]];
+    async function chargerEtats54() {
+      try {
+        var c = sb(); if (!c) return;
+        var R1 = await c.rpc("admin_centrale_etats_vehicules");
+        st.etats = {}; if (!R1.error) (R1.data || []).forEach(function (x) { st.etats[x.vehicule_id] = x; });
+        var R2 = await c.from("documents_partenaires").select("id, partenaire_id, proprietaire_id, type_doc, chemin, date_debut, expire_le, statut, motif_refus, verifie_le, statut_ia, created_at").eq("proprietaire_type", "vehicule").order("created_at", { ascending: false });
+        st.docsV = R2.error ? [] : (R2.data || []);
+        if (!R1.error && !st.alertes54) { st.alertes54 = true; c.rpc("centrale_alertes_vehicules").then(function () {}, function () {}); }   // une fois par ouverture de l'admin
+      } catch (_) {}
+    }
+    var pastille = function (id) { var e = st.etats[id]; if (!e) return ""; var col = e.etat === "vert" ? "#178a46" : e.etat === "orange" ? "#e08a00" : "#b3141b"; return '<span style="display:inline-block; background:' + col + '; color:#fff; border-radius:8px; padding:1px 8px; font-weight:900; font-size:.8rem;">' + (e.etat === "vert" ? "🟢 VERT" : e.etat === "orange" ? "🟠 ORANGE" : "🔴 ROUGE — bloqué") + "</span>"; };
+    function rendreDocs54(v) {
+      return '<div style="margin:6px 0 4px 10px; padding:6px 8px; border-left:3px solid #e3e3e0;">' + DOCS54.map(function (t) {
+        var d = st.docsV.find(function (x) { return x.proprietaire_id === v.id && x.type_doc === t[0]; });
+        if (!d) return '<div style="padding:3px 0;">📄 ' + t[1] + ' : <b style="color:#b3141b;">manquant</b></div>';
+        var stl = d.statut === "approuve" ? '<b style="color:#178a46;">conforme</b>' : d.statut === "refuse" ? '<b style="color:#b3141b;">non conforme</b>' : d.statut === "expire" ? '<b style="color:#b3141b;">expiré</b>' : '<b style="color:#b86e00;">en attente</b>';
+        return '<div style="padding:4px 0; border-bottom:1px dashed #eee;">📄 ' + t[1] + " : " + stl + (d.verifie_le ? ' <small style="color:#555;">(vérifié le ' + e49(new Date(d.verifie_le).toLocaleDateString("fr-BE")) + ")</small>" : "") + (d.motif_refus ? ' <small style="color:#b3141b;">' + e49(d.motif_refus) + "</small>" : "")
+          + '<div style="display:flex; gap:4px; align-items:center; flex-wrap:wrap; margin-top:3px;"><small>du</small><input type="date" class="c49-d-deb" data-id="' + e49(d.id) + '" value="' + e49(d.date_debut || "") + '" style="padding:4px; border-radius:6px; border:1px solid #cfcfcd;"><small>au</small><input type="date" class="c49-d-fin" data-id="' + e49(d.id) + '" value="' + e49(d.expire_le || "") + '" style="padding:4px; border-radius:6px; border:1px solid #cfcfcd;">'
+          + '<button type="button" class="c49-d-voir" data-id="' + e49(d.id) + '" style="' + S_BTN() + '">👁️ Voir</button>'
+          + '<button type="button" class="c49-d-ok" data-id="' + e49(d.id) + '" style="' + S_BTN("#178a46", "#fff") + '">✅ Conforme</button>'
+          + '<button type="button" class="c49-d-ko" data-id="' + e49(d.id) + '" style="' + S_BTN("#fdecee", "#b3141b") + '">❌ Non conforme</button>'
+          + '<button type="button" disabled title="À activer — nécessite une clé d\'IA" style="' + S_BTN("#eee", "#888") + ' cursor:not-allowed;">🤖 Vérifier avec l\'IA (à activer — nécessite une clé d\'IA)</button></div></div>';
+      }).join("") + "</div>";
+    }
+
+    function rendreVehicules() {
+      var L = st.vehicules.filter(function (v) { return v.categorie_centrale || v.taxi_certifie_at; });
+      if (!L.length) return '<div style="color:#555;">Aucun véhicule déclaré pour la Centrale.</div>';
+      var ordre = { en_attente: 0, documents_manquants: 1, approuve: 2, refuse: 3, suspendu: 4 };
+      L = L.slice().sort(function (a, b) { return (ordre[a.statut] || 0) - (ordre[b.statut] || 0); });
+      return L.map(function (v) {
+        var badge = v.statut === "approuve" ? '<span style="color:#178a46; font-weight:800;">✅ vérifié</span>' : v.statut === "refuse" ? '<span style="color:#b3141b; font-weight:800;">❌ refusé</span>' : v.statut === "suspendu" ? '<span style="color:#b3141b; font-weight:800;">⛔ suspendu</span>' : '<span style="color:#b86e00; font-weight:800;">⏳ à vérifier</span>';
+        var et = st.etats[v.id];
+        return '<div style="display:flex; gap:6px; align-items:center; flex-wrap:wrap; padding:6px 0; border-bottom:1px solid #eee;' + (et && et.etat === "rouge" ? " background:#fdecee;" : et && et.etat === "orange" ? " background:#fff7e0;" : "") + (v.actif_centrale === false ? " opacity:.55;" : "") + '"><div style="flex:1; min-width:200px;">' + pastille(v.id) + (et ? ' <small>' + e49(et.detail || "") + "</small><br>" : "") + "<b>" + e49(v.plaque || "?") + "</b> · " + e49(nomCat(v.categorie_centrale)) + " · " + e49([v.marque, v.modele].filter(Boolean).join(" ") || "—") + " · " + e49(v.places || "?") + " pl.<br><small>" + e49(nomSociete(v.partenaire_id)) + " · " + badge + (v.taxi_certifie_at ? " · certifié taxi + taximètre" : " · ⚠️ non certifié") + (v.actif_centrale === false ? " · inactif" : "") + (v.motif ? " · motif : " + e49(v.motif) : "") + "</small></div>"
+          + (v.statut !== "approuve" ? '<button type="button" class="c49-v-ok" data-id="' + e49(v.id) + '" style="' + S_BTN("#178a46", "#fff") + '">✅ Vérifié</button>' : "")
+          + (v.statut !== "refuse" ? '<button type="button" class="c49-v-ko" data-id="' + e49(v.id) + '" style="' + S_BTN("#fdecee", "#b3141b") + '">❌ Refuser</button>' : "")
+          + '<button type="button" class="c49-v-prev" data-id="' + e49(v.id) + '" style="' + S_BTN() + '">📧 Prévenir la société</button>' + "</div>" + rendreDocs54(v);
+      }).join("");
+    }
+
+    function rendrePoints() {
+      var lignes = st.points.map(function (p) {
+        return '<div style="display:flex; gap:6px; align-items:center; flex-wrap:wrap; padding:6px 0; border-bottom:1px solid #eee;' + (p.actif ? "" : " opacity:.5;") + '">'
+          + '<div style="flex:1; min-width:180px;">' + '<b>' + e49(p.nom) + "</b> <span style=\"color:#555;\">· " + e49(p.ville || "") + "</span><br><small>" + e49(p.adresse || "") + " (" + Number(p.lat).toFixed(4) + ", " + Number(p.lon).toFixed(4) + ")</small></div>"
+          + '<button type="button" class="c49-pt-edit" data-id="' + e49(p.id) + '" style="' + S_BTN() + '">✏️ Modifier</button>'
+          + '<button type="button" class="c49-pt-actif" data-id="' + e49(p.id) + '" style="' + S_BTN() + '">' + (p.actif ? "⏸️ Désactiver" : "▶️ Activer") + "</button></div>";
+      }).join("");
+      return (lignes || '<div style="color:#555;">Aucun point de départ.</div>') + '<button type="button" id="c49-pt-ajout" style="' + S_BTN("#178a46", "#fff") + ' margin-top:8px;">+ Ajouter un point de départ</button>';
+    }
+
+    function rendreBases() {
+      var soc = [{ id: null, nom: "Taxi Wal" }].concat(st.partenaires.map(function (p) { return { id: p.id, nom: (p.societe || p.nom || "Partenaire") + (p.actif && (p.statut_partenaire || "approuve") === "approuve" ? "" : " (inactif / non approuvé)") }; }));
+      return soc.map(function (s) {
+        var bs = st.bases.filter(function (b) { return (b.partenaire_id || null) === s.id; });
+        return '<div style="border:1px solid #eee; border-radius:10px; padding:8px; margin:6px 0;"><div style="font-weight:800;">' + e49(s.nom) + "</div>"
+          + (s.id ? '<div style="font-size:.9rem; margin:4px 0;">🏠 Siège social : <b>' + e49(st.sieges[s.id] || "—") + '</b> <button type="button" class="c49-siege" data-pid="' + e49(s.id) + '" style="' + S_BTN() + '">✏️</button></div>' : "")
+          + (bs.map(function (b) {
+            return '<div style="display:flex; gap:6px; align-items:center; flex-wrap:wrap; padding:4px 0;' + (b.actif ? "" : " opacity:.5;") + '"><div style="flex:1; min-width:180px;">🚉 ' + e49(b.nom) + (b.point_id ? "" : ' <small style="color:#b86e00;">(autre adresse)</small>') + (b.verification === "verifie" ? ' <small style="color:#178a46; font-weight:800;">✅ vérifié</small>' : b.verification === "refuse" ? ' <small style="color:#b3141b; font-weight:800;">❌ refusé (pas utilisé)</small>' : b.verification === "en_attente" ? ' <small style="color:#b86e00; font-weight:800;">⏳ non vérifié</small>' : "") + "<br><small>" + e49(b.adresse || "") + " (" + Number(b.lat).toFixed(4) + ", " + Number(b.lon).toFixed(4) + ")</small></div>"
+              + '<button type="button" class="c49-b-edit" data-id="' + e49(b.id) + '" style="' + S_BTN() + '">✏️ Modifier</button>'
+              + '<button type="button" class="c49-b-actif" data-id="' + e49(b.id) + '" style="' + S_BTN() + '">' + (b.actif ? "⏸️ Désactiver" : "▶️ Activer") + "</button>"
+              + (b.partenaire_id && !b.point_id ? '<button type="button" class="c49-b-copie" data-id="' + e49(b.id) + '" style="' + S_BTN() + '" title="Crée un point public (gare, place…) sans lien avec la société">📋 Copier dans la liste commune</button>' : "")
+              + (b.verification !== undefined && b.verification !== "verifie" ? '<button type="button" class="c49-b-verif" data-id="' + e49(b.id) + '" data-v="verifie" style="' + S_BTN("#178a46", "#fff") + '">✅ Vérifié</button>' : "")
+              + (b.verification !== undefined && b.verification !== "refuse" ? '<button type="button" class="c49-b-verif" data-id="' + e49(b.id) + '" data-v="refuse" style="' + S_BTN("#fdecee", "#b3141b") + '">❌ Refuser</button>' : "")
+              + "</div>";
+          }).join("") || '<div style="color:#b3141b; font-size:.9rem;">Aucun point de départ : cette société ne sera pas classée.</div>')
+          + '<button type="button" class="c49-b-ajout" data-pid="' + e49(s.id || "") + '" style="' + S_BTN("#178a46", "#fff") + '">+ Ajouter un point de départ</button></div>';
+      }).join("");
+    }
+
+    function rendreZones() {
+      var soc = [{ id: null, nom: "Taxi Wal" }].concat(partActifs().map(function (p) { return { id: p.id, nom: p.societe || p.nom || "Partenaire" }; }));
+      return '<div style="font-size:.85rem; color:#555; margin-bottom:6px;">Demande dont l\'adresse de départ est dans une de ces communes → cette société est proposée en premier. Si elle refuse ou ne répond pas, on passe à la plus proche.</div>'
+        + soc.map(function (s) {
+          var z = st.zones.filter(function (x) { return (x.partenaire_id || null) === s.id; }).map(function (x) { return villeNom(x.ville_id); });
+          return '<div style="display:flex; gap:6px; align-items:center; flex-wrap:wrap; padding:6px 0; border-bottom:1px solid #eee;"><div style="flex:1; min-width:180px;"><b>' + e49(s.nom) + "</b><br><small>" + (z.length ? e49(z.join(", ")) : "aucune zone prioritaire") + '</small></div><button type="button" class="c49-zone" data-pid="' + e49(s.id || "") + '" style="' + S_BTN() + '">✏️ Choisir les communes</button></div>';
+        }).join("");
+    }
+
+    function rendreVilles() {
+      return st.villes.map(function (v) {
+        return '<div style="display:flex; gap:6px; align-items:center; padding:4px 0;' + (v.actif ? "" : " opacity:.5;") + '"><input type="text" class="c49-v-nom" data-id="' + e49(v.id) + '" value="' + e49(v.nom) + '" style="' + S_IN + ' flex:1;">'
+          + '<button type="button" class="c49-v-save" data-id="' + e49(v.id) + '" style="' + S_BTN() + '">💾</button>'
+          + '<button type="button" class="c49-v-actif" data-id="' + e49(v.id) + '" style="' + S_BTN() + '">' + (v.actif ? "⏸️" : "▶️") + "</button></div>";
+      }).join("") + '<div style="display:flex; gap:6px; margin-top:8px;"><input type="text" id="c49-v-new" placeholder="Nouvelle ville (ex. Binche)" style="' + S_IN + ' flex:1;"><button type="button" id="c49-v-add" style="' + S_BTN("#178a46", "#fff") + '">+ Ajouter</button></div>';
+    }
+
+    // ---------- Fenêtre dans la page (formulaires) ----------
+    function fenetre(titre, html, onOk, okLabel) {
+      var fond = document.createElement("div");
+      fond.className = "modale-confirmer-fa";   // même classe que les fenêtres admin : les rafraîchissements automatiques attendent sa fermeture
+      fond.style.cssText = "position:fixed; inset:0; z-index:100001; background:rgba(0,0,0,.5); display:flex; align-items:center; justify-content:center; padding:16px;";
+      fond.innerHTML = '<div style="background:#fff; color:#111; border-radius:14px; padding:16px; width:100%; max-width:480px; max-height:88vh; overflow:auto;"><div style="font-weight:900; font-size:1.05rem; margin-bottom:8px;">' + titre + '</div><div class="c49-f">' + html + '</div><div class="c49-f-msg" style="color:#b3141b; font-weight:700; min-height:1em; margin-top:6px;"></div><div style="display:flex; gap:8px; margin-top:12px;"><button type="button" class="c49-f-non" style="flex:1; padding:12px; border-radius:10px; border:none; background:#e3e3e0; font-weight:700;">Annuler</button><button type="button" class="c49-f-oui" style="flex:2; padding:12px; border-radius:10px; border:none; background:#178a46; color:#fff; font-weight:800;">' + e49(okLabel || "💾 Enregistrer") + "</button></div></div>";
+      document.body.appendChild(fond);
+      var fermer = function () { try { fond.remove(); } catch (_) {} };
+      fond.querySelector(".c49-f-non").addEventListener("click", fermer);
+      var oui = fond.querySelector(".c49-f-oui");
+      oui.addEventListener("click", async function () {
+        if (oui.disabled) return; oui.disabled = true;
+        try { var msg = await onOk(fond); if (msg) fond.querySelector(".c49-f-msg").textContent = msg; else fermer(); }
+        catch (err) { fond.querySelector(".c49-f-msg").textContent = "⚠️ " + ((err && err.message) || err); }
+        oui.disabled = false;
+      });
+      return fond;
+    }
+    var lab = function (t) { return '<label style="display:block; font-size:.8rem; color:#555; margin:8px 0 3px;">' + t + "</label>"; };
+    function formLieu(o) {
+      o = o || {};
+      var optVilles = '<option value="">—</option>' + st.villes.map(function (v) { return '<option value="' + e49(v.nom) + '"' + (v.nom === o.ville ? " selected" : "") + ">" + e49(v.nom) + "</option>"; }).join("");
+      return lab("Nom (ex. Gare de Namur, Grand-Place de Tournai…)") + '<input class="c49-nom" style="' + S_IN + '" value="' + e49(o.nom || "") + '">'
+        + lab("Ville") + '<select class="c49-ville" style="' + S_IN + '">' + optVilles + "</select>"
+        + lab("Adresse") + '<input class="c49-adr" style="' + S_IN + '" value="' + e49(o.adresse || "") + '"><button type="button" class="c49-loc" style="' + S_BTN() + ' margin-top:6px;">📍 Localiser l\'adresse</button><div class="c49-loc-msg" style="font-size:.85rem; color:#555;"></div>'
+        + '<div style="display:flex; gap:6px;"><div style="flex:1;">' + lab("Latitude") + '<input class="c49-lat" inputmode="decimal" style="' + S_IN + '" value="' + e49(o.lat != null ? o.lat : "") + '"></div><div style="flex:1;">' + lab("Longitude") + '<input class="c49-lon" inputmode="decimal" style="' + S_IN + '" value="' + e49(o.lon != null ? o.lon : "") + '"></div></div>';
+    }
+    function brancherLoc(fond) {
+      var b = fond.querySelector(".c49-loc"); if (!b) return;
+      b.addEventListener("click", async function () {
+        var m = fond.querySelector(".c49-loc-msg");
+        try {
+          var adr = fond.querySelector(".c49-adr").value.trim(); if (!adr) { m.textContent = "Tape d'abord l'adresse."; return; }
+          m.textContent = "Recherche…";
+          var g = (typeof geocoderAdresseTarif === "function") ? await geocoderAdresseTarif(adr) : null;
+          if (!g) { m.textContent = "Adresse introuvable : tape les coordonnées à la main."; return; }
+          fond.querySelector(".c49-lat").value = g.lat.toFixed(6); fond.querySelector(".c49-lon").value = g.lon.toFixed(6);
+          m.textContent = "Trouvée : " + (g.lieu || "") + " (" + g.verif + ")";
+        } catch (err) { m.textContent = "Recherche impossible : tape les coordonnées à la main."; }
+      });
+    }
+    function lireLieu(fond) {
+      var nom = fond.querySelector(".c49-nom").value.trim();
+      var lat = parseFloat(String(fond.querySelector(".c49-lat").value).replace(",", "."));
+      var lon = parseFloat(String(fond.querySelector(".c49-lon").value).replace(",", "."));
+      if (!nom) return { err: "Nom obligatoire." };
+      if (!(lat >= 49 && lat <= 52) || !(lon >= 2 && lon <= 7)) return { err: "Coordonnées invalides (Belgique : latitude ~50, longitude ~4). Utilise « 📍 Localiser »." };
+      return { nom: nom, ville: fond.querySelector(".c49-ville").value || null, adresse: fond.querySelector(".c49-adr").value.trim() || null, lat: lat, lon: lon };
+    }
+
+    function ouvrirPoint(p) {
+      var fond = fenetre(p ? "✏️ Point de départ" : "+ Point de départ commun", formLieu(p), async function (f) {
+        var v = lireLieu(f); if (v.err) return v.err;
+        var r = p ? await sb().from("centrale_points_depart").update(v).eq("id", p.id) : await sb().from("centrale_points_depart").insert(v);
+        if (r.error) return "⚠️ " + r.error.message;
+        toast49("✅ Point de départ enregistré"); chargerTout(); return null;
+      });
+      brancherLoc(fond);
+    }
+
+    function ouvrirBase(pid, b) {
+      var optPts = '<option value="">✏️ Autre adresse (à taper)</option>' + st.points.filter(function (p) { return p.actif; }).map(function (p) { return '<option value="' + e49(p.id) + '"' + (b && b.point_id === p.id ? " selected" : "") + ">" + e49(p.nom) + (p.ville ? " · " + e49(p.ville) : "") + "</option>"; }).join("");
+      var fond = fenetre((b ? "✏️ " : "+ ") + "Point de départ — " + e49(nomSociete(pid)),
+        lab("Choisir dans la liste commune") + '<select class="c49-pt" style="' + S_IN + '">' + optPts + '</select><div class="c49-autre">' + formLieu(b) + "</div>",
+        async function (f) {
+          var ptId = f.querySelector(".c49-pt").value, v;
+          if (ptId) { var p = st.points.find(function (x) { return x.id === ptId; }); if (!p) return "Point introuvable."; v = { nom: p.nom, ville: p.ville, adresse: p.adresse, lat: p.lat, lon: p.lon, point_id: p.id }; }
+          else { v = lireLieu(f); if (v.err) return v.err; v.point_id = null; }
+          v.updated_at = new Date().toISOString();
+          var r;
+          if (b) r = await sb().from("centrale_bases").update(v).eq("id", b.id);
+          else { v.societe = pid ? "partenaire" : "taxiwal"; v.partenaire_id = pid || null; r = await sb().from("centrale_bases").insert(v); }
+          if (r.error) return "⚠️ " + r.error.message;
+          toast49("✅ Point de départ enregistré"); chargerTout(); return null;
+        });
+      var sel = fond.querySelector(".c49-pt"), autre = fond.querySelector(".c49-autre");
+      var maj = function () { autre.style.display = sel.value ? "none" : ""; };
+      sel.addEventListener("change", maj); maj(); brancherLoc(fond);
+    }
+
+    function ouvrirZone(pid) {
+      var choisis = new Set(st.zones.filter(function (x) { return (x.partenaire_id || null) === pid; }).map(function (x) { return x.ville_id; }));
+      fenetre("⭐ Zone prioritaire — " + e49(nomSociete(pid)),
+        st.villes.filter(function (v) { return v.actif; }).map(function (v) { return '<label style="display:flex; gap:8px; align-items:center; padding:6px 0; font-size:1rem;"><input type="checkbox" class="c49-zv" value="' + e49(v.id) + '"' + (choisis.has(v.id) ? " checked" : "") + " style=\"width:22px; height:22px;\">" + e49(v.nom) + "</label>"; }).join("") || "Ajoute d'abord des villes.",
+        async function (f) {
+          var ids = Array.prototype.slice.call(f.querySelectorAll(".c49-zv:checked")).map(function (x) { return x.value; });
+          var q = sb().from("centrale_zones_prioritaires").delete();
+          q = pid ? q.eq("partenaire_id", pid) : q.is("partenaire_id", null);
+          var r = await q; if (r.error) return "⚠️ " + r.error.message;
+          if (ids.length) {
+            var r2 = await sb().from("centrale_zones_prioritaires").insert(ids.map(function (id) { return { societe: pid ? "partenaire" : "taxiwal", partenaire_id: pid || null, ville_id: id }; }));
+            if (r2.error) return "⚠️ " + r2.error.message;
+          }
+          toast49("✅ Zone prioritaire enregistrée"); chargerTout(); return null;
+        });
+    }
+
+    // ---------- Branchements ----------
+    function brancher() {
+      var on = function (sel, fn) { sec.querySelectorAll(sel).forEach(function (el) { el.addEventListener("click", function (ev) { ev.stopPropagation(); try { Promise.resolve(fn(el)).catch(function (err) { console.warn("v49", err); toast49("⚠️ " + ((err && err.message) || err), true); }); } catch (err) { console.warn("v49", err); toast49("⚠️ " + ((err && err.message) || err), true); } }); }); };
+      var majB = sec.querySelector("#c49-maj"); if (majB) majB.addEventListener("click", chargerTout);
+      var mi = sec.querySelector("#c49-min"); if (mi) mi.addEventListener("change", function () { var n = parseInt(mi.value, 10); if (n >= 1 && n <= 60) { try { localStorage.setItem(MIN_KEY, String(n)); } catch (_) {} toast49("⏱️ Minuteur : " + n + " min"); } else mi.value = minutesMinuteur(); });
+      on(".c49-classer", function (el) { var id = el.closest(".c49-course").dataset.id; afficherClassement(id, el.closest(".c49-course").querySelector(".c49-res")); });
+      on("#c49-pt-ajout", function () { ouvrirPoint(null); });
+      on(".c49-pt-edit", function (el) { ouvrirPoint(st.points.find(function (p) { return p.id === el.dataset.id; })); });
+      on(".c49-pt-actif", async function (el) { var p = st.points.find(function (x) { return x.id === el.dataset.id; }); if (!p) return; var r = await sb().from("centrale_points_depart").update({ actif: !p.actif }).eq("id", p.id); if (r.error) toast49("⚠️ " + r.error.message, true); else chargerTout(); });
+      on(".c49-b-ajout", function (el) { ouvrirBase(el.dataset.pid || null, null); });
+      on(".c49-b-edit", function (el) { var b = st.bases.find(function (x) { return x.id === el.dataset.id; }); if (b) ouvrirBase(b.partenaire_id || null, b); });
+      var majDoc = async function (id, champs, ok) { champs.verifie_par = (await sb().auth.getUser()).data.user.id; champs.verifie_le = new Date().toISOString(); var r = await sb().from("documents_partenaires").update(champs).eq("id", id); if (r.error) toast49("⚠️ " + r.error.message, true); else { toast49(ok); chargerTout(); } };
+      var datesDoc = function (id) { var d = sec.querySelector('.c49-d-deb[data-id="' + id + '"]'), f = sec.querySelector('.c49-d-fin[data-id="' + id + '"]'); return { date_debut: (d && d.value) || null, expire_le: (f && f.value) || null }; };
+      on(".c49-d-ok", async function (el) { var x = datesDoc(el.dataset.id); if (x.date_debut && x.expire_le && x.date_debut > x.expire_le) return toast49("La date de début est après la date de fin.", true); var today = new Date().toISOString().slice(0, 10); x.statut = x.expire_le && x.expire_le < today ? "expire" : "approuve"; x.motif_refus = null; await majDoc(el.dataset.id, x, x.statut === "expire" ? "⚠️ Date de fin dépassée : document marqué EXPIRÉ" : "✅ Document conforme"); });
+      on(".c49-d-ko", function (el) { fenetre("❌ Document non conforme", lab("Motif (obligatoire, visible par la société)") + '<input class="c49-dm" style="' + S_IN + '">', async function (f) { var m = f.querySelector(".c49-dm").value.trim(); if (!m) return "Indique le motif."; var x = datesDoc(el.dataset.id); x.statut = "refuse"; x.motif_refus = m.slice(0, 300); await majDoc(el.dataset.id, x, "❌ Document non conforme"); return null; }, "❌ Non conforme"); });
+      on(".c49-d-voir", async function (el) { var d = st.docsV.find(function (x) { return x.id === el.dataset.id; }); if (!d) return; var r = await sb().storage.from("documents-partenaires").createSignedUrl(d.chemin, 600); if (r.error || !r.data) return toast49("⚠️ Fichier introuvable", true); window.open(r.data.signedUrl, "_blank", "noopener"); });
+      on(".c49-v-prev", function (el) { fenetre("📧 Prévenir la société", '<div style="color:#555; margin-bottom:6px;">Notification dans l\'app de la société avec l\'état de la voiture et les documents à mettre en ordre.</div>' + lab("Message (facultatif)") + '<input class="c49-pm" style="' + S_IN + '">', async function (f) { var r = await sb().rpc("admin_centrale_prevenir_societe", { p_vehicule: el.dataset.id, p_message: f.querySelector(".c49-pm").value.trim() || null }); if (r.error) return "⚠️ " + r.error.message; toast49("📧 Société prévenue (notification dans l'app)"); return null; }, "📧 Envoyer"); });
+      on(".c49-v-ok", async function (el) { var r = await sb().rpc("admin_valider_vehicule_partenaire", { p_id: el.dataset.id, p_statut: "approuve", p_motif: null }); if (r.error) toast49("⚠️ " + r.error.message, true); else { toast49("✅ Véhicule vérifié"); chargerTout(); } });
+      on(".c49-v-ko", function (el) { fenetre("❌ Refuser ce véhicule", lab("Motif (obligatoire, envoyé à la société)") + '<input class="c49-vm" style="' + S_IN + '">', async function (f) { var m = f.querySelector(".c49-vm").value.trim(); if (!m) return "Indique le motif."; var r = await sb().rpc("admin_valider_vehicule_partenaire", { p_id: el.dataset.id, p_statut: "refuse", p_motif: m }); if (r.error) return "⚠️ " + r.error.message; toast49("❌ Véhicule refusé"); chargerTout(); return null; }, "❌ Refuser"); });
+      on(".c49-b-copie", async function (el) { var b = st.bases.find(function (x) { return x.id === el.dataset.id; }); if (!b) return; var ok = await confirmer("Copier ce lieu dans la liste COMMUNE (visible par toutes les sociétés) ? Seulement si c'est un lieu public (gare, place, station de taxis). Aucune société ne sera indiquée. Tu pourras corriger le nom ensuite.", "📋 Copier", "Annuler"); if (!ok) return; var r = await sb().from("centrale_points_depart").insert({ nom: String(b.nom || b.adresse || "Point").slice(0, 120), adresse: b.adresse || null, lat: b.lat, lon: b.lon, ville: b.ville || null, actif: true }); if (r.error) toast49("⚠️ " + (/duplicate|unique/i.test(r.error.message) ? "Un point porte déjà ce nom dans la liste commune." : r.error.message), true); else { toast49("✅ Copié dans la liste commune (sans lien avec la société)"); chargerTout(); } });
+      on(".c49-b-verif", async function (el) { var v = el.dataset.v; if (v !== "verifie" && v !== "refuse") return; var r = await sb().from("centrale_bases").update({ verification: v, updated_at: new Date().toISOString() }).eq("id", el.dataset.id); if (r.error) toast49("⚠️ " + r.error.message, true); else { toast49(v === "verifie" ? "✅ Point de départ vérifié" : "❌ Point de départ refusé (plus utilisé pour le classement)"); chargerTout(); } });
+      on(".c49-b-actif", async function (el) { var b = st.bases.find(function (x) { return x.id === el.dataset.id; }); if (!b) return; var r = await sb().from("centrale_bases").update({ actif: !b.actif, updated_at: new Date().toISOString() }).eq("id", b.id); if (r.error) toast49("⚠️ " + r.error.message, true); else chargerTout(); });
+      on(".c49-siege", function (el) {
+        var pid = el.dataset.pid;
+        fenetre("🏠 Siège social — " + e49(nomSociete(pid)), lab("Adresse du siège social") + '<input class="c49-sg" style="' + S_IN + '" value="' + e49(st.sieges[pid] || "") + '">', async function (f) {
+          var r = await sb().from("centrale_societes").upsert({ partenaire_id: pid, siege_social: f.querySelector(".c49-sg").value.trim() || null, updated_at: new Date().toISOString() });
+          if (r.error) return "⚠️ " + r.error.message; toast49("✅ Siège social enregistré"); chargerTout(); return null;
+        });
+      });
+      on(".c49-inc", async function (el) { var r = await sb().from("centrale_incidents").update({ statut: "traite" }).eq("id", el.dataset.id); if (r.error) toast49("⚠️ " + r.error.message, true); else chargerTout(); });
+      on(".c49-zone", function (el) { ouvrirZone(el.dataset.pid || null); });
+      on("#c49-cond-save", async function () {
+        var ip = parseFloat(String(sec.querySelector("#c49-ip").value).replace(",", ".")), ik = parseFloat(String(sec.querySelector("#c49-ik").value).replace(",", "."));
+        if (!(ip >= 0 && ip < 100) || !(ik >= 0 && ik < 20)) return toast49("Montants d'indemnité invalides", true);
+        var now = new Date().toISOString();
+        var r = await sb().from("centrale_parametres").upsert([
+          { cle: "indemnite_prise", valeur: String(ip), updated_at: now }, { cle: "indemnite_km", valeur: String(ik), updated_at: now },
+          { cle: "conditions_partenariat", valeur: sec.querySelector("#c49-cond").value, updated_at: now },
+          { cle: "conditions_version", valeur: sec.querySelector("#c49-cv").value.trim(), updated_at: now }]);
+        if (r.error) toast49("⚠️ " + r.error.message, true); else { toast49("✅ Conditions enregistrées"); chargerTout(); }
+      });
+      on(".c49-v-save", async function (el) { var i = sec.querySelector('.c49-v-nom[data-id="' + el.dataset.id + '"]'); var n = i ? i.value.trim() : ""; if (!n) return toast49("Nom vide", true); var r = await sb().from("centrale_villes").update({ nom: n }).eq("id", el.dataset.id); if (r.error) toast49("⚠️ " + r.error.message, true); else { toast49("✅ Ville enregistrée"); chargerTout(); } });
+      on(".c49-v-actif", async function (el) { var v = st.villes.find(function (x) { return x.id === el.dataset.id; }); if (!v) return; var r = await sb().from("centrale_villes").update({ actif: !v.actif }).eq("id", v.id); if (r.error) toast49("⚠️ " + r.error.message, true); else chargerTout(); });
+      on("#c49-v-add", async function () { var i = sec.querySelector("#c49-v-new"); var n = i ? i.value.trim() : ""; if (!n) return; var r = await sb().from("centrale_villes").insert({ nom: n }); if (r.error) toast49("⚠️ " + r.error.message, true); else { toast49("✅ Ville ajoutée"); chargerTout(); } });
+    }
+
+    // ---------- Classement par proximité (le cœur) ----------
+    async function coords(lat, lon, adresse) {
+      if (lat != null && lon != null && isFinite(lat) && isFinite(lon)) return [Number(lat), Number(lon)];
+      if (typeof geocoderAdresseTarif !== "function" || !adresse) return null;
+      var g = await geocoderAdresseTarif(adresse); return g ? [g.lat, g.lon] : null;
+    }
+    function villesPrioritaires(adresse) {
+      var a = " " + sansAcc(adresse).replace(/[^a-z0-9]+/g, " ") + " ";
+      return st.villes.filter(function (v) { var n = sansAcc(v.nom).replace(/[^a-z0-9]+/g, " ").trim(); return n && a.indexOf(" " + n + " ") >= 0; }).map(function (v) { return v.id; });
+    }
+    async function classer(c) {
+      var dep = await coords(c.depart_lat, c.depart_lon, c.adresse_depart);
+      var arr = await coords(c.arrivee_lat, c.arrivee_lon, c.adresse_arrivee);
+      if (!dep || !arr) throw new Error("Adresse de départ ou d'arrivée introuvable.");
+      var trajet = (typeof distanceTroncon === "function") ? await distanceTroncon(dep, arr) : null;
+      if (!trajet || trajet.km == null) throw new Error("Distance départ → arrivée impossible à calculer.");
+      var d = c.date_heure ? new Date(c.date_heure) : new Date();
+      var nuit = d.getHours() >= 22 || d.getHours() < 6;   // même règle que calculerPrixConseille
+      var seuil = (typeof SEUIL_RETOUR_BASE_KM !== "undefined") ? SEUIL_RETOUR_BASE_KM : 1;
+      var villesDep = villesPrioritaires(c.adresse_depart);
+      var cat = st.catChoisie[c.id] || catDepuisCourse(c);
+      var socs = [{ id: null, nom: "Taxi Wal" }].concat(partActifs().map(function (p) { return { id: p.id, nom: p.societe || p.nom || "Partenaire" }; }));
+      var res = [];
+      for (var i = 0; i < socs.length; i++) {
+        var s = socs[i];
+        var bs = st.bases.filter(function (b) { return b.actif && b.verification !== "refuse" && (b.partenaire_id || null) === s.id; });   // v141 (52) : « non vérifié » utilisé, « refusé » exclu
+        if (!bs.length) { res.push({ soc: s, sansBase: true }); continue; }
+        var vh = null;   // v141 (53) : société partenaire = au moins une voiture VÉRIFIÉE de la catégorie demandée
+        if (s.id) { var vs = vehiculesOk(s.id, cat, c.passagers); if (!vs.length) { res.push({ soc: s, sansBase: true, raison: "aucune voiture vérifiée et en ordre (documents) de catégorie « " + nomCat(cat) + " »" + (c.passagers ? " pour " + c.passagers + " passager(s)" : "") }); continue; } vh = vs[0]; }
+        bs = bs.map(function (b) { return { b: b, v: vol([b.lat, b.lon], dep) }; }).sort(function (x, y) { return x.v - y.v; }).slice(0, 2);
+        var best = null;
+        for (var j = 0; j < bs.length; j++) {
+          var t = await distanceTroncon([bs[j].b.lat, bs[j].b.lon], dep);
+          var km = t && t.km != null ? t.km : bs[j].v * 1.3;
+          if (!best || km < best.km) best = { base: bs[j].b, km: km, methode: t ? t.methode : "vol d'oiseau × 1,3" };
+        }
+        var kmA = best.km < 0.5 ? 0 : best.km;   // client à la base (même règle que calculerPrixConseille)
+        var proche = vol([best.base.lat, best.base.lon], arr) <= seuil;
+        var prix = twPrixPur({ kmApproche: kmA, kmTrajet: trajet.km, arriveeProcheBaseDepart: proche, nuit: nuit, allerRetour: false });
+        var prio = st.zones.some(function (z) { return (z.partenaire_id || null) === s.id && villesDep.indexOf(z.ville_id) >= 0; });
+        res.push({ soc: s, base: best.base, kmApproche: kmA, methode: best.methode, prix: prix, prio: prio, proche: proche, vehicule: vh });
+      }
+      var ok = res.filter(function (r) { return !r.sansBase; }).sort(function (a, b) { return (b.prio ? 1 : 0) - (a.prio ? 1 : 0) || a.kmApproche - b.kmApproche; });
+      return { liste: ok.concat(res.filter(function (r) { return r.sansBase; })), kmTrajet: trajet.km, methodeTrajet: trajet.methode || "", nuit: nuit, cat: cat };
+    }
+    function exclus(cid) { return st.exclus[cid] || (st.exclus[cid] = new Set()); }
+
+    async function afficherClassement(cid, zone) {
+      var c = st.courses.find(function (x) { return x.id === cid; }); if (!c || !zone) return;
+      zone.innerHTML = '<div style="padding:8px;">⏳ Calcul des km d\'approche par la route…</div>';
+      try {
+        if (c.statut_centrale === "refusee" || c.statut_centrale === "expiree") { if (c.centrale_partenaire_id) exclus(cid).add(c.centrale_partenaire_id); }
+        var k = await classer(c); st.classements[cid] = k;
+        zone.innerHTML = '<div style="margin:6px 0;">🚗 Catégorie demandée : <select class="c49-cat" style="padding:6px; border-radius:8px; border:1px solid #cfcfcd;">' + CATS.map(function (x) { return '<option value="' + x[0] + '"' + (x[0] === k.cat ? " selected" : "") + ">" + x[1] + "</option>"; }).join("") + "</select>" + (c.vehicule_souhaite ? ' <small style="color:#555;">(client : ' + e49(c.vehicule_souhaite) + ")</small>" : "") + "</div>"
+          + '<div style="font-size:.85rem; color:#555; margin:6px 0;">Départ → arrivée : <b>' + f1(k.kmTrajet) + " km</b> (" + e49(k.methodeTrajet) + ")" + (k.nuit ? " · 🌙 tarif de nuit" : "") + ". Prix = formule Taxi Wal depuis la base de chaque société.</div>"
+          + k.liste.map(function (r, i) {
+            if (r.sansBase) return '<div style="padding:6px; color:#888;">— ' + e49(r.soc.nom) + " : " + e49(r.raison || "aucun point de départ enregistré") + "</div>";
+            var ex = r.soc.id && exclus(cid).has(r.soc.id);
+            return '<div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap; padding:8px; margin:4px 0; border-radius:10px; border:1px solid ' + (r.prio ? "#e0b000" : "#e3e3e0") + "; background:" + (ex ? "#f3f3f3" : "#fff") + ';">'
+              + '<div style="flex:1; min-width:200px;"><b>' + (i + 1) + ". " + e49(r.soc.nom) + "</b>" + (r.prio ? ' <span style="background:#fff3c4; border-radius:6px; padding:1px 6px; font-size:.8rem;">⭐ zone prioritaire</span>' : "") + (ex ? ' <span style="color:#b3141b; font-size:.85rem;">(a refusé / pas répondu)</span>' : "")
+              + (r.vehicule ? "<br><small>🚗 " + e49(r.vehicule.plaque) + " · " + e49(nomCat(r.vehicule.categorie_centrale)) + " · " + e49([r.vehicule.marque, r.vehicule.modele].filter(Boolean).join(" ")) + " (vérifié)</small>" : "")
+              + "<br><small>🚉 " + e49(r.base.nom) + " → départ : <b>" + f1(r.kmApproche) + " km</b> d'approche" + (r.proche ? " · arrivée à côté de la base (1,70 €/km)" : "") + '</small></div><div style="font-weight:900; font-size:1.15rem;">' + eur(r.prix) + "</div>"
+              + (r.soc.id ? '<button type="button" class="c49-env" data-i="' + i + '" style="' + S_BTN("#178a46", "#fff") + '">📡 Envoyer à cette société</button>'
+                : '<button type="button" class="c49-tw" style="' + S_BTN("#111", "#fff") + '">🚕 Taxi Wal (mes chauffeurs)</button>') + "</div>";
+          }).join("");
+        var sc = zone.querySelector(".c49-cat"); if (sc) { sc.addEventListener("click", function (ev) { ev.stopPropagation(); }); sc.addEventListener("change", function () { st.catChoisie[cid] = sc.value; afficherClassement(cid, zone); }); }
+        zone.querySelectorAll(".c49-env").forEach(function (b) { b.addEventListener("click", function (ev) { ev.stopPropagation(); var r = k.liste[parseInt(b.dataset.i, 10)]; envoyer(c, r, false); }); });
+        zone.querySelectorAll(".c49-tw").forEach(function (b) { b.addEventListener("click", function (ev) { ev.stopPropagation(); garderTaxiWal(c); }); });
+      } catch (err) { zone.innerHTML = '<div style="color:#b3141b; padding:8px;">⚠️ ' + e49((err && err.message) || err) + "</div>"; }
+    }
+
+    async function envoyer(c, r, sansConfirmer) {
+      try {
+        if (!r || !r.soc || !r.soc.id) return;
+        if (!r.vehicule) { toast49("⚠️ Aucune voiture vérifiée de cette catégorie pour cette société.", true); return; }
+        var n = minutesMinuteur();
+        var paiement = c.centrale_paiement === "app" || c.centrale_paiement === "direct" ? c.centrale_paiement : null;
+        if (!sansConfirmer || !paiement) {
+          paiement = await choisirPaiement(c, r, n, paiement);
+          if (!paiement) return;
+        }
+        var res = await sb().rpc("admin_centrale_proposer", { p_course: c.id, p_partenaire: r.soc.id, p_base: r.base.id, p_prix: r.prix, p_km_approche: Math.round(r.kmApproche * 10) / 10, p_minutes: n, p_paiement: paiement, p_vehicule: r.vehicule.id });
+        if (res.error) { toast49("⚠️ " + res.error.message, true); return; }
+        toast49("📡 Envoyée à " + r.soc.nom + " — réponse attendue en " + n + " min");
+        chargerTout();
+      } catch (err) { toast49("⚠️ " + ((err && err.message) || err), true); }
+    }
+
+    // Fenêtre d'envoi : mode de paiement OBLIGATOIRE (payé via l'app / payé direct au chauffeur)
+    function choisirPaiement(c, r, n, defaut) {
+      return new Promise(function (resolve) {
+        var fini = false, fin = function (v) { if (!fini) { fini = true; resolve(v); } };
+        var fond = fenetre("📡 Envoyer à " + e49(r.soc.nom),
+          '<div style="line-height:1.5;">' + e49(c.adresse_depart || "?") + " → " + e49(c.adresse_arrivee || "?") + "<br>Prix fixé : <b>" + eur(r.prix) + "</b> (depuis " + e49(r.base.nom) + ", " + f1(r.kmApproche) + " km d'approche)" + (r.vehicule ? "<br>🚗 Voiture : <b>" + e49(r.vehicule.plaque) + "</b> (" + e49(nomCat(r.vehicule.categorie_centrale)) + ", vérifiée)" : "") + "<br>Réponse attendue en <b>" + n + " min</b>.</div>"
+          + lab("Mode de paiement (obligatoire)")
+          + '<label style="display:flex; gap:8px; align-items:center; padding:8px 0; font-size:1rem;"><input type="radio" name="c49-pay" value="app"' + (defaut === "app" ? " checked" : "") + ' style="width:22px; height:22px;">📱 Payé via l\'app (en ligne, avant la course)</label>'
+          + '<label style="display:flex; gap:8px; align-items:center; padding:8px 0; font-size:1rem;"><input type="radio" name="c49-pay" value="direct"' + (defaut === "direct" ? " checked" : "") + ' style="width:22px; height:22px;">💵 Payé direct au chauffeur</label>',
+          async function (f) { var x = f.querySelector('input[name="c49-pay"]:checked'); if (!x) return "Choisis le mode de paiement."; fin(x.value); return null; }, "📡 Envoyer");
+        fond.querySelector(".c49-f-non").addEventListener("click", function () { fin(null); });
+      });
+    }
+
+    async function garderTaxiWal(c) {
+      try {
+        if (c.statut_centrale === "proposee") {
+          var ok = await confirmer("Cette course est proposée à " + nomSociete(c.centrale_partenaire_id) + ". Retirer la proposition et la garder pour tes chauffeurs ?", "🚕 Garder pour Taxi Wal", "Annuler");
+          if (!ok) return;
+          var res = await sb().rpc("admin_centrale_retirer", { p_course: c.id, p_statut: "retiree" });
+          if (res.error) { toast49("⚠️ " + res.error.message, true); return; }
+        }
+        toast49("🚕 Course gardée pour Taxi Wal : attribue-la comme d'habitude dans « Courses »");
+        var b = document.querySelector('nav button[data-onglet="courses"]'); if (b) b.click();
+      } catch (err) { toast49("⚠️ " + ((err && err.message) || err), true); }
+    }
+
+    // ---------- Minuteurs affichés ----------
+    function majMinuteurs() {
+      try {
+        sec.querySelectorAll(".c49-exp").forEach(function (s) {
+          var t = Date.parse(s.dataset.exp || ""); if (!t) { s.textContent = ""; return; }
+          var r = Math.round((t - Date.now()) / 1000);
+          s.textContent = r > 0 ? ("reste " + Math.floor(r / 60) + ":" + String(r % 60).padStart(2, "0")) : "temps écoulé";
+          s.style.color = r > 30 ? "#111" : "#b3141b"; s.style.fontWeight = "900";
+        });
+      } catch (_) {}
+    }
+    setInterval(function () { if (sec.classList.contains("visible")) majMinuteurs(); }, 1000);
+
+    // ---------- Alarme refus / expiration (même sonnerie que l'alarme 46, dans ce bloc séparé) ----------
+    var ctxA = null, boucle = null, alertes = new Map(), T0 = Date.now(), vus = new Set();
+    var ctx = function () { try { ctxA = ctxA || new (window.AudioContext || window.webkitAudioContext)(); } catch (_) { ctxA = null; } return ctxA; };
+    ["touchstart", "pointerdown", "keydown"].forEach(function (t) { document.addEventListener(t, function () { try { var c = ctx(); if (c && c.state === "suspended") c.resume().catch(function () {}); } catch (_) {} }, { capture: true, passive: true }); });
+    function sonner() {
+      try {
+        var c = ctx(); if (!c) return; if (c.state === "suspended") c.resume().catch(function () {});
+        [0, 0.32, 0.64].forEach(function (dt, i) {
+          var t = c.currentTime + dt, o = c.createOscillator(), g = c.createGain();
+          o.type = "square"; o.frequency.value = i === 1 ? 1175 : 880;
+          g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(0.6, t + 0.02); g.gain.setValueAtTime(0.6, t + 0.22); g.gain.exponentialRampToValueAtTime(0.0001, t + 0.28);
+          o.connect(g).connect(c.destination); o.start(t); o.stop(t + 0.3);
+        });
+      } catch (_) {}
+      try { if (navigator.vibrate) navigator.vibrate([400, 150, 400]); } catch (_) {}
+    }
+    function bandeau() {
+      try {
+        var b = document.getElementById("c49-alarme");
+        if (!alertes.size) { if (b) b.remove(); clearInterval(boucle); boucle = null; return; }
+        if (!b) { b = document.createElement("div"); b.id = "c49-alarme"; document.body.appendChild(b); }
+        b.style.cssText = "position:fixed; left:8px; right:8px; top:8px; z-index:199000; background:#b3141b; color:#fff; border-radius:14px; padding:12px; box-shadow:0 8px 24px rgba(0,0,0,.35); max-height:70vh; overflow:auto;";
+        b.innerHTML = '<div style="font-weight:900; font-size:1.1rem; margin-bottom:6px;">📡 CENTRALE : course à replacer</div>' + Array.from(alertes.values()).map(function (a) {
+          return '<div style="background:#fff; color:#111; border-radius:10px; padding:10px; margin:6px 0;"><div style="font-weight:800;">' + (a.type === "refusee" ? "❌ Refusée par " : "⌛ Pas de réponse de ") + e49(nomSociete(a.c.centrale_partenaire_id)) + (a.c.centrale_motif_refus ? " : " + e49(a.c.centrale_motif_refus) : "") + "</div><div>" + e49(a.c.adresse_depart || "?") + " → " + e49(a.c.adresse_arrivee || "?") + '</div><div class="c49-a-msg" style="font-size:.9rem; margin-top:4px;"></div><div style="display:flex; gap:6px; flex-wrap:wrap; margin-top:6px;"><button type="button" class="c49-a-suiv" data-id="' + e49(a.c.id) + '" style="' + S_BTN("#178a46", "#fff") + '">➡️ Proposer à la suivante</button><button type="button" class="c49-a-vu" data-id="' + e49(a.c.id) + '" style="' + S_BTN() + '">✅ Vu</button></div></div>';
+        }).join("");
+        b.querySelectorAll(".c49-a-vu").forEach(function (x) { x.addEventListener("click", function () { alertes.delete(x.dataset.id); bandeau(); }); });
+        b.querySelectorAll(".c49-a-suiv").forEach(function (x) { x.addEventListener("click", function () { proposerSuivante(x.dataset.id, x); }); });
+      } catch (err) { console.warn("v49 bandeau", err); }
+    }
+    function alerter(c, type) {
+      try {
+        if (c.centrale_partenaire_id) exclus(c.id).add(c.centrale_partenaire_id);
+        alertes.set(c.id, { c: c, type: type }); bandeau(); sonner();
+        if (!boucle) boucle = setInterval(function () { if (alertes.size) sonner(); else { clearInterval(boucle); boucle = null; } }, 3000);
+      } catch (_) {}
+    }
+    async function proposerSuivante(cid, btnEl) {
+      var msgEl = btnEl && btnEl.closest("div").parentNode.querySelector(".c49-a-msg");
+      var dire = function (t) { if (msgEl) msgEl.textContent = t; };
+      try {
+        if (btnEl) btnEl.disabled = true;
+        dire("⏳ Calcul de la société suivante…");
+        if (!st.villes.length && !st.bases.length) await chargerDonneesSeules();
+        var r0 = await sb().from("courses").select("*").eq("id", cid).maybeSingle();
+        var c = r0.data; if (!c) { dire("Course introuvable."); return; }
+        if (c.chauffeur_id) { dire("Course déjà attribuée."); alertes.delete(cid); bandeau(); return; }
+        if (c.centrale_partenaire_id) exclus(cid).add(c.centrale_partenaire_id);
+        var k = await classer(c);
+        var suiv = k.liste.find(function (r) { return !r.sansBase && !(r.soc.id && exclus(cid).has(r.soc.id)); });
+        if (!suiv) { dire("Aucune autre société disponible : garde-la pour tes chauffeurs."); return; }
+        if (!suiv.soc.id) {
+          alertes.delete(cid); bandeau();
+          toast49("➡️ La suivante est Taxi Wal (" + f1(suiv.kmApproche) + " km d'approche) : attribue-la à un de tes chauffeurs.");
+          var b = document.querySelector('nav button[data-onglet="courses"]'); if (b) b.click();
+          return;
+        }
+        alertes.delete(cid); bandeau();
+        await envoyer(c, suiv, true);
+      } catch (err) { dire("⚠️ " + ((err && err.message) || err)); }
+      finally { if (btnEl) btnEl.disabled = false; }
+    }
+    async function chargerDonneesSeules() {
+      try {
+        var c = sb();
+        var R = await Promise.all([c.from("centrale_villes").select("*"), c.from("centrale_bases").select("*"), c.from("centrale_zones_prioritaires").select("*"),
+          c.from("profils").select("id, nom, societe, actif, statut_partenaire, taux_commission").eq("role", "partenaire")]);
+        try { var RV = await c.from("vehicules_partenaires").select("id, partenaire_id, plaque, marque, modele, places, statut, motif, categorie_centrale, taxi_certifie_at, actif_centrale"); if (!RV.error) st.vehicules = RV.data || []; } catch (_) {}   // v141 (53)
+        await chargerEtats54();
+        if (!R[0].error) st.villes = R[0].data || []; if (!R[1].error) st.bases = R[1].data || []; if (!R[2].error) st.zones = R[2].data || []; if (!R[3].error) st.partenaires = R[3].data || [];
+      } catch (_) {}
+    }
+    // Surveillance des réponses (toutes les 10 s, même si l'onglet Centrale n'est pas ouvert)
+    var enSurveillance = false;
+    async function surveiller() {
+      if (enSurveillance) return;   // v141 relecture : pas d'appels qui se chevauchent si le réseau est lent
+      enSurveillance = true;
+      try {
+        if (st.sql === null) await verifierSQL();
+        if (!st.sql || document.hidden) return;
+        var r = await sb().from("courses").select("id, adresse_depart, adresse_arrivee, chauffeur_id, statut_centrale, centrale_partenaire_id, centrale_expire_a, centrale_reponse_at, centrale_motif_refus, centrale_client_absent_at")
+          .in("statut_centrale", ["proposee", "refusee", "acceptee"]).gte("centrale_proposee_a", new Date(Date.now() - 12 * 3600e3).toISOString());
+        if (r.error || !Array.isArray(r.data)) return;
+        if (r.data.length && !st.partenaires.length) await chargerDonneesSeules();
+        var changement = false;
+        for (var i = 0; i < r.data.length; i++) {
+          var c = r.data[i];
+          if (c.centrale_client_absent_at && Date.parse(c.centrale_client_absent_at) > T0 && !vus.has("abs" + c.id)) {
+            vus.add("abs" + c.id); sonner();
+            toast49("🚫 CLIENT ABSENT déclaré par " + nomSociete(c.centrale_partenaire_id) + " : " + (c.adresse_depart || "?"), true);
+            changement = true;
+          }
+          if (c.statut_centrale === "proposee" && !c.chauffeur_id && c.centrale_expire_a && Date.parse(c.centrale_expire_a) < Date.now() - 2000) {
+            var x = await sb().rpc("admin_centrale_retirer", { p_course: c.id, p_statut: "expiree" });
+            if (!x.error) { alerter(c, "expiree"); changement = true; }
+          } else if (c.statut_centrale === "refusee" && c.centrale_reponse_at && Date.parse(c.centrale_reponse_at) > T0 && !vus.has(c.id + c.centrale_reponse_at)) {
+            vus.add(c.id + c.centrale_reponse_at); alerter(c, "refusee"); changement = true;
+          } else if (c.statut_centrale === "acceptee" && c.centrale_reponse_at && Date.parse(c.centrale_reponse_at) > T0 && !vus.has(c.id + c.centrale_reponse_at)) {
+            vus.add(c.id + c.centrale_reponse_at); alertes.delete(c.id); bandeau();
+            toast49("✅ " + nomSociete(c.centrale_partenaire_id) + " a ACCEPTÉ : " + (c.adresse_depart || "?") + " → " + (c.adresse_arrivee || "?"));
+            changement = true;
+          }
+        }
+        if (changement && sec.classList.contains("visible") && !document.querySelector(".modale-confirmer-fa")) chargerTout();
+      } catch (err) { console.warn("v49 surveiller", err); }
+      finally { enSurveillance = false; }
+    }
+    setTimeout(function () { surveiller(); setInterval(surveiller, 10000); }, 4000);
+  } catch (err) { console.warn("v49 Centrale désactivée (erreur)", err); }
 })();
 </script>
 </body>
