@@ -2312,6 +2312,11 @@ nav button.actif{ background:var(--tw-vert-fonce); border-color:var(--tw-vert-fo
 </div><!-- fin #app-admin -->
 
 <script src="https://unpkg.com/@supabase/supabase-js@2.45.4/dist/umd/supabase.js" crossorigin="anonymous"></script>
+<script>
+// v142 (57) : bibliothèque Supabase introuvable (CDN bloqué / lent) → 2e source, puis copie locale du site (même version exacte 2.45.4)
+if (!window.supabase) document.write('<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js" crossorigin="anonymous"><\/script>');
+</script>
+<script>if (!window.supabase) document.write('<script src="supabase-2.45.4.js"><\/script>');</script>
 <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin="anonymous"></script>
 <script>
 /* ===== Lecture d'un message (WhatsApp, dictée, annonce de plateforme) → champs d'une course =====
@@ -2773,6 +2778,156 @@ nav button.actif{ background:var(--tw-vert-fonce); border-color:var(--tw-vert-fo
 })();
 </script>
 <script>
+/* v142 (57) — Démarrage fiable sur réseau faible. Bloc isolé (IIFE + try/catch), aucune fonction existante réécrite.
+   - lectures (GET/HEAD) vers Supabase : délai max 8 s, puis nouvel essai automatique (15 s, 25 s) + bandeau
+     « Connexion lente, nouvel essai… » avec bouton « Réessayer » (seulement si la page l'active : pas dans les pages TWHL
+     qui ont déjà leur propre délai + copie hors ligne) ; les écritures ne sont jamais coupées ni renvoyées deux fois.
+   - réponse 401 (jeton expiré, ex. retour de veille) : jeton renouvelé une seule fois (partagé) puis la même requête est refaite
+     une fois ; si le serveur dit que la session n'est plus valable → déconnexion locale propre et retour à l'écran de connexion
+     (une seule fois par minute : pas de boucle de rechargement).
+   - retour au premier plan : jeton renouvelé d'avance s'il expire dans moins de 2 min.
+   - message du service worker « nouvelle version prête » → petit bandeau « Nouvelle version — toucher pour recharger ». */
+(function () {
+  "use strict";
+  var CLE_SESSION = "sb-dgtsgylgqucyzujvfkgo-auth-token";
+  var client = null, refreshEnCours = null, delaiActif = false, lentes = 0, etatB = null;
+  function estDonnees(u) { return /\/(rest|functions|storage)\/v1\//.test(u); }
+  function erreurReseau(e) {
+    if (!e) return false;
+    if (e.name === "AuthRetryableFetchError" || e.name === "AbortError" || e.status === 0) return true;
+    return /Failed to fetch|NetworkError|Load failed|network|abort|timeout/i.test(String(e.message || e));
+  }
+  function sessionLocale() { try { var s = JSON.parse(localStorage.getItem(CLE_SESSION) || "null"); if (s && s.currentSession) s = s.currentSession; return s && s.access_token ? s : null; } catch (e) { return null; } }
+
+  // ---- bandeau (haut de l'écran) ----
+  function bandeau(mode) {
+    try {
+      etatB = mode;
+      if (!document.body) { if (mode) setTimeout(function () { bandeau(etatB); }, 300); return; }
+      var b = document.getElementById("tw57-bandeau");
+      if (!mode) { if (b) b.style.display = "none"; return; }
+      if (!b) {
+        b = document.createElement("div"); b.id = "tw57-bandeau";
+        b.style.cssText = "position:fixed;left:8px;right:8px;top:calc(env(safe-area-inset-top,0px) + 8px);z-index:2147483600;border-radius:12px;padding:10px 12px;font:700 15px/1.35 -apple-system,Arial,sans-serif;color:#fff;box-shadow:0 4px 18px rgba(0,0,0,.3);display:flex;align-items:center;gap:10px;";
+        document.body.appendChild(b);
+      }
+      var txt = mode === "maj" ? "🔄 Nouvelle version — toucher pour recharger"
+        : mode === "echec" ? "📶 Le serveur ne répond pas. Vérifie le réseau." : "📶 Connexion lente, nouvel essai…";
+      b.style.background = mode === "maj" ? "#178a46" : mode === "echec" ? "#b3141b" : "#333";
+      b.innerHTML = '<span style="flex:1"></span>' + (mode === "maj" ? "" : '<button type="button" style="border:none;border-radius:10px;padding:9px 14px;background:#fff;color:#111;font-weight:800;font-size:15px">🔁 Réessayer</button>');
+      b.firstChild.textContent = txt;
+      b.onclick = function () { location.reload(); }; // toujours un toucher de l'utilisateur : jamais de rechargement automatique
+      b.style.display = "flex";
+    } catch (e) {}
+  }
+  function lent(d) { lentes = Math.max(0, lentes + d); if (etatB === "maj") return; if (lentes > 0) bandeau("lent"); else if (etatB === "lent") bandeau(null); }
+
+  // ---- jeton ----
+  function sessionMorte() {
+    try {
+      var k = "tw57_deco", v = Number(sessionStorage.getItem(k) || 0);
+      if (v && Date.now() - v < 60000) return;
+      sessionStorage.setItem(k, String(Date.now()));
+      Promise.resolve(client.auth.signOut({ scope: "local" })).catch(function () {}).then(function () { try { localStorage.removeItem(CLE_SESSION); } catch (e) {} location.reload(); });
+    } catch (e) {}
+  }
+  function rafraichir() {
+    if (!client) return Promise.resolve(null);
+    if (!refreshEnCours) {
+      refreshEnCours = Promise.resolve().then(function () { return client.auth.refreshSession(); }).then(function (r) {
+        var s = r && r.data && r.data.session;
+        if (s && s.access_token) return s.access_token;
+        var e = r && r.error;
+        // session vraiment finie (jeton de renouvellement refusé par le serveur) → écran de connexion
+        if (e && !erreurReseau(e) && sessionLocale() && /refresh.?token|invalid.?grant|not.?found|session.*(expired|not exist)/i.test(String(e.message || ""))) sessionMorte();
+        return null;
+      }, function () { return null; });
+      refreshEnCours.then(function () { setTimeout(function () { refreshEnCours = null; }, 3000); });
+    }
+    return refreshEnCours;
+  }
+
+  // ---- fetch ----
+  function tentative(base, input, init, ms) {
+    var c = new AbortController(), coupe = false;
+    var t = setTimeout(function () { coupe = true; try { c.abort(); } catch (e) {} }, ms);
+    if (init.signal) { if (init.signal.aborted) c.abort(); else init.signal.addEventListener("abort", function () { try { c.abort(); } catch (e) {} }); }
+    return base(input, Object.assign({}, init, { signal: c.signal })).then(function (r) { clearTimeout(t); return r; },
+      function (e) { clearTimeout(t); if (coupe) throw { tw57lent: true, err: e }; throw e; });
+  }
+  function avecEssais(base, input, init) {
+    var delais = [8000, 15000, 25000], i = 0, signale = false;
+    function fin() { if (signale) { signale = false; lent(-1); } }
+    function go() {
+      return tentative(base, input, init, delais[i]).then(function (r) { fin(); if (etatB === "echec") bandeau(null); return r; }, function (e) {
+        if (e && e.tw57lent) {
+          if (++i < delais.length && !(init.signal && init.signal.aborted)) { if (!signale) { signale = true; lent(1); } return go(); }
+          fin(); bandeau("echec"); throw e.err;
+        }
+        fin(); throw e;
+      });
+    }
+    return go();
+  }
+  function envelopper(base) {
+    base = base || function (a, b) { return fetch(a, b); };
+    return function (input, init) {
+      init = init || {};
+      var url = typeof input === "string" ? input : (input && input.url) || String(input);
+      var m = String(init.method || (input && input.method) || "GET").toUpperCase();
+      var p;
+      try {
+        if (delaiActif && (m === "GET" || m === "HEAD") && url.indexOf("/rest/v1/") >= 0) p = avecEssais(base, input, init);   // lectures de données seulement (pas les photos / fichiers, plus longs)
+        else if (delaiActif && /\/auth\/v1\/(token|user)/.test(url)) p = tentative(base, input, init, 15000).catch(function (e) { throw (e && e.tw57lent) ? e.err : e; });
+        else p = base(input, init);
+      } catch (e) { return base(input, init); }
+      return p.then(function (rep) {
+        if (!rep || rep.status !== 401 || !estDonnees(url) || init.tw57bis || typeof input !== "string") return rep;
+        if (init.body && typeof ReadableStream !== "undefined" && init.body instanceof ReadableStream) return rep;
+        return rafraichir().then(function (jeton) {
+          if (!jeton) return rep;
+          var h = new Headers(init.headers || {}); h.set("Authorization", "Bearer " + jeton);
+          var i2 = Object.assign({}, init, { headers: h, tw57bis: true });
+          return (delaiActif && (m === "GET" || m === "HEAD") && url.indexOf("/rest/v1/") >= 0) ? avecEssais(base, input, i2) : base(input, i2);
+        }).catch(function () { return rep; });
+      });
+    };
+  }
+
+  function installer(c, opts) {
+    try {
+      client = c;
+      // au retour de veille : jeton renouvelé d'avance s'il expire bientôt (les rechargements partent souvent avant supabase-js)
+      document.addEventListener("visibilitychange", function () {
+        try {
+          if (document.hidden || navigator.onLine === false) return;
+          var s = sessionLocale(); if (!s || !s.expires_at) return;
+          if (s.expires_at * 1000 - Date.now() < 120000) rafraichir();
+        } catch (e) {}
+      });
+      // démarrage : si la session met plus de 8 s à revenir, on le dit au lieu de laisser un écran vide
+      if (opts && opts.surveillerDemarrage) {
+        var fini = false, sig = false;
+        var fin = function () { fini = true; if (sig) { sig = false; lent(-1); } };
+        setTimeout(function () { if (!fini) { sig = true; lent(1); setTimeout(function () { if (!fini) { fin(); bandeau("echec"); } }, 25000); } }, 8000);
+        Promise.resolve().then(function () { return c.auth.getSession(); }).then(fin, fin);
+      }
+    } catch (e) {}
+  }
+
+  try {
+    if (navigator.serviceWorker) navigator.serviceWorker.addEventListener("message", function (ev) {
+      if (ev.data && ev.data.type === "tw-nouvelle-version") bandeau("maj");
+    });
+  } catch (e) {}
+
+  window.TW57 = {
+    fetch: function (base, opts) { delaiActif = !!(opts && opts.delai); return envelopper(base); },
+    installer: installer, rafraichir: rafraichir
+  };
+})();
+</script>
+<script>
 const SUPABASE_URL = "https://dgtsgylgqucyzujvfkgo.supabase.co";
 const SUPABASE_KEY = "sb_publishable_-UQH_c6pHVqDVqU1SySBUw_5LYDbfYp";
 if (!window.supabase) {
@@ -2796,8 +2951,11 @@ try {
       autoRefreshToken: true,
       detectSessionInUrl: false,
       storage: stockageSecurise
-    }
+    },
+    // v142 (57) : délai max + nouvel essai sur les lectures, jeton expiré (401) renouvelé puis requête refaite une fois
+    global: { fetch: window.TW57 ? window.TW57.fetch(null, { delai: true }) : undefined }
   });
+  if (window.TW57) window.TW57.installer(supabase, { surveillerDemarrage: true });
 } catch (e) {
   document.body.insertAdjacentHTML("afterbegin",
     '<div style="background:#c81e2c;color:#fff;padding:14px;text-align:center;font-weight:600;">' +
@@ -3284,6 +3442,14 @@ async function verifierEtDemarrerAdmin(essai = 0) {
   if (error) {
     // Réseau lent : 2 nouveaux essais SANS recharger la page (on ne gêne pas la saisie du code)
     if (essai < 2) { erreur.textContent = "Connexion lente… nouvel essai."; setTimeout(() => verifierEtDemarrerAdmin(essai + 1), 3000); return; }
+    // v142 (57) : panne de réseau (≠ session refusée) → on NE déconnecte PAS : nouvel essai automatique + bouton Réessayer
+    const reseau57 = error.status === 0 || /Failed to fetch|NetworkError|Load failed|network|abort|timeout/i.test(String(error.message || error.details || ""));
+    if (reseau57) {
+      erreur.innerHTML = "📶 Connexion lente, nouvel essai… <button type=\"button\" id=\"btn-reessayer-57\" style=\"width:auto;margin:6px 0 0;padding:8px 14px;border-radius:10px\">🔁 Réessayer</button>";
+      const br = document.getElementById("btn-reessayer-57"); if (br) br.addEventListener("click", () => verifierEtDemarrerAdmin(0));
+      setTimeout(() => { if (document.getElementById("btn-reessayer-57")) verifierEtDemarrerAdmin(2); }, 15000);
+      return;
+    }
     // Session périmée sur ce téléphone : on l'efface et on affiche la connexion normale
     try { await supabase.auth.signOut({ scope: "local" }); } catch (e) {}
     erreur.textContent = "Reconnecte-toi avec ton email (un seul code).";
@@ -3435,11 +3601,13 @@ function afficherPastilleNouveautes() {
     p.id = "pastille-nouveautes";
     p.textContent = "🔄 Nouvelles données — toucher pour actualiser";
     p.style.cssText = "position:fixed; left:50%; transform:translateX(-50%); bottom:calc(env(safe-area-inset-bottom,0px) + 14px); z-index:4500; width:auto; max-width:92vw; padding:9px 16px; border:none; border-radius:20px; background:#1d4f86; color:#fff; font-weight:700; font-size:.85rem; box-shadow:0 4px 14px rgba(0,0,0,.3);";
-    p.addEventListener("click", (e) => {
+    p.addEventListener("click", async (e) => {
       e.stopPropagation();
       const raison = adminOccupe(true);
+      // v142 (59) : fenêtre dans la page au lieu du confirm() natif (iPhone en mode app)
+      const txt59 = "Une modification est ouverte et pas encore enregistrée.\n\nActualiser quand même ? (la modification en cours sera perdue)";
       if ((raison === "formulaire" || raison === "modifie" || raison === "fenetre") &&
-          !confirm("Une modification est ouverte et pas encore enregistrée.\n\nActualiser quand même ? (la modification en cours sera perdue)")) return;
+          !(typeof confirmerDansPageFA === "function" ? await confirmerDansPageFA(txt59, "Actualiser", "Annuler") : confirm(txt59))) return;
       executerRafraichissementsEnAttente();
     });
     document.body.appendChild(p);
@@ -3614,7 +3782,7 @@ document.addEventListener("click", () => {
 });
 document.getElementById("btn-email-admin").addEventListener("click", async () => {
   const { data: actif } = await supabase.rpc("email_envoi_actif");
-  const cle = prompt("E-mails Taxi Wal en français (code de connexion des clients + e-mails aux chauffeurs) via Brevo.\n\nÉtat actuel : " +
+  const cle = await demanderTexteDansPage59("E-mails Taxi Wal en français (code de connexion des clients + e-mails aux chauffeurs) via Brevo.\n\nÉtat actuel : " +
     (actif ? "✅ ACTIF" : "❌ PAS ACTIVÉ (les clients reçoivent l'e-mail anglais de secours)") +
     "\n\nColle ta NOUVELLE clé API Brevo (commence par xkeysib-) pour la remplacer.\nLaisse vide ou touche Annuler : la clé actuelle est GARDÉE, rien ne change.");
   if (cle === null) return;
@@ -3625,6 +3793,29 @@ document.getElementById("btn-email-admin").addEventListener("click", async () =>
   if (error) { alert("Erreur : " + error.message + "\nLa clé actuelle est gardée."); return; }
   alert("✅ Clé enregistrée. Les clients reçoivent maintenant « Ton code Taxi Wal » en français.");
 });
+// v142 (59) : saisie dans la page (remplace prompt() natif, qui peut fermer l'app sur iPhone). Renvoie le texte, ou null si Annuler.
+function demanderTexteDansPage59(message) {
+  return new Promise(resolve => {
+    try {
+      const fond = document.createElement("div");
+      fond.className = "modale-confirmer-fa";
+      fond.style.cssText = "position:fixed; inset:0; z-index:100001; background:rgba(0,0,0,.5); display:flex; align-items:center; justify-content:center; padding:16px;";
+      fond.innerHTML = '<div style="background:#fff; color:#111; border-radius:14px; padding:18px; width:100%; max-width:440px; max-height:85vh; overflow:auto; font-size:.95rem;">'
+        + '<div class="p59-texte" style="white-space:pre-wrap; word-break:break-word;"></div>'
+        + '<input class="p59-champ" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" style="width:100%; margin-top:12px; min-height:46px; box-sizing:border-box;">'
+        + '<div style="display:flex; gap:8px; margin-top:16px;"><button type="button" class="p59-non" style="flex:1; padding:12px; border-radius:10px; border:none; background:#e3e3e0; color:#111; font-weight:700;">Annuler</button>'
+        + '<button type="button" class="p59-oui" style="flex:2; padding:12px; border-radius:10px; border:none; background:var(--vert,#178a46); color:#fff; font-weight:800;">OK</button></div></div>';
+      fond.querySelector(".p59-texte").textContent = message;
+      let fini = false;
+      const fermer = v => { if (fini) return; fini = true; fond.remove(); resolve(v); };
+      fond.querySelector(".p59-oui").addEventListener("click", e => { e.stopPropagation(); fermer(fond.querySelector(".p59-champ").value); });
+      fond.querySelector(".p59-non").addEventListener("click", e => { e.stopPropagation(); fermer(null); });
+      fond.addEventListener("click", e => { e.stopPropagation(); if (e.target === fond) fermer(null); });
+      document.body.appendChild(fond);
+      setTimeout(() => { try { fond.querySelector(".p59-champ").focus(); } catch (_) {} }, 50);
+    } catch (e) { resolve(null); }
+  });
+}
 async function lireErreurFonction(err) {
   try { const j = await err.context.json(); if (j && j.erreur) return j.erreur; } catch (e) {}
   return (err && err.message) || "erreur inconnue";
@@ -19295,9 +19486,16 @@ header{padding-top:calc(env(safe-area-inset-top,0px) + 12px)!important;padding-b
   var hm=function(t){ return t?new Date(t).toLocaleTimeString("fr-BE",{hour:"2-digit",minute:"2-digit"}):"—"; };
   var n1=function(v){ return v==null?"—":String(Math.round(Number(v)*10)/10).replace(".",","); };
   async function lire(){
-    var r=await supabase.from("passages_gare").select("id, chauffeur_id, vehicule_id, gare, arrivee_at, depart_at, duree_min, index_estime, km_retour_estime, km_reel, depuis_lieu, profils:chauffeur_id(nom), vehicules:vehicule_id(nom, plaque)")
+    // v142 (59) : plus de jointure vehicules:vehicule_id (pas de clé étrangère en base → erreur 400) ; véhicules lus à part
+    var r=await supabase.from("passages_gare").select("id, chauffeur_id, vehicule_id, gare, arrivee_at, depart_at, duree_min, index_estime, km_retour_estime, km_reel, depuis_lieu, profils:chauffeur_id(nom)")
       .gte("arrivee_at", new Date(Date.now()-24*3600e3).toISOString()).order("arrivee_at",{ascending:false});
-    return r.error?null:(r.data||[]);
+    if(r.error) return null;
+    var l=r.data||[];
+    try{
+      var ids=Array.from(new Set(l.map(function(p){return p.vehicule_id;}).filter(Boolean)));
+      if(ids.length){ var rv=await supabase.from("vehicules").select("id, nom, plaque").in("id", ids); var pv={}; (rv.data||[]).forEach(function(v){ pv[v.id]=v; }); l.forEach(function(p){ p.vehicules=p.vehicule_id&&pv[p.vehicule_id]?{nom:pv[p.vehicule_id].nom,plaque:pv[p.vehicule_id].plaque}:null; }); }
+    }catch(e){}
+    return l;
   }
   async function charger(){
     var box=document.getElementById("pg-liste"); var l=await lire();
@@ -19498,24 +19696,25 @@ window.twImprimerTrajetsPrives=async function(opts){
   var items=[
     it("courses","Courses du jour","🚕","c","#111"),
     {id:"nouvelle-course",label:"Nouvelle course",icon:"➕",groupe:G.c,couleur:"#178a46",action:function(){ var b=ong("courses"); if(b) b.click(); setTimeout(function(){ var n=document.getElementById("btn-nouvelle-course"); if(n) n.click(); },60); }},
-    it("demandes-clients","Demandes clients","📲","c","#c81e2c",{petit:true}),
+    it("demandes-clients","Demandes clients","📲","c","#c81e2c"),
     it("agenda","Agenda","📅","c","#1d4f86",{petit:true}),
     it("par-chauffeur","Courses par chauffeur","👤","h","#334155"),
     it("evenements","Événements","🎉","c","#7c3aed",{petit:true}),
     it("carte","Carte chauffeurs","🗺️","k","#0f766e"),
     it("feuilles","Feuilles de route","📒","f","#9a3412"),
-    it("controle-uber","Contrôle Uber / Bolt","📸","f","#2b2f36",{petit:true}),
+    it("controle-uber","Contrôle Uber / Bolt","📸","f","#2b2f36"),
     it("controle-chauffeurs","Contrôle chauffeurs","🕵️","f","#7f1d1d",{petit:true}),
     it("caisse","Caisse","💶","f","#15803d",{petit:true}),
     it("carburant","Carburant","⛽","f","#d97706",{petit:true}),
     it("horaires","Horaires","🗓️","h","#2563eb",{petit:true}),
-    it("vehicules-jour","Véhicules du jour","🚗","h","#0369a1",{petit:true}),
+    it("vehicules-jour","Véhicules du jour","🚗","h","#0369a1"),
     it("vehicules","Véhicules","🚙","h","#475569",{petit:true}),
     it("photos-vehicules","Photos véhicules","📷","h","#6d28d9",{petit:true}),
     it("partenaires","Partenaires","🤝","h","#a16207",{petit:true}),
-    it("carnet","Clients (carnet)","📇","l","#be185d",{petit:true}),
+    it("carnet","Clients (carnet)","📇","l","#be185d"),
     it("clients","Comptes clients app","👥","l","#9d174d",{petit:true}),
-    it("paiements","Paiements","💳","l","#1e40af",{petit:true}),
+    it("paiements","Paiements","💳","l","#1e40af"),
+    {id:"anomalies",label:"Anomalies",icon:"⚠️",groupe:G.f,couleur:"#b45309",action:function(){ try{ if(window.tw61Ouvrir) window.tw61Ouvrir(); }catch(e){ console.warn(e); } }}, // v142 (61)
     it("factures","Factures","🧾","l","#57534e",{petit:true}),
     it("sorties","Sorties de groupe","🚐","s","#0e7490",{petit:true}),
     it("guide","Guide","🍽️","s","#15803d",{petit:true}),
@@ -19527,11 +19726,27 @@ window.twImprimerTrajetsPrives=async function(opts){
   ].filter(Boolean);
   items.forEach(function(x){ if(x.el && x.el.querySelector(".badge-demandes")) x.badge=null; });
   var acc=TWAccueil.installer({ app:"admin", grille:nav, menu:document.getElementById("menu-admin-deroulant"), items:items,
-    version:3,
-    defaut:["courses","par-chauffeur","nouvelle-course","carte","feuilles","messages","demandes-clients","carnet",
-      "controle-uber","sorties","paiements","vehicules-jour","photos-vehicules","guide","factures","horaires","emails"],
+    version:4, // v142 (58) : nouvelle disposition appliquée une fois (mêmes tuiles + Anomalies), toujours personnalisable dans ☰
+    defaut:["demandes-clients","nouvelle-course","courses","carnet","feuilles","par-chauffeur",
+      "carte","messages","paiements","vehicules-jour","controle-uber","anomalies",
+      "sorties","photos-vehicules","guide","factures","horaires","emails"],
     uid:function(){ return supabase.auth.getSession().then(function(r){ return r&&r.data&&r.data.session&&r.data.session.user&&r.data.session.user.id; }); } });
   window.twAccueilAdmin=acc;
+  // v142 (58) : tailles — grands (2 par ligne), moyens (3 par ligne), petits (4 par ligne) ; ordre et actions inchangés
+  try{
+    var G58=["demandes-clients","nouvelle-course","courses","carnet","feuilles","par-chauffeur"], M58=["carte","messages","paiements","vehicules-jour","controle-uber","anomalies"];
+    items.forEach(function(x){ if(!x.tuile) return; x.tuile.classList.remove("twa-petite"); x.tuile.classList.add(G58.indexOf(x.id)>=0?"tw58-g":M58.indexOf(x.id)>=0?"tw58-m":"tw58-p"); });
+    var st58=document.createElement("style"); st58.id="tw58-accueil";
+    st58.textContent="header nav{grid-template-columns:repeat(12,minmax(0,1fr))!important}"
+      +"header nav > button{grid-column:span 3}"
+      +"header nav > button.twa-tuile.tw58-g{grid-column:span 6!important;min-height:88px!important;font-size:1.02rem!important;padding:10px 6px!important}"
+      +"header nav > button.twa-tuile.tw58-g .twa-i{font-size:1.9rem!important}"
+      +"header nav > button.twa-tuile.tw58-m,header nav > button[data-onglet=centrale]{grid-column:span 4!important;min-height:66px!important;font-size:.84rem!important;padding:8px 4px!important}"
+      +"header nav > button[data-onglet=centrale]{order:8!important}"
+      +"header nav > button.twa-tuile.tw58-p{grid-column:span 3!important;min-height:52px!important;font-size:.68rem!important;padding:5px 3px!important;border-radius:12px!important;gap:2px}"
+      +"header nav > button.twa-tuile.tw58-p .twa-i{font-size:1.1rem!important}";
+    document.head.appendChild(st58);
+  }catch(e){ console.warn("[accueil v58]",e); }
   try{ supabase.auth.onAuthStateChange(function(ev,s){ if(s&&s.user) acc.utilisateur(s.user.id); }); }catch(e){}
   var bm=document.getElementById("btn-menu-admin");
   if(bm) bm.addEventListener("click",function(e){ e.stopImmediatePropagation(); e.preventDefault(); acc.ouvrir(); },true);
@@ -20426,8 +20641,14 @@ body.mode-section-admin #tw90-dispo{display:none!important}
       setTimeout(() => { sonDebloque = c.state === "running"; majBoutonActiver(); }, 200);
     } catch (e) { console.warn("v46 son", e); }
   }
-  ["touchstart", "pointerdown", "click", "keydown"].forEach(t => document.addEventListener(t, () => { if (!sonDebloque) debloquerSon(); }, { capture: true, passive: true }));
-  function sonner() {
+  ["touchstart", "pointerdown", "click", "keydown"].forEach(t => document.addEventListener(t, () => { if (!sonDebloque || (ctxA && ctxA.state !== "running")) debloquerSon(); }, { capture: true, passive: true }));
+  // v142 (58) : sonnerie coupée SUR CET APPAREIL seulement (réglage du téléphone, jamais envoyé au serveur) ; les autres appareils admin sonnent normalement
+  const CLE58 = "tw58_sonnerie_coupee_jusqua";
+  function coupeeJusqua() { try { const v = Number(localStorage.getItem(CLE58) || 0); if (v && Date.now() >= v) { localStorage.removeItem(CLE58); return 0; } return v || 0; } catch (_) { return 0; } }
+  function sonnerieCoupee() { return coupeeJusqua() > 0; }
+  function couperSonnerie(jusqua) { try { if (jusqua) localStorage.setItem(CLE58, String(jusqua)); else localStorage.removeItem(CLE58); } catch (_) {} try { if (jusqua && navigator.vibrate) navigator.vibrate(0); } catch (_) {} majBoutonActiver(); }
+  function sonner(force) {
+    if (!force && sonnerieCoupee()) return;   // v142 (58) : ni son ni vibration sur cet appareil (le bandeau reste)
     try {
       const c = contexte(); if (!c) return;
       if (c.state === "suspended") c.resume().catch(() => {});
@@ -20443,6 +20664,7 @@ body.mode-section-admin #tw90-dispo{display:none!important}
   function notifSysteme(c) {
     try {
       if (!("Notification" in window) || Notification.permission !== "granted") return;
+      if (sonnerieCoupee()) return;   // v142 (58) : pas de notification sur cet appareil quand la sonnerie y est coupée
       const titre = "🚨 NOUVELLE DEMANDE CLIENT — réponds vite !";
       const corps = `${c.client_nom || "Client"} · ${c.adresse_depart || "?"} → ${c.adresse_arrivee || "?"}`;
       const opts = { body: corps, tag: "v46-demande-" + c.id, requireInteraction: true, renotify: true };
@@ -20509,27 +20731,72 @@ body.mode-section-admin #tw90-dispo{display:none!important}
   }
 
   // ---------- Bouton « 🔔 Activer la sonnerie » ----------
+  // v142 (58) : avant, bouton fixe en bas à gauche, retiré dès le premier toucher n'importe où (le toucher débloque le son)
+  // → jamais vu. Maintenant : bloc en haut de l'accueil, sous le titre : GRAND bouton tant que le son n'est pas débloqué
+  // ou la notification pas demandée, puis petite pastille « 🔔 Sonnerie active » (toucher = tester) + bouton « 😴 Couper ».
+  const estIOS58 = /iPhone|iPad|iPod/i.test(navigator.userAgent || "") || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+  let choix58 = false;
+  function hm58(t) { try { return new Date(t).toLocaleTimeString("fr-BE", { hour: "2-digit", minute: "2-digit" }); } catch (_) { return ""; } }
+  function prochaine58(h) { const d = new Date(); d.setHours(h, 0, 0, 0); if (d.getTime() <= Date.now()) d.setDate(d.getDate() + 1); return d.getTime(); }
   function majBoutonActiver() {
     try {
-      const notifOk = !("Notification" in window) || Notification.permission === "granted" || Notification.permission === "denied";
-      let b = document.getElementById("fa46-activer");
-      const besoin = !sonDebloque || !notifOk;
-      if (!besoin) { if (b) b.remove(); return; }
-      if (!b) {
-        b = document.createElement("button"); b.id = "fa46-activer"; b.type = "button";
-        b.textContent = "🔔 Activer la sonnerie";
-        b.style.cssText = "position:fixed; left:10px; bottom:calc(env(safe-area-inset-bottom,0px) + 10px); z-index:9000; width:auto; padding:12px 16px; border-radius:24px; border:none; background:#b3141b; color:#fff; font-weight:900; box-shadow:0 6px 18px rgba(0,0,0,.3);";
-        b.addEventListener("click", async ev => {
+      const ancien = document.getElementById("fa46-activer"); if (ancien) ancien.remove();
+      const nav = document.querySelector("header nav"); if (!nav) return;
+      let z = document.getElementById("fa58-sonnerie");
+      if (!z) {
+        z = document.createElement("div"); z.id = "fa58-sonnerie";
+        z.style.cssText = "margin:0 0 10px; display:flex; flex-wrap:wrap; gap:8px; align-items:center;";
+        nav.parentNode.insertBefore(z, nav);
+        const st = document.createElement("style"); st.textContent = "body.mode-section-admin #fa58-sonnerie{display:none!important} #fa58-sonnerie button{width:auto;margin:0;cursor:pointer}";
+        document.head.appendChild(st);
+        z.addEventListener("click", async ev => {
+          const t = ev.target.closest("button[data-s58]"); if (!t) return;
           ev.stopPropagation();
-          debloquerSon(); setTimeout(sonner, 250);
-          try { if ("Notification" in window && Notification.permission === "default") await Notification.requestPermission(); } catch (_) {}
-          toast46("🔔 Sonnerie testée. Laisse l'application ouverte pour l'entendre.");
-          setTimeout(majBoutonActiver, 600);
+          const a = t.dataset.s58;
+          if (a === "activer") {
+            debloquerSon(); setTimeout(() => sonner(true), 250);
+            try { if ("Notification" in window && Notification.permission === "default") await Notification.requestPermission(); } catch (_) {}
+            toast46("🔔 Sonnerie testée. Laisse l'application ouverte pour l'entendre.");
+            setTimeout(majBoutonActiver, 600); return;
+          }
+          if (a === "tester") { debloquerSon(); setTimeout(() => sonner(true), 150); toast46("🔔 Test de la sonnerie"); return; }
+          if (a === "couper") { choix58 = !choix58; majBoutonActiver(); return; }
+          if (a === "reactiver") { choix58 = false; couperSonnerie(0); toast46("🔔 Sonnerie réactivée sur ce téléphone"); return; }
+          let jusqua = 0;
+          if (a === "c7") jusqua = prochaine58(7);
+          else if (a === "c1h") jusqua = Date.now() + 3600e3;
+          else if (a === "ctoujours") jusqua = Date.now() + 3650 * 24 * 3600e3;
+          else if (a === "cheure") { const v = (z.querySelector("#fa58-heure") || {}).value || ""; const m = /^(\d{1,2}):(\d{2})$/.exec(v); if (!m) { toast46("Choisis une heure"); return; } const d = new Date(); d.setHours(+m[1], +m[2], 0, 0); if (d.getTime() <= Date.now()) d.setDate(d.getDate() + 1); jusqua = d.getTime(); }
+          else if (a === "annuler") { choix58 = false; majBoutonActiver(); return; }
+          if (jusqua) { choix58 = false; couperSonnerie(jusqua); toast46("😴 Sonnerie coupée sur ce téléphone. Les autres appareils continuent de sonner."); }
         });
-        document.body.appendChild(b);
       }
+      const notifOk = !("Notification" in window) || Notification.permission === "granted" || Notification.permission === "denied";
+      const sonOk = sonDebloque && !!ctxA && ctxA.state === "running";
+      const coupe = coupeeJusqua();
+      const pill = "padding:9px 14px; border-radius:999px; border:none; font-weight:900; font-size:.95rem; box-shadow:0 2px 8px rgba(0,0,0,.18);";
+      let h = "";
+      if (!sonOk || !notifOk) {
+        h += '<button type="button" data-s58="activer" style="flex:1 1 100%; padding:16px; border-radius:14px; border:none; background:#b3141b; color:#fff; font-weight:900; font-size:1.2rem; box-shadow:0 6px 18px rgba(0,0,0,.3);">🔔 Activer la sonnerie</button>';
+        if (estIOS58) h += '<div style="flex:1 1 100%; font-size:.85rem; font-weight:700; color:inherit; opacity:.9">Pour recevoir les alertes, gardez l\'app admin ouverte ; pour les notifications, l\'app doit être ajoutée à l\'écran d\'accueil.</div>';
+      }
+      if (coupe) {
+        h += '<button type="button" data-s58="reactiver" style="' + pill + ' background:#475569; color:#fff;">😴 Sonnerie coupée sur ce téléphone' + (coupe - Date.now() < 7 * 24 * 3600e3 ? " (jusqu'à " + hm58(coupe) + ")" : "") + ' · toucher pour réactiver</button>';
+      } else {
+        if (sonOk && notifOk) h += '<button type="button" data-s58="tester" style="' + pill + ' background:#178a46; color:#fff;">🔔 Sonnerie active</button>';
+        h += '<button type="button" data-s58="couper" style="' + pill + ' background:#fff; color:#111; border:1.5px solid #cfd4da;">😴 Couper sur ce téléphone</button>';
+        if (choix58) h += '<div style="flex:1 1 100%; display:flex; flex-wrap:wrap; gap:6px; align-items:center; background:#fff; color:#111; border-radius:12px; padding:8px;">'
+          + '<button type="button" data-s58="c7" style="' + pill + ' background:#1d4f86; color:#fff;">Jusqu\'à 7 h</button>'
+          + '<button type="button" data-s58="c1h" style="' + pill + ' background:#1d4f86; color:#fff;">Pendant 1 h</button>'
+          + '<span style="display:flex; gap:4px; align-items:center;"><input id="fa58-heure" type="time" value="07:00" style="width:auto!important; min-height:40px; display:inline-block"><button type="button" data-s58="cheure" style="' + pill + ' background:#1d4f86; color:#fff;">Jusqu\'à cette heure</button></span>'
+          + '<button type="button" data-s58="ctoujours" style="' + pill + ' background:#475569; color:#fff;">Jusqu\'à ce que je la réactive</button>'
+          + '<button type="button" data-s58="annuler" style="' + pill + ' background:#eee; color:#111;">Annuler</button>'
+          + '<div style="flex:1 1 100%; font-size:.8rem; color:#555">Seulement ce téléphone : les autres appareils connectés à l\'admin continuent de sonner. Le bandeau rouge reste affiché si l\'app est ouverte.</div></div>';
+      }
+      if (z._h !== h) { z.innerHTML = h; z._h = h; }
     } catch (e) { console.warn("v46 bouton sonnerie", e); }
   }
+  document.addEventListener("visibilitychange", () => { if (!document.hidden) setTimeout(majBoutonActiver, 400); });
 
   function demarrer() {
     try { abonnerFeuilles(); } catch (e) { console.warn(e); }
@@ -21190,6 +21457,176 @@ body.mode-section-admin #tw90-dispo{display:none!important}
     }
     setTimeout(function () { surveiller(); setInterval(surveiller, 10000); }, 4000);
   } catch (err) { console.warn("v49 Centrale désactivée (erreur)", err); }
+})();
+</script>
+<script>
+/* v142 (61) — ⚠️ ANOMALIES (30 jours), calculées dans le navigateur à partir des données existantes. LECTURE SEULE :
+   aucune écriture, aucun changement de base, rien de bloquant. Bloc isolé (IIFE + try/catch). Ouvert par la tuile « Anomalies ». */
+(function () {
+  "use strict";
+  try {
+    var e61 = function (v) { return String(v == null ? "" : v).replace(/[&<>"']/g, function (c) { return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]; }); };
+    var num = function (v) { if (v === null || v === undefined || String(v).trim() === "") return null; var n = Number(String(v).replace(",", ".").replace(/\s/g, "")); return isFinite(n) ? n : null; };
+    var eur = function (n) { return (Number(n) || 0).toFixed(2).replace(".", ",") + " €"; };
+    var dfr = function (d) { try { var p = String(d).split("-"); return p[2] + "/" + p[1] + "/" + p[0]; } catch (_) { return d; } };
+    // écart entre deux index (compteur court 000-999 qui repasse à 000, comme la feuille du chauffeur)
+    function ecart(a, b) {
+      var x = num(a), y = num(b); if (x === null || y === null) return null;
+      if (x >= 0 && y >= 0 && (x < 1000 || y < 1000)) { var d = (((y % 1000) - (x % 1000)) % 1000 + 1000) % 1000; return d >= 500 ? d - 1000 : d; }
+      return y - x;
+    }
+    function minutes(h) { var m = /^(\d{1,2}):(\d{2})/.exec(String(h || "")); return m ? (+m[1]) * 60 + (+m[2]) : null; }
+    var MODES = ["carte", "cash", "uber", "facture", "qr", "annulee", "bolt", "uber_cash", "bolt_cash", "mixte", "cheque", "cheque_social", "en_ligne", "virement"];
+    var SANS_ARGENT_TYPES = ["uber", "bolt", "prive", "garage", "forfait", "relais", "relais_fin"];
+    var SANS_ARGENT_MODES = ["uber", "bolt", "uber_cash", "bolt_cash", "annulee", "facture"];
+
+    var sec = document.createElement("section"); sec.id = "section-anomalies";
+    sec.innerHTML = '<div style="display:flex;align-items:center;gap:8px;margin-bottom:8px;flex-wrap:wrap"><b style="flex:1;font-size:1.1rem">⚠️ Anomalies <small style="font-weight:600;color:#555">(30 derniers jours · lecture seule)</small></b>'
+      + '<select id="an61-ch" style="width:auto;margin:0"><option value="">Tous les chauffeurs</option></select>'
+      + '<button type="button" id="an61-maj" style="width:auto;margin:0;padding:8px 12px;border-radius:10px">🔄 Actualiser</button></div>'
+      + '<div style="font-size:.82rem;color:#555;margin-bottom:8px">Ce sont des points à vérifier, pas des accusations : un retour de longue course, un garage ou un oubli peuvent les expliquer. Touchez une ligne pour ouvrir la feuille.</div>'
+      + '<div id="an61-liste">Chargement…</div>';
+    var ref = document.getElementById("section-courses"); (ref && ref.parentNode || document.body).appendChild(sec);
+    var donnees = null, filtre = "";
+
+    async function lireTout() {
+      var depuis = new Date(Date.now() - 31 * 864e5).toISOString().slice(0, 10);
+      var rf = await supabase.from("feuilles_route").select("id, chauffeur_id, vehicule_id, date_service, heure_debut, heure_fin, index_km_debut, index_km_fin, taximetre_debut, taximetre_fin, signee, updated_at, created_at, plaque, controle_ticket_debloque")
+        .gte("date_service", depuis).order("date_service", { ascending: true }).limit(2000);
+      if (rf.error) throw rf.error;
+      var F = rf.data || [], ids = F.map(function (f) { return f.id; }), L = [];
+      for (var i = 0; i < ids.length; i += 80) {
+        var rl = await supabase.from("lignes_feuille_route").select("id, feuille_route_id, n_ordre, index_depart, embarquement_index, embarquement_heure, debarquement_index, debarquement_heure, prix_taximetre, sommes_percues, mode_paiement, type_course, motif_forfait, motif_sans_prix, note_chauffeur, created_at")
+          .in("feuille_route_id", ids.slice(i, i + 80)).limit(5000);
+        if (rl.error) throw rl.error; L = L.concat(rl.data || []);
+      }
+      var chIds = Array.from(new Set(F.map(function (f) { return f.chauffeur_id; }).filter(Boolean))), noms = {};
+      if (chIds.length) { var rp = await supabase.from("profils").select("id, nom").in("id", chIds); (rp.data || []).forEach(function (p) { noms[p.id] = p.nom; }); }
+      var vIds = Array.from(new Set(F.map(function (f) { return f.vehicule_id; }).filter(Boolean))), veh = {};
+      if (vIds.length) { var rv = await supabase.from("vehicules").select("id, nom, plaque, sans_taximetre").in("id", vIds); (rv.data || []).forEach(function (v) { veh[v.id] = v; }); }
+      return { F: F, L: L, noms: noms, veh: veh };
+    }
+
+    function calculer(d) {
+      var out = [], parF = {};
+      d.L.forEach(function (l) { (parF[l.feuille_route_id] = parF[l.feuille_route_id] || []).push(l); });
+      var ajout = function (f, grav, texte) { out.push({ f: f, grav: grav, texte: texte }); };
+      d.F.forEach(function (f) {
+        var v = d.veh[f.vehicule_id] || {}, plaque = f.plaque || v.plaque || "";
+        var ls = (parF[f.id] || []).filter(function (l) { return l.type_course !== "relais" && l.type_course !== "relais_fin"; })
+          .sort(function (a, b) { return ((a.n_ordre || 0) - (b.n_ordre || 0)) || String(a.created_at || "").localeCompare(String(b.created_at || "")); });
+        // compteur de la feuille
+        var kd = num(f.index_km_debut), kf = num(f.index_km_fin);
+        if (kd !== null && kf !== null) {
+          if (kf < kd) ajout(f, "❌", "Compteur de fin (" + kf + ") plus petit que le début (" + kd + ")");
+          else if (kf - kd > 800) ajout(f, "❌", "Compteur : " + (kf - kd) + " km dans la journée (plus de 800 km)");
+        } else if (f.signee) ajout(f, "⚠️", "Feuille signée sans compteur km de début ou de fin");
+        if (kd !== null && kf !== null && kf >= kd) {
+          var kmCh = 0; ls.forEach(function (l) { var k = ecart(l.embarquement_index, l.debarquement_index); if (k !== null && k > 0 && k < 1000) kmCh += k; });
+          if (kmCh > (kf - kd) + 5) ajout(f, "❌", "Compteur de la feuille : " + (kf - kd) + " km, mais les courses font " + kmCh + " km en charge");
+        }
+        // courses
+        ls.forEach(function (l, i) {
+          var n = l.n_ordre || (i + 1), prec = i > 0 ? ls[i - 1] : null;
+          if (prec) { var e1 = ecart(prec.debarquement_index, l.index_depart); if (e1 !== null && e1 > 20) ajout(f, "⚠️", "Course n° " + n + " : " + e1 + " km entre la dépose précédente et le départ (non justifiés)"); }
+          var vide = ecart(l.index_depart, l.embarquement_index); if (vide !== null && vide > 50) ajout(f, "⚠️", "Course n° " + n + " : " + vide + " km à vide avant la prise en charge");
+          var kc = ecart(l.embarquement_index, l.debarquement_index), m1 = minutes(l.embarquement_heure), m2 = minutes(l.debarquement_heure);
+          if (kc !== null && kc >= 5 && m1 !== null && m2 !== null) { var dm = m2 - m1; if (dm < 0) dm += 1440; var vit = dm > 0 ? kc / (dm / 60) : Infinity; if (vit > 130) ajout(f, "⚠️", "Course n° " + n + " : " + kc + " km en " + dm + " min (" + (isFinite(vit) ? Math.round(vit) + " km/h" : "0 min") + ")"); }
+          var mp = l.mode_paiement, t = l.type_course, prix = num(l.prix_taximetre), som = num(l.sommes_percues);
+          var sansArgent = SANS_ARGENT_TYPES.indexOf(t) >= 0 || SANS_ARGENT_MODES.indexOf(mp) >= 0;
+          if (mp && MODES.indexOf(mp) < 0) ajout(f, "⚠️", "Course n° " + n + " : mode de paiement inconnu « " + String(mp).slice(0, 60) + " » (ni cash ni carte : caisse à vérifier)");
+          if (!sansArgent && prix !== null && som !== null && som < prix - 0.5 && !l.motif_forfait && !l.motif_sans_prix) ajout(f, "⚠️", "Course n° " + n + " : perçu " + eur(som) + " pour " + eur(prix) + " au taximètre, sans motif");
+          if (!sansArgent && !(prix > 0) && !(som > 0) && !l.motif_sans_prix && !l.motif_forfait) ajout(f, "⚠️", "Course n° " + n + " : ni prix ni somme perçue, sans motif");
+        });
+        // écart ticket (voitures avec taximètre seulement, comme 42/44)
+        var sansTaxi = v.sans_taximetre === true || /^TL/i.test(String(plaque).replace(/[\s-]/g, ""));
+        var td = num(f.taximetre_debut), tf = num(f.taximetre_fin);
+        if (!sansTaxi && f.signee && td !== null && tf !== null) {
+          var rec = Math.round((tf - td) * 100) / 100, somPrix = 0;
+          ls.forEach(function (l) { var p = num(l.prix_taximetre); if (p > 0 && ["uber", "bolt"].indexOf(l.type_course) < 0 && ["uber", "bolt", "uber_cash", "bolt_cash"].indexOf(l.mode_paiement) < 0 && ["prive", "garage"].indexOf(l.type_course) < 0) somPrix += p; });
+          if (rec < 0) ajout(f, "❌", "Ticket : recette globale de fin plus petite que le début (" + eur(rec) + ")");
+          else if (rec < somPrix - 1) ajout(f, "⚠️", "Ticket : le taximètre a compté " + eur(rec) + " mais les prix notés font " + eur(somPrix));
+          else if (somPrix > 0 && rec - somPrix > Math.max(20, somPrix * 0.2)) ajout(f, "⚠️", "Ticket : le taximètre a compté " + eur(rec) + " pour " + eur(somPrix) + " de prix notés (écart à vérifier)");
+        }
+        // feuille signée puis modifiée (pas de date de signature en base : comparée à la fin du service + 1 h)
+        try {
+          if (f.signee && f.updated_at && f.heure_fin) {
+            var fin = new Date(f.date_service + "T" + String(f.heure_fin).slice(0, 5) + ":00");
+            if (f.heure_debut && String(f.heure_fin) < String(f.heure_debut)) fin = new Date(fin.getTime() + 864e5);
+            var maj = new Date(f.updated_at);
+            if (!isNaN(fin) && maj.getTime() > fin.getTime() + 3600e3) ajout(f, "ℹ️", "Feuille signée modifiée après la fin du service (le " + maj.toLocaleString("fr-BE", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" }) + ") — qui / quoi : pas d'historique");
+          }
+        } catch (_) {}
+      });
+      // entre deux feuilles de la même voiture (tous chauffeurs)
+      var parV = {};
+      d.F.forEach(function (f) { if (f.vehicule_id) (parV[f.vehicule_id] = parV[f.vehicule_id] || []).push(f); });
+      Object.keys(parV).forEach(function (k) {
+        var fs = parV[k].slice().sort(function (a, b) { return String(a.date_service).localeCompare(String(b.date_service)) || String(a.heure_debut || "").localeCompare(String(b.heure_debut || "")) || String(a.created_at || "").localeCompare(String(b.created_at || "")); });
+        for (var i = 1; i < fs.length; i++) {
+          var p = fs[i - 1], c = fs[i], a = num(p.index_km_fin), b = num(c.index_km_debut);
+          if (a === null || b === null) continue;
+          if (b - a > 20) ajout(c, "⚠️", "Voiture : " + (b - a) + " km entre la fin de la feuille précédente (" + (d.noms[p.chauffeur_id] || "?") + ", " + dfr(p.date_service) + ", " + a + ") et le début de celle-ci (" + b + ") — non justifiés");
+          else if (b < a) ajout(c, "❌", "Voiture : le compteur de début (" + b + ") est plus petit que la fin de la feuille précédente (" + (d.noms[p.chauffeur_id] || "?") + ", " + dfr(p.date_service) + ", " + a + ")");
+        }
+      });
+      return out;
+    }
+
+    function rendre() {
+      var box = document.getElementById("an61-liste"); if (!box || !donnees) return;
+      var A = donnees.A.filter(function (x) { return !filtre || x.f.chauffeur_id === filtre; });
+      if (!A.length) { box.innerHTML = '<p style="color:#178a46;font-weight:700">✅ Aucune anomalie trouvée sur 30 jours.</p>'; return; }
+      var par = {};
+      A.forEach(function (x) { var k = x.f.chauffeur_id || "?"; (par[k] = par[k] || []).push(x); });
+      var h = "";
+      Object.keys(par).sort(function (a, b) { return String(donnees.noms[a] || "").localeCompare(String(donnees.noms[b] || "")); }).forEach(function (k) {
+        var L = par[k].sort(function (a, b) { return String(b.f.date_service).localeCompare(String(a.f.date_service)); });
+        var rouges = L.filter(function (x) { return x.grav === "❌"; }).length;
+        h += '<div style="margin:10px 0 14px;background:#fff;color:#111;border-radius:12px;padding:10px 12px;box-shadow:0 1px 4px rgba(0,0,0,.08)">'
+          + '<div style="font-weight:900;font-size:1.05rem">' + e61(donnees.noms[k] || "Chauffeur inconnu") + ' <small style="color:#555;font-weight:600">· ' + L.length + ' point(s) à vérifier' + (rouges ? ', dont ' + rouges + ' ❌' : '') + '</small></div>';
+        var jour = null;
+        L.forEach(function (x) {
+          if (x.f.date_service !== jour) { jour = x.f.date_service; var v = donnees.veh[x.f.vehicule_id] || {}; h += '<div style="margin-top:8px;font-weight:800;color:#1d4f86">📅 ' + dfr(jour) + (x.f.plaque || v.plaque ? ' · ' + e61(x.f.plaque || v.plaque) : '') + '</div>'; }
+          h += '<div class="an61-l" data-ch="' + e61(x.f.chauffeur_id) + '" data-f="' + e61(x.f.id) + '" data-d="' + e61(x.f.date_service) + '" style="cursor:pointer;border-left:5px solid ' + (x.grav === "❌" ? "#b91c1c" : x.grav === "⚠️" ? "#d97706" : "#64748b") + ';background:' + (x.grav === "❌" ? "#fde8e8" : x.grav === "⚠️" ? "#fff7e6" : "#f1f5f9") + ';border-radius:8px;padding:7px 10px;margin:4px 0;font-size:.92rem">' + x.grav + ' ' + e61(x.texte) + ' <u style="font-size:.8rem;color:#555">ouvrir la feuille</u></div>';
+        });
+        h += '</div>';
+      });
+      box.innerHTML = h;
+      box.querySelectorAll(".an61-l").forEach(function (el) { el.addEventListener("click", function () { ouvrirFeuille61(el.dataset.ch, el.dataset.f, el.dataset.d); }); });
+    }
+    function ouvrirFeuille61(chId, fid, date) {
+      try {
+        var b = document.querySelector('nav button[data-onglet="feuilles"]'); if (b) b.click();
+        if (typeof ouvrirSectionAdminPleinEcran === "function") ouvrirSectionAdminPleinEcran("feuilles");
+        setTimeout(function () { var d = document.getElementById("fa-date"); if (d) { d.value = date; d.dispatchEvent(new Event("change")); }
+          if (typeof ouvrirFeuilleChauffeurFA === "function") ouvrirFeuilleChauffeurFA(chId, fid, date); }, 150);
+      } catch (e) { console.warn("[anomalies 61] ouvrir", e); }
+    }
+    var enCours = false;
+    async function charger() {
+      if (enCours) return; enCours = true;
+      var box = document.getElementById("an61-liste");
+      try {
+        box.textContent = "⏳ Calcul des anomalies…";
+        var d = await lireTout(); d.A = calculer(d); donnees = d;
+        var sel = document.getElementById("an61-ch");
+        if (sel) { var v = sel.value; sel.innerHTML = '<option value="">Tous les chauffeurs</option>' + Object.keys(d.noms).map(function (k) { return '<option value="' + e61(k) + '">' + e61(d.noms[k]) + '</option>'; }).join(""); sel.value = v; }
+        rendre();
+      } catch (e) { console.warn("[anomalies 61]", e); box.innerHTML = '📶 Impossible de charger les données. <button type="button" id="an61-re" style="width:auto;margin:6px 0 0;padding:8px 14px;border-radius:10px">🔁 Réessayer</button>'; var r = document.getElementById("an61-re"); if (r) r.addEventListener("click", charger); }
+      finally { enCours = false; }
+    }
+    sec.querySelector("#an61-maj").addEventListener("click", charger);
+    sec.querySelector("#an61-ch").addEventListener("change", function (ev) { filtre = ev.target.value; rendre(); });
+    window.tw61Ouvrir = function () {
+      try {
+        document.querySelectorAll("nav button").forEach(function (x) { x.classList.remove("actif"); });
+        document.querySelectorAll("section").forEach(function (s) { s.classList.remove("visible"); }); sec.classList.add("visible");
+        if (typeof ouvrirSectionAdminPleinEcran === "function") ouvrirSectionAdminPleinEcran("anomalies");
+        charger();
+      } catch (e) { console.warn("[anomalies 61]", e); }
+    };
+  } catch (e) { console.warn("[anomalies 61]", e); }
 })();
 </script>
 </body>

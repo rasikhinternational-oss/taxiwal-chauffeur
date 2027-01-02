@@ -7,8 +7,9 @@
 // n'est utilisée que s'il n'y a pas de réseau. Une mise à jour sur GitHub arrive donc tout de suite.
 // Les données (Supabase) ne passent JAMAIS par ce cache : c'est la page qui les gère.
 // Changer VERSION à chaque modification de ce fichier (les anciennes copies sont effacées).
-const VERSION = "taxiwal-v141";
-const ATTENTE_RESEAU_PAGE_MS = 10000; // v108q : laisser le temps au réseau mobile de livrer la nouvelle version // v73 : page / script : au-delà de 0,9 s, la copie du téléphone est affichée (mise à jour en arrière-plan)
+const VERSION = "taxiwal-v142";
+const ATTENTE_RESEAU_PAGE_MS = 1500; // v142 (57) : copie du téléphone affichée après 1,5 s max (avant 10 s = écran blanc sur 4G faible) ; la copie est mise à jour en arrière-plan et la page est prévenue (bandeau « Nouvelle version »)
+// (avant v142 : 10000 ms) v108q : laisser le temps au réseau mobile de livrer la nouvelle version // v73 : page / script : au-delà de 0,9 s, la copie du téléphone est affichée (mise à jour en arrière-plan)
 const CACHE_PAGES = VERSION + "-pages";
 const CACHE_FICHIERS = VERSION + "-fichiers";
 const SUPABASE_JS = "https://unpkg.com/@supabase/supabase-js@2.45.4/dist/umd/supabase.js";
@@ -84,10 +85,20 @@ self.addEventListener("fetch", (event) => {
     event.respondWith((async () => {
       const cle = cleSansParametres(req.url);
       // La demande au serveur part tout de suite ; quand elle répond, la copie du téléphone est mise à jour
+      let copieServie = null; // v142 (57) : copie du téléphone affichée à la place du réseau (pour prévenir la page si le réseau apporte une autre version)
       const reseau = fetch(req.url, { cache: "no-store", credentials: "same-origin" }).then((rep) => {
         if (rep && rep.ok) {
           const copie = rep.clone();
-          event.waitUntil(caches.open(CACHE_PAGES).then((c) => c.put(cle, copie)).catch(() => {}));
+          const pourComparer = estPage ? rep.clone() : null;
+          event.waitUntil(caches.open(CACHE_PAGES).then((c) => c.put(cle, copie)).then(async () => {
+            if (!copieServie || !pourComparer) return;
+            try {
+              const [neuf, vieux] = await Promise.all([pourComparer.text(), copieServie.text()]);
+              if (neuf === vieux) return;
+              const fenetres = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
+              for (const f of fenetres) { try { f.postMessage({ type: "tw-nouvelle-version", page: cle }); } catch (e) {} }
+            } catch (e) {}
+          }).catch(() => {}));
         }
         return rep;
       });
@@ -98,13 +109,16 @@ self.addEventListener("fetch", (event) => {
         const enCache = await caches.match(cle) || await caches.match(req, { ignoreSearch: true });
         // v108q : RÉSEAU D'ABORD pour de vrai — la copie n'est utilisée que hors ligne (ou si le réseau ne répond pas du tout en 10 s)
         if (enCache && self.navigator && self.navigator.onLine === false) return enCache;
+        // v142 (57) : copie présente → réseau attendu 1,5 s au plus (réponse d'erreur du serveur → copie aussi)
         if (enCache) {
           let minuterie;
           const delai = new Promise((r) => { minuterie = setTimeout(() => r(null), ATTENTE_RESEAU_PAGE_MS); });
           try {
             const rep = await Promise.race([reseau, delai]);
             clearTimeout(minuterie);
-            return rep || enCache;
+            if (rep && rep.ok) return rep;
+            if (estPage) { try { copieServie = enCache.clone(); } catch (e) {} }
+            return enCache;
           } catch (e) { clearTimeout(minuterie); return enCache; }
         }
       }

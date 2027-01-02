@@ -2411,6 +2411,11 @@ input:not([type=checkbox]):not([type=radio]):not([type=file]), select{ min-heigh
 
 <script src="https://unpkg.com/@supabase/supabase-js@2.45.4/dist/umd/supabase.js" crossorigin="anonymous"></script>
 <script>
+// v142 (57) : bibliothèque Supabase introuvable (CDN bloqué / lent) → 2e source, puis copie locale du site (même version exacte 2.45.4)
+if (!window.supabase) document.write('<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js" crossorigin="anonymous"><\/script>');
+</script>
+<script>if (!window.supabase) document.write('<script src="supabase-2.45.4.js"><\/script>');</script>
+<script>
 // ================== MODE HORS LIGNE (pas de réseau) ==================
 // - Lectures : la dernière réponse reçue du serveur est gardée sur le téléphone ; sans réseau, l'app
 //   s'affiche avec ces données (il faut avoir ouvert l'app au moins une fois avec du réseau).
@@ -3177,10 +3182,166 @@ input:not([type=checkbox]):not([type=radio]):not([type=file]), select{ min-heigh
 })();
 </script>
 <script>
+/* v142 (57) — Démarrage fiable sur réseau faible. Bloc isolé (IIFE + try/catch), aucune fonction existante réécrite.
+   - lectures (GET/HEAD) vers Supabase : délai max 8 s, puis nouvel essai automatique (15 s, 25 s) + bandeau
+     « Connexion lente, nouvel essai… » avec bouton « Réessayer » (seulement si la page l'active : pas dans les pages TWHL
+     qui ont déjà leur propre délai + copie hors ligne) ; les écritures ne sont jamais coupées ni renvoyées deux fois.
+   - réponse 401 (jeton expiré, ex. retour de veille) : jeton renouvelé une seule fois (partagé) puis la même requête est refaite
+     une fois ; si le serveur dit que la session n'est plus valable → déconnexion locale propre et retour à l'écran de connexion
+     (une seule fois par minute : pas de boucle de rechargement).
+   - retour au premier plan : jeton renouvelé d'avance s'il expire dans moins de 2 min.
+   - message du service worker « nouvelle version prête » → petit bandeau « Nouvelle version — toucher pour recharger ». */
+(function () {
+  "use strict";
+  var CLE_SESSION = "sb-dgtsgylgqucyzujvfkgo-auth-token";
+  var client = null, refreshEnCours = null, delaiActif = false, lentes = 0, etatB = null;
+  function estDonnees(u) { return /\/(rest|functions|storage)\/v1\//.test(u); }
+  function erreurReseau(e) {
+    if (!e) return false;
+    if (e.name === "AuthRetryableFetchError" || e.name === "AbortError" || e.status === 0) return true;
+    return /Failed to fetch|NetworkError|Load failed|network|abort|timeout/i.test(String(e.message || e));
+  }
+  function sessionLocale() { try { var s = JSON.parse(localStorage.getItem(CLE_SESSION) || "null"); if (s && s.currentSession) s = s.currentSession; return s && s.access_token ? s : null; } catch (e) { return null; } }
+
+  // ---- bandeau (haut de l'écran) ----
+  function bandeau(mode) {
+    try {
+      etatB = mode;
+      if (!document.body) { if (mode) setTimeout(function () { bandeau(etatB); }, 300); return; }
+      var b = document.getElementById("tw57-bandeau");
+      if (!mode) { if (b) b.style.display = "none"; return; }
+      if (!b) {
+        b = document.createElement("div"); b.id = "tw57-bandeau";
+        b.style.cssText = "position:fixed;left:8px;right:8px;top:calc(env(safe-area-inset-top,0px) + 8px);z-index:2147483600;border-radius:12px;padding:10px 12px;font:700 15px/1.35 -apple-system,Arial,sans-serif;color:#fff;box-shadow:0 4px 18px rgba(0,0,0,.3);display:flex;align-items:center;gap:10px;";
+        document.body.appendChild(b);
+      }
+      var txt = mode === "maj" ? "🔄 Nouvelle version — toucher pour recharger"
+        : mode === "echec" ? "📶 Le serveur ne répond pas. Vérifie le réseau." : "📶 Connexion lente, nouvel essai…";
+      b.style.background = mode === "maj" ? "#178a46" : mode === "echec" ? "#b3141b" : "#333";
+      b.innerHTML = '<span style="flex:1"></span>' + (mode === "maj" ? "" : '<button type="button" style="border:none;border-radius:10px;padding:9px 14px;background:#fff;color:#111;font-weight:800;font-size:15px">🔁 Réessayer</button>');
+      b.firstChild.textContent = txt;
+      b.onclick = function () { location.reload(); }; // toujours un toucher de l'utilisateur : jamais de rechargement automatique
+      b.style.display = "flex";
+    } catch (e) {}
+  }
+  function lent(d) { lentes = Math.max(0, lentes + d); if (etatB === "maj") return; if (lentes > 0) bandeau("lent"); else if (etatB === "lent") bandeau(null); }
+
+  // ---- jeton ----
+  function sessionMorte() {
+    try {
+      var k = "tw57_deco", v = Number(sessionStorage.getItem(k) || 0);
+      if (v && Date.now() - v < 60000) return;
+      sessionStorage.setItem(k, String(Date.now()));
+      Promise.resolve(client.auth.signOut({ scope: "local" })).catch(function () {}).then(function () { try { localStorage.removeItem(CLE_SESSION); } catch (e) {} location.reload(); });
+    } catch (e) {}
+  }
+  function rafraichir() {
+    if (!client) return Promise.resolve(null);
+    if (!refreshEnCours) {
+      refreshEnCours = Promise.resolve().then(function () { return client.auth.refreshSession(); }).then(function (r) {
+        var s = r && r.data && r.data.session;
+        if (s && s.access_token) return s.access_token;
+        var e = r && r.error;
+        // session vraiment finie (jeton de renouvellement refusé par le serveur) → écran de connexion
+        if (e && !erreurReseau(e) && sessionLocale() && /refresh.?token|invalid.?grant|not.?found|session.*(expired|not exist)/i.test(String(e.message || ""))) sessionMorte();
+        return null;
+      }, function () { return null; });
+      refreshEnCours.then(function () { setTimeout(function () { refreshEnCours = null; }, 3000); });
+    }
+    return refreshEnCours;
+  }
+
+  // ---- fetch ----
+  function tentative(base, input, init, ms) {
+    var c = new AbortController(), coupe = false;
+    var t = setTimeout(function () { coupe = true; try { c.abort(); } catch (e) {} }, ms);
+    if (init.signal) { if (init.signal.aborted) c.abort(); else init.signal.addEventListener("abort", function () { try { c.abort(); } catch (e) {} }); }
+    return base(input, Object.assign({}, init, { signal: c.signal })).then(function (r) { clearTimeout(t); return r; },
+      function (e) { clearTimeout(t); if (coupe) throw { tw57lent: true, err: e }; throw e; });
+  }
+  function avecEssais(base, input, init) {
+    var delais = [8000, 15000, 25000], i = 0, signale = false;
+    function fin() { if (signale) { signale = false; lent(-1); } }
+    function go() {
+      return tentative(base, input, init, delais[i]).then(function (r) { fin(); if (etatB === "echec") bandeau(null); return r; }, function (e) {
+        if (e && e.tw57lent) {
+          if (++i < delais.length && !(init.signal && init.signal.aborted)) { if (!signale) { signale = true; lent(1); } return go(); }
+          fin(); bandeau("echec"); throw e.err;
+        }
+        fin(); throw e;
+      });
+    }
+    return go();
+  }
+  function envelopper(base) {
+    base = base || function (a, b) { return fetch(a, b); };
+    return function (input, init) {
+      init = init || {};
+      var url = typeof input === "string" ? input : (input && input.url) || String(input);
+      var m = String(init.method || (input && input.method) || "GET").toUpperCase();
+      var p;
+      try {
+        if (delaiActif && (m === "GET" || m === "HEAD") && url.indexOf("/rest/v1/") >= 0) p = avecEssais(base, input, init);   // lectures de données seulement (pas les photos / fichiers, plus longs)
+        else if (delaiActif && /\/auth\/v1\/(token|user)/.test(url)) p = tentative(base, input, init, 15000).catch(function (e) { throw (e && e.tw57lent) ? e.err : e; });
+        else p = base(input, init);
+      } catch (e) { return base(input, init); }
+      return p.then(function (rep) {
+        if (!rep || rep.status !== 401 || !estDonnees(url) || init.tw57bis || typeof input !== "string") return rep;
+        if (init.body && typeof ReadableStream !== "undefined" && init.body instanceof ReadableStream) return rep;
+        return rafraichir().then(function (jeton) {
+          if (!jeton) return rep;
+          var h = new Headers(init.headers || {}); h.set("Authorization", "Bearer " + jeton);
+          var i2 = Object.assign({}, init, { headers: h, tw57bis: true });
+          return (delaiActif && (m === "GET" || m === "HEAD") && url.indexOf("/rest/v1/") >= 0) ? avecEssais(base, input, i2) : base(input, i2);
+        }).catch(function () { return rep; });
+      });
+    };
+  }
+
+  function installer(c, opts) {
+    try {
+      client = c;
+      // au retour de veille : jeton renouvelé d'avance s'il expire bientôt (les rechargements partent souvent avant supabase-js)
+      document.addEventListener("visibilitychange", function () {
+        try {
+          if (document.hidden || navigator.onLine === false) return;
+          var s = sessionLocale(); if (!s || !s.expires_at) return;
+          if (s.expires_at * 1000 - Date.now() < 120000) rafraichir();
+        } catch (e) {}
+      });
+      // démarrage : si la session met plus de 8 s à revenir, on le dit au lieu de laisser un écran vide
+      if (opts && opts.surveillerDemarrage) {
+        var fini = false, sig = false;
+        var fin = function () { fini = true; if (sig) { sig = false; lent(-1); } };
+        setTimeout(function () { if (!fini) { sig = true; lent(1); setTimeout(function () { if (!fini) { fin(); bandeau("echec"); } }, 25000); } }, 8000);
+        Promise.resolve().then(function () { return c.auth.getSession(); }).then(fin, fin);
+      }
+    } catch (e) {}
+  }
+
+  try {
+    if (navigator.serviceWorker) navigator.serviceWorker.addEventListener("message", function (ev) {
+      if (ev.data && ev.data.type === "tw-nouvelle-version") bandeau("maj");
+    });
+  } catch (e) {}
+
+  window.TW57 = {
+    fetch: function (base, opts) { delaiActif = !!(opts && opts.delai); return envelopper(base); },
+    installer: installer, rafraichir: rafraichir
+  };
+})();
+</script>
+<script>
 const SUPABASE_URL = "https://dgtsgylgqucyzujvfkgo.supabase.co";
 const SUPABASE_KEY = "sb_publishable_-UQH_c6pHVqDVqU1SySBUw_5LYDbfYp";
 // Hors ligne : délai maximum + dernières données gardées sur le téléphone + file d'attente (voir TWHL)
-const supabase = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY, { global: { fetch: TWHL.fetch } });
+if (!window.supabase) {
+  // v142 (57) : bibliothèque absente → message clair au lieu d'une page figée sur « Chargement… »
+  document.body.insertAdjacentHTML("afterbegin", '<div style="background:#c81e2c;color:#fff;padding:14px;text-align:center;font-weight:600;">📴 Reconnecte-toi une fois au réseau pour charger l\'app (elle sera ensuite gardée sur ce téléphone). <button type="button" onclick="location.reload()" style="margin-left:8px;border:none;border-radius:8px;padding:8px 12px;font-weight:800">🔁 Réessayer</button></div>');
+  throw new Error("supabase-js non chargé (pas de connexion internet ?)");
+}
+const supabase = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY, { global: { fetch: window.TW57 ? TW57.fetch(TWHL.fetch) : TWHL.fetch } }); // v142 (57) : 401 → jeton renouvelé + 1 nouvel essai
+if (window.TW57) TW57.installer(supabase);
 TWHL.installer(supabase, { app: "feuille", apresSync: () => { try { rechargerSilencieusement(); } catch (e) {} } });
 // Déconnexion : on envoie d'abord ce qui attend ; sans réseau, avertissement avant de tout effacer du téléphone
 document.getElementById("btn-deconnexion-fr").addEventListener("click", async () => {
@@ -10612,6 +10773,50 @@ async function bloquerEcartTaximetre() {
     // Repli : la mise à jour automatique existante toutes les 15 s (setInterval rechargerSilencieusement) reste en place.
     window.TWFinJournee47 = { problemes: problemes47, bloquer: bloquerFinJournee47, bloquerCloture: bloquerClotureCourse47, problemesCourse: problemesCourse47, resume: majResume47, guide: ouvrirGuide47 };
   } catch (e) { console.warn("[c47]", e); }
+})();
+</script>
+<script>
+// v142 (60) : pas de nouvelle course tant que la précédente n'est pas clôturée et complète.
+// Réutilise les règles existantes (etatCompletude : mêmes exceptions privé / garage / Uber / Bolt / annulée / forfait / facture /
+// sans taximètre ; problemesCourse47 ; guide et « Corriger » du changement 47). Feuille débloquée par l'admin (44) : pas de blocage.
+(function () {
+  try {
+    function f60() { try { return (typeof feuilleActuelle !== "undefined") ? feuilleActuelle : null; } catch (e) { return null; } }
+    function lignes60() { try { return (typeof lignesActuelles !== "undefined" && Array.isArray(lignesActuelles)) ? lignesActuelles : []; } catch (e) { return []; } }
+    function problemesPrecedente() {
+      var f = f60(); if (!f || f.verrouillee || f.controle_ticket_debloque === true) return null;
+      var tous = lignes60(), t = null;
+      try { t = trierLignesChrono(tous, f); } catch (e) { t = tous.slice(); }
+      var ls = (t || []).filter(function (l) { return l && !estLigneRelais(l) && !ligneVide(l); });
+      if (!ls.length) return null;
+      var l = ls[ls.length - 1], pbs = [];
+      try { ((etatCompletude(l, t, f) || {}).paires || []).forEach(function (p) { pbs.push({ champ: p[0], quoi: "il manque : " + p[1], comment: (typeof AIDES_OBLIGATOIRES !== "undefined" && AIDES_OBLIGATOIRES[p[0]]) || "remplis cette case." }); }); } catch (e) {}
+      try { if (window.TWFinJournee47 && TWFinJournee47.problemesCourse) TWFinJournee47.problemesCourse(l).forEach(function (p) { pbs.push(p); }); } catch (e) {}
+      if (!l.cloturee && !pbs.length) pbs.push({ champ: null, quoi: "pas encore clôturée", comment: "ouvre la course et touche « Clôturer »." });
+      if (!pbs.length) return null;
+      var n = "?"; try { n = numerosCourses(tous).get(l.id) || l.n_ordre || "?"; } catch (e) {}
+      return { ligne: l, numero: n, pbs: pbs };
+    }
+    window.addEventListener("click", function (e) {
+      try {
+        var b = e.target && e.target.closest ? e.target.closest("#btn-ajouter-ligne, #fdr-nouv-haut") : null; if (!b) return;
+        var r = problemesPrecedente(); if (!r) return;
+        e.preventDefault(); e.stopImmediatePropagation();
+        try { sonAlerte(); } catch (_) {}
+        var titre = "Termine d'abord la course n° " + r.numero;
+        if (window.TWFinJournee47 && TWFinJournee47.guide) {
+          TWFinJournee47.guide(r.pbs.map(function (p) { return { etape: "b", titre: titre, quoi: p.quoi, comment: p.comment, ligneId: r.ligne.id, champ: p.champ }; }), 0);
+          // titre de la fenêtre du 47 (« Signature impossible ») adapté à ce cas, sans toucher au bloc 47
+          var fen = document.getElementById("fenetre-fin-journee-47");
+          var retitrer = function () { try { var h = fen && fen.querySelector("div > div"); if (h && /Signature impossible/.test(h.textContent)) h.textContent = "⛔ " + titre; } catch (_) {} };
+          retitrer();
+          try { if (fen) new MutationObserver(retitrer).observe(fen, { childList: true, subtree: true }); } catch (_) {}
+        } else {
+          try { afficherToast("⛔ " + titre + " : " + r.pbs[0].quoi); } catch (_) {}
+        }
+      } catch (err) { console.warn("[c60]", err); }
+    }, true);
+  } catch (e) { console.warn("[c60]", e); }
 })();
 </script>
 </body>
